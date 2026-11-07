@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-fs",
-  "version": "4.1.0",
+  "version": "4.1.1",
   "description": "The file system driver of the Leyyo bucket base: a folder on a disk or NFS as a bucket",
   "keywords": [
     "leyyo",

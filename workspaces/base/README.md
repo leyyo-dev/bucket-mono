@@ -1,0 +1,109 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██                           ░██                  ░██
+░██                           ░██                  ░██
+░████████ ░██    ░██ ░███████ ░██    ░██░███████░████████
+░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██  ░██
+░██    ░██░██    ░██░██       ░███████ ░█████████  ░██
+░███   ░██░██   ░███░██    ░██░██   ░██░██         ░██
+░██░█████  ░█████░██ ░███████ ░██    ░██░███████    ░████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 bucket
+🟩 storage
+🟩 object-storage
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/bucket
+
+The object storage base of the Leyyo platform for Node.js. A driver (`@leyyo/bucket-s3`,
+`@leyyo/bucket-gcs`, ...) creates a named connection; this package gives every connection the
+same setup, the same calls and the same errors, and puts them into the lifecycle and DI.
+
+```ts
+import { Injectable } from '@leyyo/core';
+import { InjectBucket, type Bucket } from '@leyyo/bucket';
+import { S3Bucket } from '@leyyo/bucket-s3';
+
+S3Bucket.create('avatars')
+  .bucket({ name: 'prod-avatars', prefix: 'users', linkTtlSeconds: 600 }) // the same for every driver
+  .s3({ region: 'eu-central-1' }) // the library's own options
+  .attach(); // opens at bootstrap, closes at shutdown
+
+@Injectable()
+class AvatarService {
+  @InjectBucket('avatars') accessor avatars!: Bucket;
+  @InjectBucket(S3Bucket, 'avatars') accessor s3!: S3Bucket; // typed `native`
+
+  async save(userId: string, image: Uint8Array): Promise<string> {
+    await this.avatars.put(`${userId}.png`, image, { contentType: 'image/png' });
+    return this.avatars.signUrl(`${userId}.png`); // a link the browser reads directly
+  }
+}
+```
+
+| Member                                            | What it does                                                           |
+| ------------------------------------------------- | ---------------------------------------------------------------------- |
+| `put(key, body, options?)`                        | writes text, bytes or a stream, with its media type, headers, metadata |
+| `get(key, { range? })`                            | `{ info, body }`, the body a stream; a range reads only those bytes    |
+| `read(key)`, `stat(key)`, `exists(key)`           | the whole object; what the storage knows of it; whether it exists      |
+| `list({ prefix, delimiter, limit, cursor })`      | a page in key order, groups under a delimiter, `cursor` for the next   |
+| `copy(from, to, options?)`                        | inside the bucket, with the media type and metadata                    |
+| `delete(key)`, `deleteMany(keys)`                 | a missing object is not an error                                       |
+| `signUrl(key, { method, expiresInSeconds, ... })` | a link that reads (`get`) or writes (`put`) one object, up to 7 days   |
+| `ping()`                                          | the health check: the bucket exists                                    |
+| `native`, `mapError(e, op?)`                      | the library's client; its errors turned into the classes below         |
+| `buckets.get(name?)`, `buckets.get(Class, name?)` | the connection of a name, typed by its class                           |
+
+`.bucket(...)` takes the bucket's `name` in the storage (an Azure container, a folder of the file
+system driver), a `prefix` the connection works under (keys come back without it, so several
+connections share a bucket), `shouldCreate`, `linkTtlSeconds` (3600) and `requestTimeoutMs`.
+Keys are paths without a leading or trailing `/`, `.` or `..`; metadata names are lowercase
+letters, digits and `_`. `canOverwrite: false` makes `put` and `copy` refuse an existing key.
+
+Errors: `BucketUnavailableError`, `BucketAuthenticationError` and `BucketNotFoundError` (503,
+the bucket itself missing), `BucketObjectNotFoundError` (404), `BucketConflictError` (409),
+`BucketRangeError` (416), `BucketInputError` (400, `field` names the value) and
+`BucketStorageError` for anything else. The params hold the connection, the operation and the
+key; the original error is the cause.
+
+## Health and metrics
+
+When the application has imported `@leyyo/app-infra`, `BucketHost` gives every connection a
+non-critical health check, `bucket-<name>` (`ping()`), and `bucketMetrics` measures the
+operations on the metrics endpoint:
+
+| Metric                              | Labels                       |
+| ----------------------------------- | ---------------------------- |
+| `bucket_operations_total`           | `connection`, `op`, `result` |
+| `bucket_operation_duration_seconds` | `connection`, `op`           |
+
+`op` is `connect`, `put`, `get`, `stat`, `list`, `copy`, `delete`, `sign` or `ping` (`read`
+counts as `get`, `exists` as `stat`); `result` is `ok`, `not-found`, `conflict` or `error`. They
+are measured in the base, so every driver has them. The labels never hold a key, a prefix or
+metadata. Without `@leyyo/app-infra` nothing is measured.
+
+## Testing
+
+`@leyyo/bucket/testing` has `MemoryBucket` (for tests of code that uses a bucket) and
+`bucketSuite`, the tests every driver passes; the memory bucket passes them too.
+
+```ts
+import { MemoryBucket } from '@leyyo/bucket/testing';
+
+const avatars = MemoryBucket.create('avatars').attach(); // no server, no .bucket(...) needed
+await avatars.connect(); // or BucketHost at bootstrap
+await avatars.put('a.txt', 'hello');
+avatars.native; // the objects by full key
+```
+
+The memory bucket keeps its objects as long as the connection object lives, closing included.
+Its links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>`; nothing serves them.
