@@ -1,0 +1,184 @@
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import {
+  Bucket,
+  BucketConflictError,
+  BucketObjectNotFoundError,
+  bucketPager,
+  BucketRangeError,
+  BucketSetup,
+  BucketStorageError,
+  type BucketErrorClass,
+  type BucketLinkRequest,
+  type BucketListRequest,
+  type BucketListResult,
+  type BucketObject,
+  type BucketObjectInfo,
+  type BucketRange,
+  type BucketSetupOptions,
+  type BucketWrite,
+} from '@leyyo/bucket';
+
+/** An object of the memory bucket: its content and what is known of it. */
+export interface MemoryEntry {
+  /** The content. */
+  readonly data: Uint8Array;
+  /** What `stat` gives, with the full key. */
+  readonly info: BucketObjectInfo;
+}
+
+/** The objects of a memory bucket by full key: the `native` of `MemoryBucket`. */
+export type MemoryObjects = Map<string, MemoryEntry>;
+
+/** The setup of `MemoryBucket`: `.bucket(...)` is optional, `.attach()`. */
+export class MemoryBucketSetup<B extends MemoryBucket = MemoryBucket> extends BucketSetup<B> {
+  protected override readonly requiredMethods: readonly (keyof BucketSetupOptions)[] = [];
+}
+
+/**
+ * A bucket in memory, for tests of code that uses a bucket (`prv.6.8`):
+ * `MemoryBucket.create('avatars').attach()`. It keeps every object while the connection object
+ * lives, closing it included, and passes the shared driver suite. Its links are
+ * `memory://<bucket>/<key>?method=get&expires=<epoch seconds>`; nothing serves them.
+ */
+export class MemoryBucket extends Bucket<MemoryObjects> {
+  private readonly _objects: MemoryObjects = new Map();
+
+  /** The setup of a memory bucket; without `.bucket(...)` its name is the connection's. */
+  static create(name?: string): MemoryBucketSetup {
+    return new MemoryBucketSetup(name, (o, n) => new MemoryBucket(n, o));
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<BucketSetupOptions>) {
+    super('memory', name, options.bucket);
+  }
+
+  protected open(): Promise<MemoryObjects> {
+    return Promise.resolve(this._objects);
+  }
+
+  protected shut(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected checkBucket(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected createBucket(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected async writeObject(
+    native: MemoryObjects,
+    key: string,
+    write: BucketWrite,
+  ): Promise<string> {
+    if (!write.canOverwrite && native.has(key)) {
+      throw this.failure(BucketConflictError, 'put', key);
+    }
+    const data =
+      write.body instanceof Uint8Array
+        ? new Uint8Array(write.body)
+        : new Uint8Array(await buffer(write.body));
+    const etag = createHash('md5').update(data).digest('hex');
+    native.set(key, {
+      data,
+      info: {
+        key,
+        size: data.byteLength,
+        etag,
+        lastModified: new Date(),
+        contentType: write.contentType,
+        ...(write.contentDisposition === undefined
+          ? {}
+          : { contentDisposition: write.contentDisposition }),
+        ...(write.cacheControl === undefined ? {} : { cacheControl: write.cacheControl }),
+        metadata: { ...write.metadata },
+      },
+    });
+    return etag;
+  }
+
+  protected readObject(
+    native: MemoryObjects,
+    key: string,
+    range?: BucketRange,
+  ): Promise<BucketObject> {
+    const entry = native.get(key);
+    if (entry === undefined) {
+      return Promise.reject(this.failure(BucketObjectNotFoundError, 'get', key));
+    }
+    const size = entry.data.byteLength;
+    if (range !== undefined && range.start >= size) {
+      return Promise.reject(this.failure(BucketRangeError, 'get', key));
+    }
+    const data =
+      range === undefined
+        ? entry.data
+        : entry.data.subarray(range.start, Math.min(size, (range.end ?? size - 1) + 1));
+    return Promise.resolve({ info: entry.info, body: Readable.from([Buffer.from(data)]) });
+  }
+
+  protected statObject(native: MemoryObjects, key: string): Promise<BucketObjectInfo | undefined> {
+    return Promise.resolve(native.get(key)?.info);
+  }
+
+  protected listObjects(
+    native: MemoryObjects,
+    request: BucketListRequest,
+  ): Promise<BucketListResult> {
+    const items = [...native.values()].map(({ info }) => ({
+      key: info.key,
+      size: info.size,
+      etag: info.etag,
+      lastModified: info.lastModified,
+    }));
+    return Promise.resolve(bucketPager.page(items, request));
+  }
+
+  protected copyObject(
+    native: MemoryObjects,
+    from: string,
+    to: string,
+    canOverwrite: boolean,
+  ): Promise<string> {
+    const entry = native.get(from);
+    if (entry === undefined) {
+      return Promise.reject(this.failure(BucketObjectNotFoundError, 'copy', from));
+    }
+    if (!canOverwrite && native.has(to)) {
+      return Promise.reject(this.failure(BucketConflictError, 'copy', to));
+    }
+    native.set(to, {
+      data: entry.data,
+      info: { ...entry.info, key: to, lastModified: new Date() },
+    });
+    return Promise.resolve(entry.info.etag);
+  }
+
+  protected deleteObjects(native: MemoryObjects, keys: readonly string[]): Promise<void> {
+    for (const key of keys) {
+      native.delete(key);
+    }
+    return Promise.resolve();
+  }
+
+  protected signLink(
+    _native: MemoryObjects,
+    key: string,
+    request: BucketLinkRequest,
+  ): Promise<string> {
+    const expires = Math.floor(Date.now() / 1000) + request.expiresInSeconds;
+    const path = key.split('/').map(encodeURIComponent).join('/');
+    return Promise.resolve(
+      `memory://${this.bucketName}/${path}?method=${request.method}&expires=${String(expires)}`,
+    );
+  }
+
+  /** A memory bucket throws the errors of the base itself; anything else is a storage error. */
+  protected errorClassOf(e: unknown): BucketErrorClass | undefined {
+    return e instanceof BucketStorageError ? BucketStorageError : undefined;
+  }
+}

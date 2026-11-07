@@ -1,0 +1,821 @@
+import { PassThrough, Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import { BaseError, DeveloperError, type ErrorParams } from '@leyyo/core';
+import {
+  BucketConflictError,
+  BucketInputError,
+  BucketObjectNotFoundError,
+  BucketStorageError,
+  BucketUnavailableError,
+  type BucketErrorClass,
+} from './errors.ts';
+import { bucketMetrics, type BucketOperation } from './metrics.ts';
+import type { BucketOptions } from './setup.ts';
+
+/** What `put` writes: text (UTF-8), bytes or a Node.js stream. */
+export type BucketBody = string | Uint8Array | Readable;
+
+/**
+ * The user metadata of an object. Names are lowercase letters, digits and `_`, starting with a
+ * letter (what every storage keeps as it is); values are printable ASCII; 2 KB in all.
+ */
+export type BucketMetadata = Readonly<Record<string, string>>;
+
+/** How `put` writes an object. */
+export interface BucketPutOptions {
+  /** The media type; `application/octet-stream` when missing. */
+  readonly contentType?: string;
+  /** The `Content-Disposition` the storage gives back, e.g. `attachment; filename="a.pdf"`. */
+  readonly contentDisposition?: string;
+  /** The `Cache-Control` the storage gives back. */
+  readonly cacheControl?: string;
+  /** The user metadata. */
+  readonly metadata?: BucketMetadata;
+  /**
+   * Whether an existing object of the key is replaced; `true` by default. With `false` the write
+   * fails with `BucketConflictError` when the key exists; it needs a text or bytes body, not a
+   * stream.
+   */
+  readonly canOverwrite?: boolean;
+}
+
+/** What `put` and `copy` give back. */
+export interface BucketPutResult {
+  /** The key, without the prefix of the connection. */
+  readonly key: string;
+  /** The entity tag of the written object, without quotes. */
+  readonly etag: string;
+}
+
+/** What the storage knows of an object. */
+export interface BucketObjectInfo {
+  /** The key, without the prefix of the connection. */
+  readonly key: string;
+  /** The size in bytes, of the whole object also when a range was read. */
+  readonly size: number;
+  /** The entity tag, without quotes; it changes when the content changes. */
+  readonly etag: string;
+  /** When the object was last written. */
+  readonly lastModified: Date;
+  /** The media type. */
+  readonly contentType: string;
+  /** The `Content-Disposition` given at `put`. */
+  readonly contentDisposition?: string;
+  /** The `Cache-Control` given at `put`. */
+  readonly cacheControl?: string;
+  /** The user metadata given at `put`. */
+  readonly metadata: BucketMetadata;
+}
+
+/** A part of an object, by byte positions; `end` is included and the object's end when missing. */
+export interface BucketRange {
+  /** The first byte, from 0. */
+  readonly start: number;
+  /** The last byte, included. */
+  readonly end?: number;
+}
+
+/** How `get` reads an object. */
+export interface BucketGetOptions {
+  /** Only these bytes. */
+  readonly range?: BucketRange;
+}
+
+/** An object being read: what the storage knows of it and its content as a stream. */
+export interface BucketObject {
+  /** What the storage knows of the object. */
+  readonly info: BucketObjectInfo;
+  /** The content; read it to the end or destroy it. */
+  readonly body: Readable;
+}
+
+/** How `list` lists objects. */
+export interface BucketListOptions {
+  /** Only keys that start with it, e.g. `images/`. */
+  readonly prefix?: string;
+  /**
+   * Groups the keys that have it after the prefix into `prefixes` (folders), e.g. `/`; without it
+   * every key is listed.
+   */
+  readonly delimiter?: string;
+  /** How many objects at most, 1 to 1000; 1000 by default, a value outside is corrected. */
+  readonly limit?: number;
+  /** Where the previous page stopped: its `cursor`. */
+  readonly cursor?: string;
+}
+
+/** An object in a list. */
+export interface BucketListItem {
+  /** The key, without the prefix of the connection. */
+  readonly key: string;
+  /** The size in bytes. */
+  readonly size: number;
+  /** The entity tag, without quotes. */
+  readonly etag: string;
+  /** When the object was last written. */
+  readonly lastModified: Date;
+}
+
+/** A page of a list. */
+export interface BucketListResult {
+  /** The objects, in key order. */
+  readonly items: BucketListItem[];
+  /** The groups of keys under the delimiter, each ending with it; empty without a delimiter. */
+  readonly prefixes: string[];
+  /** Where to go on: give it to the next `list`; missing on the last page. */
+  readonly cursor?: string;
+}
+
+/** How `copy` copies an object. */
+export interface BucketCopyOptions {
+  /** Whether an existing object of the target key is replaced; `true` by default. */
+  readonly canOverwrite?: boolean;
+}
+
+/** What a signed link lets its holder do: read the object or write it. */
+export type BucketLinkMethod = 'get' | 'put';
+
+/** How `signUrl` signs a link. */
+export interface BucketSignOptions {
+  /** `get` (read) by default, or `put` (write). */
+  readonly method?: BucketLinkMethod;
+  /** How long the link is valid, 1 to 604800 (7 days); `linkTtlSeconds` of the bucket by default. */
+  readonly expiresInSeconds?: number;
+  /** For `put`: the media type the upload must have. */
+  readonly contentType?: string;
+  /** For `get`: the `Content-Disposition` of the answer, e.g. to download under a file name. */
+  readonly contentDisposition?: string;
+}
+
+/** What a driver writes: the body and the options of `put`, completed and checked. */
+export interface BucketWrite {
+  /** Bytes or a stream; text is already bytes. */
+  readonly body: Uint8Array | Readable;
+  /** The media type. */
+  readonly contentType: string;
+  /** The `Content-Disposition`. */
+  readonly contentDisposition?: string;
+  /** The `Cache-Control`. */
+  readonly cacheControl?: string;
+  /** The user metadata, checked. */
+  readonly metadata: BucketMetadata;
+  /** Whether an existing object is replaced; `false` only with a bytes body. */
+  readonly canOverwrite: boolean;
+}
+
+/** What a driver lists: the full prefix and the corrected limit. */
+export interface BucketListRequest {
+  /** The prefix, the one of the connection included; empty for every key. */
+  readonly prefix: string;
+  /** The delimiter, when given. */
+  readonly delimiter?: string;
+  /** 1 to 1000. */
+  readonly limit: number;
+  /** The cursor of the previous page. */
+  readonly cursor?: string;
+}
+
+/** What a driver signs: the options of `signUrl`, completed. */
+export interface BucketLinkRequest {
+  /** `get` or `put`. */
+  readonly method: BucketLinkMethod;
+  /** 1 to 604800. */
+  readonly expiresInSeconds: number;
+  /** For `put`: the media type the upload must have. */
+  readonly contentType?: string;
+  /** For `get`: the `Content-Disposition` of the answer. */
+  readonly contentDisposition?: string;
+}
+
+const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const METADATA_NAME = /^[a-z][a-z0-9_]*$/;
+const PRINTABLE = /^[\x20-\x7e]*$/;
+// eslint-disable-next-line no-control-regex -- a key must not hold control characters
+const CONTROL = /[\x00-\x1f\x7f]/;
+const MAX_KEY_BYTES = 1024;
+const MAX_METADATA_BYTES = 2048;
+const MAX_LINK_SECONDS = 604_800;
+const MAX_LIST = 1000;
+const DEFAULT_TYPE = 'application/octet-stream';
+const DEFAULT_LINK_SECONDS = 3600;
+
+/**
+ * A named connection to one bucket of an object storage. Drivers extend it; the lifecycle opens it
+ * at bootstrap and closes it at shutdown. Every key is checked the same way for every driver: not
+ * empty, at most 1024 bytes, no leading or trailing `/`, no empty, `.` or `..` segment, no `\`
+ * and no control characters.
+ */
+export abstract class Bucket<N = unknown> {
+  /** The name of the connection, unique among the buckets of the process. */
+  readonly name: string;
+  /** The driver, e.g. `s3`. */
+  readonly tech: string;
+  /** The bucket in the storage (an Azure container, a folder of the file system driver). */
+  readonly bucketName: string;
+  /** The folder inside the bucket the connection works in, without a trailing `/`. */
+  readonly prefix: string | undefined;
+  /** The options of `.bucket(...)`. */
+  protected readonly options: BucketOptions;
+  private _native: N | undefined;
+
+  /**
+   * Takes the driver, the name and the options of `.bucket(...)`; without them (the memory bucket)
+   * the bucket in the storage has the name of the connection.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-name`, `leyyo.bucket.invalid-options`.
+   */
+  protected constructor(
+    tech: string,
+    name: string | undefined,
+    options: BucketOptions | undefined,
+  ) {
+    const given = name ?? 'default';
+    if (!NAME.test(given)) {
+      throw new DeveloperError('leyyo.bucket.invalid-name', 'A bucket name is kebab-case', {
+        name: given,
+      });
+    }
+    this.tech = tech;
+    this.name = given;
+    this.options = options ?? { name: given };
+    this.bucketName = this.options.name;
+    this.prefix = this._prefixOf(this.options.prefix);
+    this._checkOptions();
+  }
+
+  /**
+   * The client of the driver's library, for what Leyyo does not offer.
+   * @throws {DeveloperError} `leyyo.bucket.not-connected` before `connect`.
+   */
+  get native(): N {
+    if (this._native === undefined) {
+      throw new DeveloperError(
+        'leyyo.bucket.not-connected',
+        'The native client exists once the bucket is open',
+        { bucket: this.name },
+      );
+    }
+    return this._native;
+  }
+
+  /** Whether the connection is open. */
+  get isConnected(): boolean {
+    return this._native !== undefined;
+  }
+
+  /** Whether `signUrl` works; a driver without links says no. */
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- FsBucket overrides it with a getter
+  get hasLinks(): boolean {
+    return true;
+  }
+
+  /**
+   * Opens the connection and checks that the bucket exists, or creates it with `shouldCreate`;
+   * the lifecycle calls it at bootstrap. Does nothing when it is open.
+   * @throws {BucketNotFoundError} when the bucket does not exist, and the other error classes,
+   * mapped from the library's error.
+   */
+  async connect(): Promise<void> {
+    if (this._native !== undefined) {
+      return;
+    }
+    await this._measure('connect', async () => {
+      let native: N;
+      try {
+        native = await this.open();
+      } catch (e) {
+        throw this.mapError(e, 'connect');
+      }
+      try {
+        await (this.options.shouldCreate === true
+          ? this.createBucket(native)
+          : this.checkBucket(native));
+      } catch (e) {
+        await this.shut(native).catch(() => undefined);
+        throw this.mapError(e, 'connect');
+      }
+      this._native = native;
+    });
+  }
+
+  /**
+   * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed.
+   * @throws {BucketStorageError} and the other error classes, mapped from the library's error.
+   */
+  async close(): Promise<void> {
+    const native = this._native;
+    if (native === undefined) {
+      return;
+    }
+    this._native = undefined;
+    try {
+      await this.shut(native);
+    } catch (e) {
+      throw this.mapError(e, 'close');
+    }
+  }
+
+  /**
+   * Writes an object; a stream is uploaded in parts where the storage needs it.
+   * @throws {BucketInputError} for a wrong key or metadata, {BucketConflictError} when the key
+   * exists and `canOverwrite` is `false`, {BucketUnavailableError} when the connection is not
+   * open, and the other error classes, mapped from the library's error.
+   * @throws {DeveloperError} `leyyo.bucket.stream-create-only` for a stream with `canOverwrite: false`.
+   */
+  put(key: string, body: BucketBody, options: BucketPutOptions = {}): Promise<BucketPutResult> {
+    return this._measure('put', async () => {
+      const full = this._keyOf(key, 'put');
+      const write = this._writeOf(body, options);
+      const native = this._nativeFor('put');
+      try {
+        return { key, etag: await this.writeObject(native, full, write) };
+      } catch (e) {
+        throw this.mapError(e, 'put', key);
+      }
+    });
+  }
+
+  /**
+   * Reads an object as a stream; an error of the stream is one of the error classes too.
+   * @throws {BucketObjectNotFoundError} when there is no object of the key, {BucketRangeError}
+   * when the range starts after its end, and the other error classes.
+   */
+  get(key: string, options: BucketGetOptions = {}): Promise<BucketObject> {
+    return this._measure('get', () => this._open(key, options));
+  }
+
+  /**
+   * Reads a whole object into memory.
+   * @throws {BucketObjectNotFoundError} when there is no object of the key, and the other error
+   * classes.
+   */
+  read(key: string): Promise<Uint8Array> {
+    return this._measure('get', async () => {
+      const object = await this._open(key, {});
+      return new Uint8Array(await buffer(object.body));
+    });
+  }
+
+  /**
+   * What the storage knows of an object.
+   * @throws {BucketObjectNotFoundError} when there is no object of the key, and the other error
+   * classes.
+   */
+  stat(key: string): Promise<BucketObjectInfo> {
+    return this._measure('stat', async () => {
+      const info = await this._stat(key, 'stat');
+      if (info === undefined) {
+        throw new BucketObjectNotFoundError(this._paramsOf('stat', key));
+      }
+      return info;
+    });
+  }
+
+  /**
+   * Whether an object of the key exists.
+   * @throws {BucketInputError} for a wrong key, and the other error classes.
+   */
+  exists(key: string): Promise<boolean> {
+    return this._measure('stat', async () => (await this._stat(key, 'exists')) !== undefined);
+  }
+
+  /**
+   * A page of the objects, in key order.
+   * @throws {BucketInputError} for a wrong prefix or cursor, and the other error classes.
+   */
+  list(options: BucketListOptions = {}): Promise<BucketListResult> {
+    return this._measure('list', async () => {
+      const request = this._listOf(options);
+      const native = this._nativeFor('list');
+      let page: BucketListResult;
+      try {
+        page = await this.listObjects(native, request);
+      } catch (e) {
+        throw this.mapError(e, 'list');
+      }
+      return {
+        items: page.items.map((i) => ({ ...i, key: this._shortOf(i.key) })),
+        prefixes: page.prefixes.map((p) => this._shortOf(p)),
+        ...(page.cursor === undefined ? {} : { cursor: page.cursor }),
+      };
+    });
+  }
+
+  /**
+   * Copies an object inside the bucket, with its media type and metadata.
+   * @throws {BucketObjectNotFoundError} when there is no object of `from`, {BucketConflictError}
+   * when `to` exists and `canOverwrite` is `false`, and the other error classes.
+   */
+  copy(from: string, to: string, options: BucketCopyOptions = {}): Promise<BucketPutResult> {
+    return this._measure('copy', async () => {
+      const source = this._keyOf(from, 'copy');
+      const target = this._keyOf(to, 'copy');
+      const native = this._nativeFor('copy');
+      try {
+        const etag = await this.copyObject(native, source, target, options.canOverwrite ?? true);
+        return { key: to, etag };
+      } catch (e) {
+        throw this.mapError(e, 'copy', from);
+      }
+    });
+  }
+
+  /**
+   * Deletes an object; a missing one is not an error.
+   * @throws {BucketInputError} for a wrong key, and the other error classes.
+   */
+  delete(key: string): Promise<void> {
+    return this.deleteMany([key]);
+  }
+
+  /**
+   * Deletes objects; missing ones are not an error.
+   * @throws {BucketInputError} for a wrong key, and the other error classes.
+   */
+  deleteMany(keys: readonly string[]): Promise<void> {
+    return this._measure('delete', async () => {
+      const full = [...new Set(keys.map((k) => this._keyOf(k, 'delete')))];
+      if (full.length === 0) {
+        return;
+      }
+      const native = this._nativeFor('delete');
+      try {
+        await this.deleteObjects(native, full);
+      } catch (e) {
+        throw this.mapError(e, 'delete');
+      }
+    });
+  }
+
+  /**
+   * A link that lets its holder read (`get`) or write (`put`) one object without credentials,
+   * until it expires. The object need not exist when it is signed.
+   * @throws {BucketInputError} for a wrong key or time, and the other error classes.
+   * @throws {DeveloperError} `leyyo.bucket.no-links` when the driver has no links (`hasLinks`).
+   */
+  signUrl(key: string, options: BucketSignOptions = {}): Promise<string> {
+    return this._measure('sign', async () => {
+      const full = this._keyOf(key, 'sign');
+      const expiresInSeconds =
+        options.expiresInSeconds ?? this.options.linkTtlSeconds ?? DEFAULT_LINK_SECONDS;
+      if (!this._isLinkTime(expiresInSeconds)) {
+        throw new BucketInputError({
+          ...this._paramsOf('sign', key),
+          field: 'expiresInSeconds',
+          reason: 'out-of-range',
+        });
+      }
+      if (!this.hasLinks) {
+        throw new DeveloperError('leyyo.bucket.no-links', 'This bucket cannot sign links', {
+          bucket: this.name,
+          tech: this.tech,
+        });
+      }
+      const native = this._nativeFor('sign');
+      const request: BucketLinkRequest = {
+        method: options.method ?? 'get',
+        expiresInSeconds,
+        ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
+        ...(options.contentDisposition === undefined
+          ? {}
+          : { contentDisposition: options.contentDisposition }),
+      };
+      try {
+        return await this.signLink(native, full, request);
+      } catch (e) {
+        throw this.mapError(e, 'sign', key);
+      }
+    });
+  }
+
+  /**
+   * The health check of the bucket: checks that it exists, measured as `ping`.
+   * @throws {BucketUnavailableError} when the connection is not open, and the other error classes.
+   */
+  async ping(): Promise<void> {
+    await this._measure('ping', async () => {
+      const native = this._nativeFor('ping');
+      try {
+        await this.checkBucket(native);
+      } catch (e) {
+        throw this.mapError(e, 'ping');
+      }
+    });
+  }
+
+  /**
+   * Turns an error of the library into an error class of the package, the original as its cause;
+   * for errors of the native client. An error of the platform comes back as it is.
+   */
+  mapError(e: unknown, op = 'native', key?: string): BaseError {
+    if (e instanceof BaseError) {
+      return e;
+    }
+    const cls = this.errorClassOf(e) ?? BucketStorageError;
+    return cls.from(e, this._paramsOf(op, key));
+  }
+
+  /**
+   * An error of the package for the connection, the operation and the key, for drivers that
+   * report a failure themselves.
+   */
+  protected failure(cls: BucketErrorClass, op: string, key?: string): BaseError {
+    return new cls(this._paramsOf(op, this._shortOrUndefined(key)));
+  }
+
+  /** Creates the client of the library. */
+  protected abstract open(): Promise<N>;
+  /** Closes the client of the library. */
+  protected abstract shut(native: N): Promise<void>;
+  /** Checks that the bucket exists; an error the driver maps to `BucketNotFoundError` when not. */
+  protected abstract checkBucket(native: N): Promise<void>;
+  /** Creates the bucket when it does not exist. */
+  protected abstract createBucket(native: N): Promise<void>;
+  /** Writes an object of the full key and gives its entity tag. */
+  protected abstract writeObject(native: N, key: string, write: BucketWrite): Promise<string>;
+  /** Opens an object of the full key; its info carries the full key. */
+  protected abstract readObject(native: N, key: string, range?: BucketRange): Promise<BucketObject>;
+  /** What the storage knows of an object of the full key, or `undefined` when there is none. */
+  protected abstract statObject(native: N, key: string): Promise<BucketObjectInfo | undefined>;
+  /** A page of objects; keys and prefixes are full. */
+  protected abstract listObjects(native: N, request: BucketListRequest): Promise<BucketListResult>;
+  /** Copies an object between full keys and gives the entity tag of the copy. */
+  protected abstract copyObject(
+    native: N,
+    from: string,
+    to: string,
+    canOverwrite: boolean,
+  ): Promise<string>;
+  /** Deletes objects of full keys; missing ones are not an error. */
+  protected abstract deleteObjects(native: N, keys: readonly string[]): Promise<void>;
+  /** Signs a link to an object of the full key. */
+  protected abstract signLink(native: N, key: string, request: BucketLinkRequest): Promise<string>;
+  /** The error class of a library error; `undefined` for `BucketStorageError`. */
+  protected abstract errorClassOf(e: unknown): BucketErrorClass | undefined;
+
+  /** Opens an object: the work of `get` and `read`. */
+  private async _open(key: string, options: BucketGetOptions): Promise<BucketObject> {
+    const full = this._keyOf(key, 'get');
+    const range = options.range;
+    if (range !== undefined && !this._isRange(range)) {
+      throw new BucketInputError({
+        ...this._paramsOf('get', key),
+        field: 'range',
+        reason: 'wrong',
+      });
+    }
+    const native = this._nativeFor('get');
+    let object: BucketObject;
+    try {
+      object = await this.readObject(native, full, range);
+    } catch (e) {
+      throw this.mapError(e, 'get', key);
+    }
+    return { info: { ...object.info, key }, body: this._bodyOf(object.body, key) };
+  }
+
+  /** What the storage knows of an object, or `undefined`: the work of `stat` and `exists`. */
+  private async _stat(key: string, op: string): Promise<BucketObjectInfo | undefined> {
+    const full = this._keyOf(key, op);
+    const native = this._nativeFor(op);
+    let info: BucketObjectInfo | undefined;
+    try {
+      info = await this.statObject(native, full);
+    } catch (e) {
+      throw this.mapError(e, op, key);
+    }
+    return info === undefined ? undefined : { ...info, key };
+  }
+
+  /** The stream of a body whose errors are the error classes of the package. */
+  private _bodyOf(source: Readable, key: string): Readable {
+    const body = new PassThrough();
+    source.on('error', (e: unknown) => {
+      body.destroy(this.mapError(e, 'get', key));
+    });
+    body.on('close', () => {
+      source.destroy();
+    });
+    source.pipe(body);
+    return body;
+  }
+
+  /** The native client, or `BucketUnavailableError` when the connection is not open. */
+  private _nativeFor(op: string): N {
+    if (this._native === undefined) {
+      throw new BucketUnavailableError(this._paramsOf(op));
+    }
+    return this._native;
+  }
+
+  /** The write of `put`: text as bytes, the defaults, the metadata checked. */
+  private _writeOf(body: BucketBody, options: BucketPutOptions): BucketWrite {
+    const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body;
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof Readable)) {
+      throw new BucketInputError({ ...this._paramsOf('put'), field: 'body', reason: 'wrong-type' });
+    }
+    const canOverwrite = options.canOverwrite ?? true;
+    if (!canOverwrite && bytes instanceof Readable) {
+      throw new DeveloperError(
+        'leyyo.bucket.stream-create-only',
+        'canOverwrite: false needs a text or bytes body, not a stream',
+        { bucket: this.name },
+      );
+    }
+    const metadata = options.metadata ?? {};
+    this._checkMetadata(metadata);
+    return {
+      body: bytes,
+      contentType: options.contentType ?? DEFAULT_TYPE,
+      ...(options.contentDisposition === undefined
+        ? {}
+        : { contentDisposition: options.contentDisposition }),
+      ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
+      metadata: { ...metadata },
+      canOverwrite,
+    };
+  }
+
+  /** The request of `list`: the full prefix and the corrected limit. */
+  private _listOf(options: BucketListOptions): BucketListRequest {
+    const prefix = options.prefix ?? '';
+    if (prefix.startsWith('/') || CONTROL.test(prefix) || prefix.includes('\\')) {
+      throw new BucketInputError({ ...this._paramsOf('list'), field: 'prefix', reason: 'wrong' });
+    }
+    if (options.delimiter === '') {
+      throw new BucketInputError({
+        ...this._paramsOf('list'),
+        field: 'delimiter',
+        reason: 'empty',
+      });
+    }
+    const limit = Math.min(MAX_LIST, Math.max(1, Math.trunc(options.limit ?? MAX_LIST)));
+    return {
+      prefix: this.prefix === undefined ? prefix : `${this.prefix}/${prefix}`,
+      ...(options.delimiter === undefined ? {} : { delimiter: options.delimiter }),
+      limit: Number.isFinite(limit) ? limit : MAX_LIST,
+      ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+    };
+  }
+
+  /**
+   * The full key of a key: checked, with the prefix of the connection.
+   * @throws {BucketInputError} with `field: 'key'` and the reason.
+   */
+  private _keyOf(key: string, op: string): string {
+    const reason = this._keyProblemOf(key);
+    if (reason !== undefined) {
+      throw new BucketInputError({ ...this._paramsOf(op, key), field: 'key', reason });
+    }
+    const full = this.prefix === undefined ? key : `${this.prefix}/${key}`;
+    if (Buffer.byteLength(full) > MAX_KEY_BYTES) {
+      throw new BucketInputError({ ...this._paramsOf(op, key), field: 'key', reason: 'too-long' });
+    }
+    return full;
+  }
+
+  /** What is wrong with a key, or `undefined`. */
+  private _keyProblemOf(key: unknown): string | undefined {
+    if (typeof key !== 'string' || key === '') {
+      return 'empty';
+    }
+    if (CONTROL.test(key)) {
+      return 'control-character';
+    }
+    if (key.includes('\\')) {
+      return 'backslash';
+    }
+    if (key.startsWith('/') || key.endsWith('/')) {
+      return 'slash-at-end';
+    }
+    for (const segment of key.split('/')) {
+      if (segment === '') {
+        return 'empty-segment';
+      }
+      if (segment === '.' || segment === '..') {
+        return 'dot-segment';
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Checks the user metadata.
+   * @throws {BucketInputError} with `field: 'metadata'`.
+   */
+  private _checkMetadata(metadata: BucketMetadata): void {
+    let size = 0;
+    for (const [name, value] of Object.entries(metadata)) {
+      if (!METADATA_NAME.test(name) || typeof value !== 'string' || !PRINTABLE.test(value)) {
+        throw new BucketInputError({
+          ...this._paramsOf('put'),
+          field: 'metadata',
+          reason: 'wrong-entry',
+          entry: name,
+        });
+      }
+      size += name.length + value.length;
+    }
+    if (size > MAX_METADATA_BYTES) {
+      throw new BucketInputError({
+        ...this._paramsOf('put'),
+        field: 'metadata',
+        reason: 'too-long',
+      });
+    }
+  }
+
+  /** The key without the prefix of the connection. */
+  private _shortOf(full: string): string {
+    return this.prefix === undefined ? full : full.slice(this.prefix.length + 1);
+  }
+
+  /** The key without the prefix, when it has the prefix. */
+  private _shortOrUndefined(full: string | undefined): string | undefined {
+    if (full === undefined || this.prefix === undefined) {
+      return full;
+    }
+    return full.startsWith(`${this.prefix}/`) ? this._shortOf(full) : full;
+  }
+
+  /** The params of an error: the connection, the operation and the key. */
+  private _paramsOf(op: string, key?: string): ErrorParams {
+    return { bucket: this.name, op, ...(key === undefined ? {} : { key }) };
+  }
+
+  /** Whether a range is whole numbers in order. */
+  private _isRange(range: BucketRange): boolean {
+    const { start, end } = range;
+    return (
+      Number.isSafeInteger(start) &&
+      start >= 0 &&
+      (end === undefined || (Number.isSafeInteger(end) && end >= start))
+    );
+  }
+
+  /** Whether a link time is a whole number of seconds a storage accepts. */
+  private _isLinkTime(seconds: number): boolean {
+    return Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= MAX_LINK_SECONDS;
+  }
+
+  /**
+   * The prefix of the connection without a trailing `/`.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-options`.
+   */
+  private _prefixOf(prefix: string | undefined): string | undefined {
+    if (prefix === undefined) {
+      return undefined;
+    }
+    const trimmed = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
+    if (this._keyProblemOf(trimmed) !== undefined) {
+      throw new DeveloperError('leyyo.bucket.invalid-options', 'The prefix of a bucket is a key', {
+        bucket: this.name,
+        option: 'prefix',
+      });
+    }
+    return trimmed;
+  }
+
+  /**
+   * Checks the options of `.bucket(...)`.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-options`.
+   */
+  private _checkOptions(): void {
+    const { name, linkTtlSeconds, requestTimeoutMs } = this.options;
+    const wrong =
+      typeof name !== 'string' || name === ''
+        ? 'name'
+        : linkTtlSeconds !== undefined && !this._isLinkTime(linkTtlSeconds)
+          ? 'linkTtlSeconds'
+          : requestTimeoutMs !== undefined && !(requestTimeoutMs > 0)
+            ? 'requestTimeoutMs'
+            : undefined;
+    if (wrong !== undefined) {
+      throw new DeveloperError('leyyo.bucket.invalid-options', 'An option of .bucket() is wrong', {
+        bucket: this.name,
+        option: wrong,
+      });
+    }
+  }
+
+  /**
+   * Runs an operation and measures it for `bucketMetrics`: its count by result and its duration.
+   * The labels are the connection and the operation, never a key, a prefix or metadata.
+   */
+  private async _measure<T>(op: BucketOperation, work: () => Promise<T>): Promise<T> {
+    const startedAt = performance.now();
+    try {
+      const result = await work();
+      bucketMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);
+      return result;
+    } catch (e) {
+      const result =
+        e instanceof BucketObjectNotFoundError
+          ? 'not-found'
+          : e instanceof BucketConflictError
+            ? 'conflict'
+            : 'error';
+      bucketMetrics.measured(this.name, op, result, (performance.now() - startedAt) / 1000);
+      throw e;
+    }
+  }
+}
