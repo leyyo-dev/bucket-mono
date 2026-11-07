@@ -61,6 +61,15 @@ used (environment, profile, instance or pod role). `.vendor(...)` picks a preset
 
 The SDK's default CRC32 checksums break several S3-compatible storages, hence "checksums when
 required". A stream is uploaded in parts (`Upload`), bytes in one request. `put` with
-`canOverwrite: false` is atomic (`If-None-Match: *`); `copy` with it checks the target first.
+`canOverwrite: false` is atomic (`If-None-Match: *`) on AWS, MinIO, SeaweedFS and R2; on the other
+vendors (Garage ignores the header) it checks the target first, and so does `copy` everywhere.
 Links are presigned URLs. `requestTimeoutMs` of `.bucket(...)` replaces a `requestHandler` of
 `.s3(...)`.
+
+What the storages do differently, and the driver cannot change:
+
+- SeaweedFS takes `application/octet-stream` as no media type and sniffs the content: text written
+  without a `contentType` comes back as `text/plain; charset=utf-8`. Any other type is kept.
+- Ceph RGW takes a host name it does not know as a bucket name (`localhost` included); give the
+  endpoint as an IP address or the RGW's `rgw_dns_name`.
+- The first writes to a new SeaweedFS bucket wait while it creates its volumes.

@@ -70,6 +70,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `ifGenerationMatch` on a copy; the driver checks the target first, so the suite passes there.
 - Run the server suites one at a time when the Docker machine is busy; a slow container fails the
   `beforeAll` hook after 10 seconds.
+- The S3 suite has run on MinIO, Garage, SeaweedFS and Ceph RGW:
+  | `S3_VENDOR` | Local container                                          | Setup                                                                                              |
+  | ----------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+  | `garage`    | `dxflrs/garage:v2.1.0` with a `garage.toml`              | `layout assign`, `layout apply`, `key import`, `bucket create`, `bucket allow`; `S3_REGION=garage` |
+  | `seaweedfs` | `chrislusf/seaweedfs server -s3 -s3.config=<identities>` | none; [3.1.3] fails there (it sniffs `application/octet-stream`, see the s3 README)                |
+  | `ceph`      | `quay.io/ceph/demo` (amd64, `DEMO_DAEMONS=osd,rgw`)      | `CEPH_DEMO_ACCESS_KEY`, `CEPH_DEMO_SECRET_KEY`; the URL by IP (`127.0.0.1`), not `localhost`       |
 
 ## Before committing
 

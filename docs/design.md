@@ -47,9 +47,12 @@ document, widecolumn).
   printable ASCII, 2 KB in all. That is what every storage keeps unchanged (S3 lowercases names,
   Azure needs C# identifiers).
 - `canOverwrite: false` makes `put` and `copy` fail with `BucketConflictError` when the target
-  exists. It is atomic where the storage has a condition for it (S3 `If-None-Match: *` on `put`,
-  GCS `ifGenerationMatch: 0`, Azure `If-None-Match: *`); the S3 `copy` checks first. It is not
-  allowed with a stream (the S3 multipart upload has no condition).
+  exists. It is atomic where the storage keeps a condition for it (S3 `If-None-Match: *` on `put`
+  for AWS, MinIO, SeaweedFS and R2; GCS `ifGenerationMatch: 0`; Azure `If-None-Match: *`).
+  Elsewhere the driver checks the target first, so two writes at the same moment may both win:
+  the S3 `copy`, and `put` on the S3 vendors that ignore the condition (Garage) or are not known
+  to keep it (Ceph, B2, Wasabi, Spaces). It is not allowed with a stream (the S3 multipart upload
+  has no condition).
 - `size` is always the whole object's, also for a range. Entity tags come without quotes.
 - `limit` is 1 to 1000 (1000 by default); a value outside is corrected, not refused (`pag.2.7`).
 

@@ -81,6 +81,17 @@ const WHEN_REQUIRED = {
   responseChecksumValidation: 'WHEN_REQUIRED',
 } as const satisfies Partial<S3ClientConfig>;
 
+/**
+ * The vendors known to keep `If-None-Match: *` on a put (tested, or documented by the vendor);
+ * Garage ignores it, the others are not known.
+ */
+const CONDITIONAL_PUT: ReadonlySet<S3Vendor> = new Set<S3Vendor>([
+  'aws',
+  'minio',
+  'seaweedfs',
+  'r2',
+]);
+
 /** What each vendor needs on top of the SDK's defaults. */
 const PRESETS: Readonly<Record<S3Vendor, Partial<S3ClientConfig>>> = {
   aws: {},
@@ -158,7 +169,8 @@ const DELETE_BATCH = 1000;
  * `S3Bucket.create('avatars').bucket({ name: 'prod-avatars' }).s3({ endpoint, credentials }).vendor('minio').attach()`.
  * A stream is uploaded in parts (`Upload` of `@aws-sdk/lib-storage`); bytes in one request.
  * `copy` with `canOverwrite: false` checks the target first, so two copies at the same moment may
- * both win; `put` with it is atomic (`If-None-Match: *`).
+ * both win; `put` with it is atomic (`If-None-Match: *`) on AWS, MinIO, SeaweedFS and R2, and
+ * checks the target first on the other vendors.
  */
 export class S3Bucket extends Bucket<S3Client> {
   private readonly _config: S3ClientConfig;
@@ -236,6 +248,14 @@ export class S3Bucket extends Bucket<S3Client> {
       ...(write.cacheControl === undefined ? {} : { CacheControl: write.cacheControl }),
       Metadata: { ...write.metadata },
     };
+    // A storage that ignores If-None-Match would overwrite silently; the check covers it there.
+    if (
+      !write.canOverwrite &&
+      !CONDITIONAL_PUT.has(this._vendor) &&
+      (await this.statObject(native, key)) !== undefined
+    ) {
+      throw new S3Failure(BucketConflictError);
+    }
     if (write.body instanceof Readable) {
       const upload = new Upload({ client: native, params: { ...params, Body: write.body } });
       const done = await upload.done();
