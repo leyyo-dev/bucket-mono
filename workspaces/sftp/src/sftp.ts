@@ -92,7 +92,7 @@ export class BucketSftp extends BucketFsBase {
     const setup = LegacySftp.create(this.name).configure(this._serverOf());
     const own = (library === undefined ? setup : setup.native(library)).$leyyo.build();
     const attached = legacies.list().filter((c): c is LegacySftp => c instanceof LegacySftp);
-    const shared = this.shareOf(own, attached);
+    const shared = this.shareOf(own, attached, 'legacy');
     const connection = shared ?? own;
     try {
       // A shared connection may not be open yet when this host starts first; opening it again is

@@ -1,5 +1,6 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookTransport, type TransportHookOptions } from '@leyyo/core';
 import { BUCKET_DEFAULT_NAME, type BucketBase } from './base.ts';
+import { bucketHooks, type BucketHook } from './hooks.ts';
 
 /**
  * A class of buckets, abstract ones included. Only its prototype and name are needed, so
@@ -29,7 +30,16 @@ export interface BucketPool {
   find(name?: string): BucketBase | undefined;
   /** Every connection, in the order they were attached. */
   list(): BucketBase[];
-  /** Only for tests: forgets every connection and setup without closing them. */
+  /**
+   * Attaches a hook (`docs/hooks.md` of leyyo/common-mono): a `BucketHook`, or a transport whose
+   * `send` takes `bucket.opened` and `bucket.closed`. Every hook gets every event; secrets of the
+   * driver's config go out as digests made with `options.digestKey`, else they are left out.
+   * Only the application attaches.
+   * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package`.
+   */
+  hook(hook: BucketHook | HookTransport, options?: TransportHookOptions): void;
+  /** Only for tests: forgets every connection, setup and hook without closing them. */
   $testReset(): void;
 }
 
@@ -72,9 +82,14 @@ export class BucketPoolImpl implements BucketPool {
     return [...this._buckets.values()];
   }
 
+  hook(hook: BucketHook | HookTransport, options?: TransportHookOptions): void {
+    bucketHooks.add(hook, options);
+  }
+
   $testReset(): void {
     this._buckets.clear();
     this._pending.clear();
+    bucketHooks.$testReset();
   }
 
   /** Remembers a setup until it is attached. */

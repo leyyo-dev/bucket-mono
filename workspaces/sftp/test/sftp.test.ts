@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, DeveloperError, envSource } from '@leyyo/core';
+import {
+  config,
+  ConfigLoadError,
+  DeveloperError,
+  envSource,
+  sourceHookTool,
+  type SourceOpened,
+} from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -576,6 +583,44 @@ describe('[5.5] connection', () => {
       .configure({ ...serverOf(), name: 'unopened' })
       .attach();
     expect(() => bucket.sftp).toThrow(DeveloperError);
+  });
+});
+
+describe('[5.6] hooks', () => {
+  afterEach(() => {
+    buckets.$testReset();
+    legacies.$testReset();
+  });
+
+  it('[5.6.1] a shared connection is named in sharedWith, the password goes out as a digest', async () => {
+    const key = { id: 'k1', secret: 'hook-key' };
+    const opened: SourceOpened[] = [];
+    buckets.hook({ opened: (e) => void opened.push(e) }, { digestKey: key });
+    const root = LegacySftp.create('files').configure(serverOf()).attach();
+    const shared = BucketSftp.create('shared')
+      .configure({ ...serverOf(), name: 'shared', shouldCreate: true })
+      .attach();
+    const own = BucketSftp.create('own')
+      .configure({ ...serverOf(), name: 'own', shouldCreate: true })
+      .native({ keepaliveInterval: 1000 })
+      .attach();
+    await shared.connect();
+    await own.connect();
+    await own.close();
+    await shared.close();
+    await root.close();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(opened[0]).toMatchObject({
+      area: 'bucket',
+      tech: 'sftp',
+      name: 'shared',
+      given: 'options',
+      sharedWith: { area: 'legacy', name: 'files' },
+    });
+    expect(opened[0]?.fields['password']).toEqual(sourceHookTool.digest(FAKE_PASSWORD, key));
+    expect(opened[1]).toMatchObject({ name: 'own', hasNative: true });
+    expect(opened[1]?.sharedWith).toBeUndefined();
+    expect(JSON.stringify(opened)).not.toContain(`"${FAKE_PASSWORD}"`);
   });
 });
 

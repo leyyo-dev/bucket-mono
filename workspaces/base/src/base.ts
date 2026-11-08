@@ -5,6 +5,7 @@ import {
   BaseError,
   DeveloperError,
   logger,
+  sourceHookTool,
   sourceSettings,
   type ErrorParams,
   type SourceSettings,
@@ -17,6 +18,7 @@ import {
   BucketUnavailableError,
   type BucketErrorClass,
 } from './errors.ts';
+import { bucketHooks } from './hooks.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
 
 /** What `put` writes: text (UTF-8), bytes or a Node.js stream. */
@@ -303,6 +305,10 @@ export abstract class BucketBase<
   private _bucketPrefix: string | undefined;
   private _bucketLeyyo: BucketBaseLeyyo<O> | undefined;
   private _native: N | undefined;
+  /** When the connection opened, epoch milliseconds, for the `closed` hook. */
+  private _bucketOpenedAt = 0;
+  /** The connection of another driver it shares (`dsr.5.5`), recorded by `shareOf`. */
+  private _bucketShared: { readonly area: string; readonly name: string } | undefined;
 
   /**
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
@@ -388,10 +394,16 @@ export abstract class BucketBase<
    * class as `own` (the connection the driver would open), with the same connection parameters
    * (its options, compared after the config is resolved) and the same `.native(...)`, both compared
    * deeply. `undefined` when none matches; the driver then opens `own`. The values never reach a
-   * log or an error; the start logs once which connection is shared, by name.
+   * log or an error; the start logs once which connection is shared, by name. `area` is the root
+   * driver's area (`legacy`); the shared connection is recorded for the `opened` hook
+   * (`sharedWith`).
    * @throws {DeveloperError} `leyyo.bucket.ambiguous-share` when several match.
    */
-  protected shareOf<R extends BucketRoot>(own: R, attached: readonly R[]): R | undefined {
+  protected shareOf<R extends BucketRoot>(
+    own: R,
+    attached: readonly R[],
+    area: string,
+  ): R | undefined {
     const wanted = plain(own.$leyyo.options());
     const matches = attached.filter(
       (r) =>
@@ -408,6 +420,7 @@ export abstract class BucketBase<
       );
     }
     const shared = matches[0];
+    this._bucketShared = shared === undefined ? undefined : { area, name: shared.name };
     if (shared !== undefined) {
       log.info('a bucket connection shares a connection', {
         bucket: this.name,
@@ -472,6 +485,17 @@ export abstract class BucketBase<
       }
       this._native = native;
     });
+    this._bucketOpenedAt = Date.now();
+    sourceHookTool.opened(bucketHooks, {
+      area: 'bucket',
+      tech: this.tech,
+      name: this.name,
+      driver: this,
+      settings: this._bucketSettings,
+      options: this.resolved(),
+      library: this._bucketLibrary,
+      ...(this._bucketShared === undefined ? {} : { sharedWith: this._bucketShared }),
+    });
   }
 
   /**
@@ -488,6 +512,13 @@ export abstract class BucketBase<
       await this.shut(native);
     } catch (e) {
       throw this.mapError(e, 'close');
+    } finally {
+      sourceHookTool.closed(bucketHooks, {
+        area: 'bucket',
+        tech: this.tech,
+        name: this.name,
+        openedAt: this._bucketOpenedAt,
+      });
     }
   }
 

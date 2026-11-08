@@ -49,6 +49,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
   attaches `bucketMetrics` (`bucket_operations_total{connection, op, result}`,
   `bucket_operation_duration_seconds{connection, op}`), measured in the base for every driver;
   labels never hold a key, a prefix or metadata (`inf.4.3`).
+- The base sends the hooks of `buckets.hook(...)` (`docs/hooks.md` of leyyo/common-mono):
+  `connect()` calls `sourceHookTool.opened` after a successful open and `close()` calls
+  `sourceHookTool.closed`, with the settings and the `.native(...)` the base keeps; drivers, the
+  memory one included, do nothing for them. The hook set is `bucketHooks` in `src/hooks.ts`, not
+  exported; `buckets.$testReset()` forgets the hooks too. A driver built on another repo's driver
+  gives `shareOf` the root's area (bucket-sftp on legacy-sftp: `legacy`); it records the shared
+  connection, which `opened` sends as `sharedWith`.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 - Error texts live in `workspaces/base/src/assets/i18n/en.json` (the leyyo `txt` rule); a test

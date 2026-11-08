@@ -27,7 +27,7 @@ class SharingBucket extends FakeBucket {
     )
       .configure({})
       .$leyyo.build();
-    return bucket.shareOf(own, attached);
+    return bucket.shareOf(own, attached, 'legacy');
   }
 }
 

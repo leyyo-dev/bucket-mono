@@ -37,6 +37,7 @@ export {
   type BucketErrorClass,
 } from './errors.ts';
 export { BucketHost } from './host.ts';
+export type { BucketHook } from './hooks.ts';
 export { InjectBucket } from './inject.ts';
 export {
   bucketMetrics,

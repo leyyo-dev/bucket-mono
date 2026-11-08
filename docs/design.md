@@ -143,3 +143,13 @@ it on an SFTP server through `@leyyo/legacy-sftp` of leyyo/legacy-mono (`dsr.5`)
 whose keys but the secrets fall back to `LEGACY_SFTP_*`, and an attached `LegacySftp` with the
 same parameters is shared (`BucketBase.shareOf`). Replacing a file is atomic through
 `posix-rename@openssh.com`; `requireMount` does not apply over SFTP.
+
+## Hooks (2026-11-08)
+
+Following `docs/hooks.md` of leyyo/common-mono: `buckets.hook(...)` takes a hook of the area
+(`opened`, `closed`) or a transport (`bucket.opened`, `bucket.closed`); the base sends `opened`
+after a successful `connect()` and `closed` from `close()`, through `sourceHookTool` of
+`@leyyo/core`, so every driver has them. Secrets of the driver's config go out as HMAC digests;
+nothing is built without a hook; a hook never fails the work. `shareOf` takes the root's area
+(`legacy` for `@leyyo/bucket-sftp`) and records a shared `LegacySftp`, which `opened` sends as
+`sharedWith`.
