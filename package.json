@@ -24,6 +24,7 @@
   "workspaces": [
     "workspaces/base",
     "workspaces/fs",
+    "workspaces/sftp",
     "workspaces/s3",
     "workspaces/aws",
     "workspaces/minio",

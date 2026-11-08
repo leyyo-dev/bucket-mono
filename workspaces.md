@@ -2,6 +2,7 @@
 
 - @leyyo/bucket (base)
 - @leyyo/bucket-fs
+- @leyyo/bucket-sftp (the fs layout over SFTP, on @leyyo/legacy-sftp)
 - @leyyo/bucket-s3 (the generic S3 driver; every vendor below builds on it)
 - @leyyo/bucket-aws (Amazon S3)
 - @leyyo/bucket-minio

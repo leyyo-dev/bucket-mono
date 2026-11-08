@@ -5,6 +5,7 @@ export {
   BucketBase,
   type BucketBaseLeyyo,
   type BucketOptions,
+  type BucketRoot,
   type BucketSettings,
   type BucketBody,
   type BucketCopyOptions,

@@ -38,6 +38,7 @@ come out as the same error classes. All workspaces share one version. The design
 | --------- | ---------------------- | ------------------------- | -------------------------------------------------------------- |
 | base      | `workspaces/base`      | `@leyyo/bucket`           | the bucket base, the memory bucket and the shared driver tests |
 | fs        | `workspaces/fs`        | `@leyyo/bucket-fs`        | a folder on a disk or NFS, links through the application       |
+| sftp      | `workspaces/sftp`      | `@leyyo/bucket-sftp`      | the fs layout on an SFTP server, through `@leyyo/legacy-sftp`  |
 | s3        | `workspaces/s3`        | `@leyyo/bucket-s3`        | the generic S3 driver; every vendor below builds on it         |
 | aws       | `workspaces/aws`       | `@leyyo/bucket-aws`       | Amazon S3                                                      |
 | minio     | `workspaces/minio`     | `@leyyo/bucket-minio`     | MinIO                                                          |

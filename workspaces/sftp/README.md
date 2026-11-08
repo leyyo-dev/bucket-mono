@@ -1,0 +1,156 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██                           ░██                  ░██
+░██                           ░██                  ░██
+░████████ ░██    ░██ ░███████ ░██    ░██░███████░████████
+░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██  ░██
+░██    ░██░██    ░██░██       ░███████ ░█████████  ░██
+░███   ░██░██   ░███░██    ░██░██   ░██░██         ░██
+░██░█████  ░█████░██ ░███████ ░██    ░██░███████    ░████
+
+             ░████   ░██
+            ░██      ░██
+ ░███████░████████░████████░████████
+░██         ░██      ░██   ░██    ░██
+ ░███████   ░██      ░██   ░██    ░██
+       ░██  ░██      ░██   ░███   ░██
+ ░███████   ░██       ░████░██░█████
+                           ░██
+                           ░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 bucket
+🟩 storage
+🟩 object-storage
+🟩 file-system
+🟩 sftp
+🟩 ssh
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/bucket-sftp
+
+The SFTP driver of `@leyyo/bucket`: a folder of an SFTP server as a bucket, with the layout and
+the rules of `@leyyo/bucket-fs`, over a connection of `@leyyo/legacy-sftp` (ssh2). For a file
+server that is reached only over SSH.
+
+```ts
+import { BUCKET_SFTP_CONFIG, BucketSftp } from '@leyyo/bucket-sftp';
+
+BucketSftp.create().configure(BUCKET_SFTP_CONFIG).attach(); // BUCKET_SFTP_*, then LEGACY_SFTP_*
+BucketSftp.create('reports').configure(BUCKET_SFTP_CONFIG).attach(); // BUCKET_SFTP_REPORTS_*
+BucketSftp.create('files')
+  .configure({
+    host: 'files.example.com',
+    user: 'app',
+    privateKey,
+    hostFingerprint: 'SHA256:...',
+    root: '/data/buckets',
+    name: 'uploads',
+    shouldCreate: true,
+    link: { baseUrl: 'https://files.example.com/uploads', secret },
+  })
+  .native({ keepaliveInterval: 10_000 }) // ssh2's ConnectConfig, without what the options set
+  .attach();
+```
+
+| Option                          | Key                                             | Falls back to                  | Meaning                                                                  |
+| ------------------------------- | ----------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------ |
+| `host`                          | `BUCKET_SFTP_HOST`                              | `LEGACY_SFTP_HOST`             | the SFTP server (required)                                               |
+| `port`                          | `BUCKET_SFTP_PORT`                              | `LEGACY_SFTP_PORT`             | its port; `22` by default                                                |
+| `user`                          | `BUCKET_SFTP_USER`                              | `LEGACY_SFTP_USER`             | the user to log in as (required)                                         |
+| `password`                      | `BUCKET_SFTP_PASSWORD`                          | none (secret)                  | the password of the user                                                 |
+| `privateKey`                    | `BUCKET_SFTP_PRIVATE_KEY`                       | none (secret)                  | the private key of the user, its text                                    |
+| `passphrase`                    | `BUCKET_SFTP_PASSPHRASE`                        | none (secret)                  | the passphrase of an encrypted key                                       |
+| `hostFingerprint`               | `BUCKET_SFTP_HOST_FINGERPRINT`                  | `LEGACY_SFTP_HOST_FINGERPRINT` | the server's host key (`SHA256:...`); not verified without it            |
+| `connectTimeoutMs`, `timeoutMs` | `BUCKET_SFTP_CONNECT_TIMEOUT_MS`, `_TIMEOUT_MS` | `LEGACY_SFTP_...`              | the timeouts of the SSH connection                                       |
+| `root`                          | `BUCKET_SFTP_ROOT`                              | `LEGACY_SFTP_ROOT`             | the folder on the server that holds the buckets (required)               |
+| `name`                          | `BUCKET_SFTP_NAME`                              |                                | the bucket folder under the root (required)                              |
+| `requestTimeoutMs`              | `BUCKET_SFTP_REQUEST_TIMEOUT_MS`                |                                | how long one SFTP request may take; the checks take 5 seconds without it |
+| `link.baseUrl`                  | `BUCKET_SFTP_LINK_BASE_URL`                     |                                | the application's route for links; no links without it                   |
+| `link.secret`                   | `BUCKET_SFTP_LINK_SECRET`                       | none (secret)                  | the HMAC secret of the links, at least 32 characters                     |
+| `prefix`, ...                   | `BUCKET_SFTP_PREFIX`, ...                       |                                | the options every bucket has (`_SHOULD_CREATE`, ...)                     |
+
+The config is a fork of `LegacySftpConfig` (`dsr.5`): a key that is not set falls back to the
+`LEGACY_SFTP_*` key of the same field, so one set of keys serves an SFTP connection and the
+bucket on it, and the connection is shared (below). Secrets never fall back: the password, the
+private key, its passphrase and the link secret are set as `BUCKET_SFTP_*` on their own. A bucket
+named other than `main` reads `BUCKET_SFTP_<NAME>_*` only, with no fallback. `requireMount` of the
+file system driver does not exist here: an SFTP server tells no device, so a mount cannot be
+checked over it.
+
+## The root on the server
+
+The root is a folder on the server, relative to the login folder (`leyyo-bucket`) or absolute
+(`/data/buckets`); it is the root of the SFTP connection too. The driver never creates it. At the
+start (and on every `ping`, within `requestTimeoutMs`, 5 seconds by default) it must exist and be a
+folder (else `BucketNotFoundError`) and take a file: a probe is written and deleted under
+`<root>/.leyyo-tmp`, the only folder the driver creates by itself (else
+`BucketAuthenticationError`). Create it once as the user of the connection, so the user owns it:
+
+```bash
+ssh -p 2222 app@files.example.com 'mkdir -p leyyo-bucket'
+```
+
+`shouldCreate` creates only the bucket folder and its metadata folder in the root; without it a
+missing bucket folder is `BucketNotFoundError`.
+
+## Layout
+
+The layout of `@leyyo/bucket-fs`, unchanged:
+
+```text
+<root>/
+├── .leyyo-tmp/                       files being written, renamed into place
+├── .leyyo-meta/<bucket>/<key>.json   { key, hash, size, lastModified, etag, contentType, ... }
+└── <bucket>/<h[0..3]>/<h[3..6]>/<h>  the object; h = SHA-1 hex of the full key
+```
+
+Every write goes into `.leyyo-tmp` and is renamed into place, so a reader never sees half a file.
+A write that may replace an object uses `posix-rename@openssh.com` (OpenSSH; atomic). A server
+without the extension gets the old file removed first and then the plain rename, which is not
+atomic. `canOverwrite: false` uses the plain SFTP rename, which never replaces a file: OpenSSH
+makes it with a hard link, so of two writers only one wins (`BucketConflictError` for the other).
+`copy` reads the object and writes the copy through the connection: SFTP has no server-side copy
+that every server offers. Range reads read only the asked bytes.
+
+## Sharing the connection
+
+At bootstrap the bucket builds its `LegacySftp` with the connection fields of its options (`host`,
+`port`, `user`, `password`, `privateKey`, `passphrase`, `hostFingerprint`, `connectTimeoutMs`,
+`timeoutMs`, `root`) and its `.native(...)`, outside the legacy pool. When the application has
+attached a `LegacySftp` with the same values (compared deeply, `.native(...)` included), the
+bucket uses that connection instead (`dsr.5.5`) and logs once which one it shares, by name; the
+values never reach a log or an error. The shared connection stays its own host's: the bucket opens
+it when it starts first, never closes it, and its health check and metrics stay the connection's.
+When several attached connections match, the start stops with the `DeveloperError`
+`leyyo.bucket.ambiguous-share`. A connection of its own is closed with the bucket. `sftp` gives
+the connection the bucket runs on while it is open.
+
+```ts
+LegacySftp.create().configure(LEGACY_SFTP_CONFIG).attach(); // LEGACY_SFTP_*
+BucketSftp.create().configure(BUCKET_SFTP_CONFIG).attach(); // shares it: BUCKET_SFTP_PASSWORD and
+// BUCKET_SFTP_NAME are set, every other key falls back
+```
+
+When the connection drops, the next operation connects again (`@leyyo/legacy-sftp`).
+
+## Links
+
+As in `@leyyo/bucket-fs`: links point at a route of the application, signed with `link.secret`,
+and the route checks them with `checkLink(url, method)`.
+
+## Tests
+
+The shared suite runs always against an in-process SSH server (`test/server.ts`, a copy of the
+one of `@leyyo/legacy-ssh`'s tests; it offers no SFTP extension, so it covers the rename without
+`posix-rename`), against `my-openssh` when `BUCKET_SFTP_HOST` is set (`_PORT`, `_USER`,
+`_PASSWORD`, `_HOST_FINGERPRINT`, `_ROOT`, `_NAME`), and once more when only `LEGACY_SFTP_*` and
+`BUCKET_SFTP_PASSWORD` are set, through the fallback.

@@ -94,6 +94,7 @@ are developer errors.
 | Driver  | Library                 | Notes                                                              |
 | ------- | ----------------------- | ------------------------------------------------------------------ |
 | `fs`    | Node.js                 | a mounted folder; objects at SHA-1 paths, metadata by key          |
+| `sftp`  | `@leyyo/legacy-sftp`    | the layout of `fs` on an SFTP server, through legacy-sftp          |
 | `s3`    | AWS SDK v3              | the generic S3 driver; each vendor has its own package built on it |
 | `gcs`   | `@google-cloud/storage` | default credentials chain without options                          |
 | `azure` | `@azure/storage-blob`   | connection string, or `url` with `DefaultAzureCredential`          |
@@ -137,4 +138,8 @@ and the health check instead of filling the node's disk.
 Objects spread over at most 4096 × 4096 folders whatever the keys look like; the metadata keeps
 the key's own path, so `list` walks it in key order by prefix. A file put into the bucket folder by
 other means is not an object. The file operations sit behind `BucketFsFiles`, so another
-transport (SFTP, later) reuses the layout.
+transport reuses the layout: `@leyyo/bucket-sftp` (`BucketSftp extends BucketFs`, 2026-11-08) runs
+it on an SFTP server through `@leyyo/legacy-sftp` of leyyo/legacy-mono (`dsr.5`): `BUCKET_SFTP_*`,
+whose keys but the secrets fall back to `LEGACY_SFTP_*`, and an attached `LegacySftp` with the
+same parameters is shared (`BucketBase.shareOf`). Replacing a file is atomic through
+`posix-rename@openssh.com`; `requireMount` does not apply over SFTP.

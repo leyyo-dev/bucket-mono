@@ -1,0 +1,138 @@
+import { DeveloperError } from '@leyyo/core';
+import { BucketSetup, type BucketErrorClass, type BucketSettings } from '@leyyo/bucket';
+import { BucketFs, type BucketFsFiles } from '@leyyo/bucket-fs';
+import { legacies } from '@leyyo/legacy';
+import type { LegacySshNative } from '@leyyo/legacy-ssh';
+import { LegacySftp, type LegacySftpOptions } from '@leyyo/legacy-sftp';
+import { BucketSftpConfig, type BucketSftpOptions } from './config/sftp.config.ts';
+import { BucketSftpFiles } from './files.ts';
+
+/**
+ * The setup of `BucketSftp`: `.configure(...)`, `.native(...)` with ssh2's `ConnectConfig` (the
+ * keys the options set left out), `.attach()`.
+ */
+export class BucketSftpSetup extends BucketSetup<
+  BucketSftp,
+  BucketSftpOptions,
+  BucketSftpOptions,
+  LegacySshNative
+> {}
+
+/**
+ * `BucketFs` without its static side: `BucketSftp.create` gives a setup of other options (the
+ * server's are required), which TypeScript would refuse as an override of `BucketFs.create`. The
+ * class is `BucketFs` itself (`instanceof BucketFs` holds); only its type is narrowed.
+ */
+const BucketFsBase = BucketFs as unknown as abstract new (
+  tech: string,
+  name: string,
+  settings: BucketSettings<BucketSftpOptions, BucketSftpOptions>,
+  library?: unknown,
+) => BucketFs<BucketSftpOptions>;
+
+/**
+ * A folder of an SFTP server as a bucket, over a connection of `@leyyo/legacy-sftp`:
+ * `BucketSftp.create().configure(BUCKET_SFTP_CONFIG).attach()` reads `BUCKET_SFTP_*` (falling back
+ * to `LEGACY_SFTP_*`), `.configure({ host, user, password, root, name })` takes the options.
+ *
+ * The layout and the rules are those of `BucketFs`: an object at
+ * `<root>/<bucket>/<h[0..3]>/<h[3..6]>/<h>` (`h` the SHA-1 hex of its full key), its metadata at
+ * `<root>/.leyyo-meta/<bucket>/<key>.json`, every write into `<root>/.leyyo-tmp` and renamed into
+ * place. The root is never created; it is checked at the start and on every `ping`.
+ *
+ * At bootstrap it shares an attached `LegacySftp` with the same connection parameters (its
+ * options and `.native(...)`, `dsr.5.5`), or opens one of its own with the code of
+ * `@leyyo/legacy-sftp`, outside the legacy pool; it closes only its own.
+ */
+export class BucketSftp extends BucketFsBase {
+  private _sftpFiles: BucketSftpFiles | undefined;
+
+  /** The setup of an SFTP bucket. */
+  static create(name?: string): BucketSftpSetup {
+    return new BucketSftpSetup(
+      name,
+      (settings, n, library) => new BucketSftp(n, settings, library),
+      BucketSftpConfig,
+    );
+  }
+
+  /** Takes the name, the settings and what `.native(...)` gave. */
+  protected constructor(
+    name: string,
+    settings: BucketSettings<BucketSftpOptions, BucketSftpOptions>,
+    library: LegacySshNative | undefined,
+  ) {
+    super('sftp', name, settings, library);
+  }
+
+  /**
+   * The SFTP connection the bucket runs on: an attached `LegacySftp` it shares, or its own.
+   * @throws {DeveloperError} `leyyo.bucket.not-open` before `connect`.
+   */
+  get sftp(): LegacySftp {
+    const files = this._sftpFiles;
+    if (files === undefined || !this.isConnected) {
+      throw new DeveloperError(
+        'leyyo.bucket.not-open',
+        'The SFTP connection exists once the bucket is open',
+        { bucket: this.name },
+      );
+    }
+    return files.connection;
+  }
+
+  /**
+   * The files over SFTP: shares an attached `LegacySftp` with the same connection parameters, or
+   * builds one of its own, and connects it (nothing when it is open).
+   * @throws {DeveloperError} `leyyo.bucket.ambiguous-share` when several attached connections
+   * match.
+   */
+  protected override async openFiles(): Promise<BucketFsFiles> {
+    const library = this.$leyyo.library as LegacySshNative | undefined;
+    const setup = LegacySftp.create(this.name).configure(this._serverOf());
+    const own = (library === undefined ? setup : setup.native(library)).$leyyo.build();
+    const attached = legacies.list().filter((c): c is LegacySftp => c instanceof LegacySftp);
+    const shared = this.shareOf(own, attached);
+    const connection = shared ?? own;
+    try {
+      // A shared connection may not be open yet when this host starts first; opening it again is
+      // nothing, and its own host closes it.
+      await connection.connect();
+    } catch (e) {
+      throw BucketSftpFiles.fromConnection(e);
+    }
+    const files = new BucketSftpFiles(
+      connection,
+      shared === undefined,
+      this.options.requestTimeoutMs,
+    );
+    this._sftpFiles = files;
+    return files;
+  }
+
+  /** `requireMount` does not apply: SFTP tells no device. */
+  protected override checkMount(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected override errorClassOf(e: unknown): BucketErrorClass | undefined {
+    return BucketSftpFiles.classOf(e) ?? super.errorClassOf(e);
+  }
+
+  /** The connection parameters of the options: the fields of `LegacySftpOptions`. */
+  private _serverOf(): LegacySftpOptions {
+    const o = this.options;
+    return {
+      host: o.host,
+      port: o.port,
+      user: o.user,
+      password: o.password,
+      privateKey: o.privateKey,
+      passphrase: o.passphrase,
+      hostFingerprint: o.hostFingerprint,
+      connectTimeoutMs: o.connectTimeoutMs,
+      timeoutMs: o.timeoutMs,
+      root: o.root,
+    };
+  }
+}

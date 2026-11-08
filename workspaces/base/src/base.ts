@@ -1,8 +1,10 @@
 import { PassThrough, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
+import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
   DeveloperError,
+  logger,
   sourceSettings,
   type ErrorParams,
   type SourceSettings,
@@ -233,6 +235,41 @@ export interface BucketBaseLeyyo<O> {
   readonly library: unknown;
 }
 
+/**
+ * A connection of another repo's driver that a bucket driver builds on (`dsr.5`): its name, its
+ * options and what `.native(...)` gave it.
+ */
+export interface BucketRoot {
+  /** The name of the connection in its own pool. */
+  readonly name: string;
+  /** Its options, resolved after the config is loaded, and its `.native(...)`. */
+  readonly $leyyo: { options(): object; readonly library: unknown };
+}
+
+const log = logger.named('leyyo.bucket');
+
+/**
+ * The values of options as plain data, to compare them: no class, no `undefined` field and no
+ * empty object, so options given in code and a config read from the environment compare equal.
+ */
+const plain = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(plain);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value)) {
+    const inner = plain(field);
+    const isEmpty = typeof inner === 'object' && inner !== null && Object.keys(inner).length === 0;
+    if (inner !== undefined && !isEmpty) {
+      out[key] = inner;
+    }
+  }
+  return out;
+};
+
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const METADATA_NAME = /^[a-z][a-z0-9_]*$/;
 const PRINTABLE = /^[\x20-\x7e]*$/;
@@ -344,6 +381,40 @@ export abstract class BucketBase<
    */
   protected toOptions(values: C): O {
     return values as unknown as O;
+  }
+
+  /**
+   * The attached connection of the root driver a driver built on it shares (`dsr.5.5`): of the same
+   * class as `own` (the connection the driver would open), with the same connection parameters
+   * (its options, compared after the config is resolved) and the same `.native(...)`, both compared
+   * deeply. `undefined` when none matches; the driver then opens `own`. The values never reach a
+   * log or an error; the start logs once which connection is shared, by name.
+   * @throws {DeveloperError} `leyyo.bucket.ambiguous-share` when several match.
+   */
+  protected shareOf<R extends BucketRoot>(own: R, attached: readonly R[]): R | undefined {
+    const wanted = plain(own.$leyyo.options());
+    const matches = attached.filter(
+      (r) =>
+        r !== own &&
+        r.constructor === own.constructor &&
+        isDeepStrictEqual(r.$leyyo.library, own.$leyyo.library) &&
+        isDeepStrictEqual(plain(r.$leyyo.options()), wanted),
+    );
+    if (matches.length > 1) {
+      throw new DeveloperError(
+        'leyyo.bucket.ambiguous-share',
+        'Several connections have the parameters of this bucket connection',
+        { bucket: this.name, connections: matches.map((r) => r.name) },
+      );
+    }
+    const shared = matches[0];
+    if (shared !== undefined) {
+      log.info('a bucket connection shares a connection', {
+        bucket: this.name,
+        connection: shared.name,
+      });
+    }
+    return shared;
   }
 
   /**

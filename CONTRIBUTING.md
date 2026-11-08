@@ -64,17 +64,18 @@ standard TC39 decorators, `@leyyo/core` imported first.
   keys are set (`dsr.7.1`) and is skipped otherwise; each also has tests without a server (setup,
   config and error mapping). The values are in the "Env" blocks of the Docker catalog; a storage
   that differs in a way the driver cannot change skips a test with `gaps` and a reason:
-  | Keys                                                                  | Local container   |
-  | --------------------------------------------------------------------- | ----------------- |
-  | `BUCKET_S3_ENDPOINT`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NAME` | `my-minio`        |
-  | `BUCKET_MINIO_*` (the same keys)                                      | `my-minio`        |
-  | `BUCKET_SEAWEEDFS_*`                                                  | `my-seaweedfs`    |
-  | `BUCKET_GARAGE_*` (with `_REGION=garage`)                             | `my-garage`       |
-  | `BUCKET_CEPH_*` (the endpoint by IP)                                  | `my-ceph` (amd64) |
-  | `BUCKET_AWS_NAME`, `_REGION`, credentials of the SDK's chain          | none              |
-  | `BUCKET_R2_*`, `BUCKET_B2_*`, `BUCKET_WASABI_*`, `BUCKET_SPACES_*`    | none (an account) |
-  | `BUCKET_GCS_API_ENDPOINT`, `_PROJECT_ID`, `_NAME`                     | `my-fake-gcs`     |
-  | `BUCKET_AZURE_CONNECTION_STRING`, `_NAME`                             | `my-azurite`      |
+  | Keys                                                                                                                                             | Local container   |
+  | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+  | `BUCKET_S3_ENDPOINT`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NAME`                                                                            | `my-minio`        |
+  | `BUCKET_MINIO_*` (the same keys)                                                                                                                 | `my-minio`        |
+  | `BUCKET_SEAWEEDFS_*`                                                                                                                             | `my-seaweedfs`    |
+  | `BUCKET_GARAGE_*` (with `_REGION=garage`)                                                                                                        | `my-garage`       |
+  | `BUCKET_CEPH_*` (the endpoint by IP)                                                                                                             | `my-ceph` (amd64) |
+  | `BUCKET_AWS_NAME`, `_REGION`, credentials of the SDK's chain                                                                                     | none              |
+  | `BUCKET_R2_*`, `BUCKET_B2_*`, `BUCKET_WASABI_*`, `BUCKET_SPACES_*`                                                                               | none (an account) |
+  | `BUCKET_GCS_API_ENDPOINT`, `_PROJECT_ID`, `_NAME`                                                                                                | `my-fake-gcs`     |
+  | `BUCKET_AZURE_CONNECTION_STRING`, `_NAME`                                                                                                        | `my-azurite`      |
+  | `BUCKET_SFTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_HOST_FINGERPRINT`, `_ROOT`, `_NAME` (the keys but the secrets fall back to `LEGACY_SFTP_*`) | `my-openssh`      |
 - The suite works under a prefix of its own and deletes what it wrote, so a shared bucket is fine.
   It creates the bucket when it is missing.
 - The link tests need something that answers a link: the file system test answers it like an

@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { DeveloperError } from '@leyyo/core';
+import { buckets, BucketSetup, type BucketRoot, type BucketOptions } from '@leyyo/bucket';
+import { FakeBucket } from './fake.ts';
+
+/** A connection of a root driver: its name, options and `.native(...)`. */
+class Root implements BucketRoot {
+  readonly name: string;
+  readonly $leyyo: { options(): object; readonly library: unknown };
+
+  constructor(name: string, options: object, library?: unknown) {
+    this.name = name;
+    this.$leyyo = { options: () => options, library };
+  }
+}
+
+/** Another root driver with the same options. */
+class OtherRoot extends Root {}
+
+/** A bucket that shows the share it would pick. */
+class SharingBucket extends FakeBucket {
+  static share(own: Root, attached: readonly Root[]): Root | undefined {
+    const bucket = new BucketSetup<SharingBucket, BucketOptions>(
+      'sharing',
+      (settings, n) => new SharingBucket(n, settings),
+      undefined,
+    )
+      .configure({})
+      .$leyyo.build();
+    return bucket.shareOf(own, attached);
+  }
+}
+
+const server = { host: 'files.example.com', port: 22, user: 'ada', password: 'secret' };
+
+afterEach(() => {
+  buckets.$testReset();
+});
+
+describe('[8.1] shareOf (dsr.5.5)', () => {
+  it('[8.1.1] shares the attached connection with the same parameters', () => {
+    const attached = new Root('files', { ...server, timeoutMs: undefined });
+    const other = new Root('reports', { ...server, user: 'bob' });
+    expect(SharingBucket.share(new Root('main', server), [other, attached])).toBe(attached);
+  });
+
+  it('[8.1.2] opens its own when the parameters, the native or the class differ', () => {
+    const own = new Root('main', server, { keepaliveInterval: 1000 });
+    const attached = [
+      new Root('password', { ...server, password: 'other' }, { keepaliveInterval: 1000 }),
+      new Root('native', server, { keepaliveInterval: 2000 }),
+      new Root('bare', server),
+      new OtherRoot('class', server, { keepaliveInterval: 1000 }),
+    ];
+    expect(SharingBucket.share(own, attached)).toBeUndefined();
+    expect(SharingBucket.share(own, [])).toBeUndefined();
+  });
+
+  it('[8.1.3] several matches stop the start, naming them but not the values', () => {
+    const attached = [new Root('one', server), new Root('two', { ...server })];
+    let error: unknown;
+    try {
+      SharingBucket.share(new Root('main', server), attached);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(DeveloperError);
+    expect(error).toMatchObject({
+      code: 'leyyo.bucket.ambiguous-share',
+      params: { bucket: 'sharing', connections: ['one', 'two'] },
+    });
+    expect(JSON.stringify((error as DeveloperError).params)).not.toContain('secret');
+  });
+});

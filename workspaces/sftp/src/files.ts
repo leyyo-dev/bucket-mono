@@ -1,0 +1,520 @@
+import { posix } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { BaseError, DeveloperError } from '@leyyo/core';
+import {
+  BucketAuthenticationError,
+  BucketConflictError,
+  BucketNotFoundError,
+  BucketObjectNotFoundError,
+  BucketUnavailableError,
+  type BucketErrorClass,
+} from '@leyyo/bucket';
+import type { BucketFsEntry, BucketFsFiles, BucketFsStat } from '@leyyo/bucket-fs';
+import { LegacyAuthenticationError, LegacyQuotaError, LegacyUnavailableError } from '@leyyo/legacy';
+import { ssh2, type Ssh2 } from '@leyyo/legacy-ssh';
+import type { LegacySftp } from '@leyyo/legacy-sftp';
+
+// ssh2 comes with @leyyo/legacy-ssh, which re-exports it.
+type SFTPWrapper = Ssh2.SFTPWrapper;
+type Attributes = Ssh2.Attributes;
+
+const { STATUS_CODE } = ssh2.utils.sftp;
+
+/** The status codes of SFTP and their error classes; `FAILURE` is the storage's. */
+const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
+  [STATUS_CODE.NO_SUCH_FILE]: BucketObjectNotFoundError,
+  [STATUS_CODE.PERMISSION_DENIED]: BucketAuthenticationError,
+  [STATUS_CODE.NO_CONNECTION]: BucketUnavailableError,
+  [STATUS_CODE.CONNECTION_LOST]: BucketUnavailableError,
+};
+
+/** The file type bits of a mode. */
+const TYPE_MASK = 0o170000;
+const FILE = 0o100000;
+const DIRECTORY = 0o040000;
+
+/** The levels of ssh2's errors for a server that cannot be reached or that went away. */
+const UNAVAILABLE_LEVELS: ReadonlySet<string> = new Set([
+  'client-socket',
+  'client-timeout',
+  'client-dns',
+  'protocol',
+]);
+
+/** Codes of Node's sockets for a server that cannot be reached. */
+const NET_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EPIPE',
+]);
+
+/** Messages of ssh2 for a connection or a channel that is gone. */
+const GONE = /^(Not connected|No response from server|Connection lost before handshake)/;
+
+/** ssh2 throws this before sending a request when the server does not offer the extension. */
+const UNSUPPORTED = 'Server does not support';
+
+/** What ssh2's callbacks give: an error, or the value. */
+type Callback<T> = (e: Error | null | undefined, value: T) => void;
+
+/** A failure the SFTP files report themselves; `errorClassOf` maps it by its kind. */
+class SftpFailure extends Error {
+  readonly kind: BucketErrorClass;
+
+  constructor(kind: BucketErrorClass, message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.kind = kind;
+  }
+}
+
+/**
+ * Reads a file of the SFTP channel: the channel is taken (the connection may come up again first)
+ * when the stream starts.
+ */
+class SftpReader extends Readable {
+  private readonly _open: () => Promise<Readable>;
+  private _remote: Readable | undefined;
+
+  constructor(open: () => Promise<Readable>) {
+    super();
+    this._open = open;
+  }
+
+  override _construct(callback: (e?: Error | null) => void): void {
+    this._open().then(
+      (remote) => {
+        this._remote = remote;
+        remote.on('data', (chunk: Buffer) => {
+          if (!this.push(chunk)) {
+            remote.pause();
+          }
+        });
+        remote.on('end', () => this.push(null));
+        remote.on('error', (e: Error) => this.destroy(e));
+        remote.pause();
+        callback();
+      },
+      (e: unknown) => {
+        callback(e as Error);
+      },
+    );
+  }
+
+  override _read(): void {
+    this._remote?.resume();
+  }
+
+  override _destroy(e: Error | null, callback: (e?: Error | null) => void): void {
+    this._remote?.destroy();
+    callback(e);
+  }
+}
+
+/**
+ * Writes a new file over the SFTP channel; it finishes when the server has closed the file, so a
+ * rename after it sees every byte.
+ */
+class SftpWriter extends Writable {
+  private readonly _open: () => Promise<Writable>;
+  private _remote: Writable | undefined;
+
+  constructor(open: () => Promise<Writable>) {
+    super();
+    this._open = open;
+  }
+
+  override _construct(callback: (e?: Error | null) => void): void {
+    this._open().then(
+      (remote) => {
+        this._remote = remote;
+        remote.on('error', (e: Error) => this.destroy(e));
+        callback();
+      },
+      (e: unknown) => {
+        callback(e as Error);
+      },
+    );
+  }
+
+  override _write(
+    chunk: Buffer,
+    _encoding: BufferEncoding,
+    callback: (e?: Error | null) => void,
+  ): void {
+    this._remote?.write(chunk, (e) => {
+      callback(e);
+    });
+  }
+
+  override _final(callback: (e?: Error | null) => void): void {
+    const remote = this._remote;
+    if (remote === undefined) {
+      callback();
+      return;
+    }
+    remote.once('close', () => {
+      callback(remote.errored);
+    });
+    remote.end();
+  }
+
+  override _destroy(e: Error | null, callback: (e?: Error | null) => void): void {
+    if (this._remote?.destroyed === false) {
+      this._remote.destroy();
+    }
+    callback(e);
+  }
+}
+
+/**
+ * The files of a bucket over the SFTP channel of a `LegacySftp` connection: the layout of
+ * `BucketFs` on a remote folder. Paths are the server's (POSIX, relative to the login folder or
+ * absolute). Each request waits at most `requestTimeoutMs` when it is given. A rename that replaces
+ * a file is `posix-rename@openssh.com` (atomic); one that must not replace is the plain SFTP
+ * rename, which OpenSSH makes with a hard link and which so refuses an existing target. Copies are
+ * read and written through the connection: SFTP has no copy of its own that every server offers.
+ */
+export class BucketSftpFiles implements BucketFsFiles {
+  private readonly _connection: LegacySftp;
+  private readonly _isOwned: boolean;
+  private readonly _timeoutMs: number | undefined;
+
+  /**
+   * Takes the connection, whether the bucket owns it (and closes it) and how long a request may
+   * take.
+   */
+  constructor(connection: LegacySftp, isOwned: boolean, timeoutMs: number | undefined) {
+    this._connection = connection;
+    this._isOwned = isOwned;
+    this._timeoutMs = timeoutMs;
+  }
+
+  /** The error class of an error of SFTP, of ssh2 or of the SFTP connection. */
+  static classOf(e: unknown): BucketErrorClass | undefined {
+    if (e instanceof SftpFailure) {
+      return e.kind;
+    }
+    if (e instanceof LegacyUnavailableError || e instanceof LegacyQuotaError) {
+      return BucketUnavailableError;
+    }
+    if (e instanceof LegacyAuthenticationError) {
+      return BucketAuthenticationError;
+    }
+    if (!(e instanceof Error) || e instanceof BaseError) {
+      return undefined;
+    }
+    const { code, level } = e as Error & { code?: unknown; level?: unknown };
+    if (typeof code === 'number') {
+      return STATUSES[code];
+    }
+    if (
+      level === 'client-authentication' ||
+      (level === 'handshake' && e.message.startsWith('Host denied'))
+    ) {
+      return BucketAuthenticationError;
+    }
+    if (
+      (typeof level === 'string' && UNAVAILABLE_LEVELS.has(level)) ||
+      (typeof code === 'string' && NET_CODES.has(code)) ||
+      GONE.test(e.message)
+    ) {
+      return BucketUnavailableError;
+    }
+    return undefined;
+  }
+
+  /**
+   * The connection's own errors as errors the bucket maps: an error of `@leyyo/legacy` would pass
+   * the bucket's mapping as it is, and a root `LegacySftp` refuses is a missing root of the bucket.
+   */
+  static fromConnection(e: unknown): unknown {
+    if (e instanceof DeveloperError && e.code === 'leyyo.legacy.sftp.invalid-root') {
+      return new SftpFailure(BucketNotFoundError, 'The root is missing or not a folder', e);
+    }
+    if (e instanceof BaseError && !(e instanceof DeveloperError)) {
+      return new SftpFailure(BucketSftpFiles.classOf(e) ?? BucketUnavailableError, e.message, e);
+    }
+    return e;
+  }
+
+  /** The SFTP connection the files run on. */
+  get connection(): LegacySftp {
+    return this._connection;
+  }
+
+  /** Whether the bucket opened the connection itself and closes it. */
+  get isOwned(): boolean {
+    return this._isOwned;
+  }
+
+  /** Joins POSIX path segments. */
+  join(...parts: string[]): string {
+    return posix.join(...parts);
+  }
+
+  /** The parent of a POSIX path. */
+  dirname(path: string): string {
+    return posix.dirname(path);
+  }
+
+  /** The attributes of a path, links followed; no device (SFTP tells none). */
+  async stat(path: string): Promise<BucketFsStat | undefined> {
+    const stats = await this._missing(
+      this._call<Attributes>((s, c) => {
+        s.stat(path, c);
+      }),
+    );
+    if (stats === undefined) {
+      return undefined;
+    }
+    // A server may leave out any attribute.
+    const { mode, size, mtime } = stats as Partial<Attributes>;
+    const type = (mode ?? 0) & TYPE_MASK;
+    return {
+      isFile: type === FILE,
+      isDirectory: type === DIRECTORY,
+      size: size ?? 0,
+      mtime: new Date((mtime ?? 0) * 1000),
+      // SFTP tells no device.
+      device: undefined,
+    };
+  }
+
+  /** Creates a folder; with `isRecursive` its missing parents too. Fine when it is a folder. */
+  async mkdir(path: string, isRecursive: boolean): Promise<void> {
+    if (isRecursive) {
+      await this._mkdirAll(path);
+      return;
+    }
+    await this._mkdirOne(path);
+  }
+
+  /** Reads a file, or the bytes `start` to `end` (inclusive) of it. */
+  createReadStream(
+    path: string,
+    range?: { readonly start: number; readonly end?: number },
+  ): Readable {
+    return new SftpReader(async () => {
+      const sftp = await this._channel();
+      return sftp.createReadStream(path, {
+        ...(range === undefined ? {} : { start: range.start }),
+        ...(range?.end === undefined ? {} : { end: range.end }),
+      });
+    });
+  }
+
+  /** Writes a new file (`wx`): fails when the path exists. */
+  createWriteStream(path: string): Writable {
+    return new SftpWriter(async () => {
+      const sftp = await this._channel();
+      return sftp.createWriteStream(path, { flags: 'wx' });
+    });
+  }
+
+  /**
+   * Moves a file: replacing with `posix-rename@openssh.com` (atomic), or, on a server without it,
+   * by removing the target first; without `canOverwrite` with the plain rename, which refuses an
+   * existing target (`BucketConflictError`).
+   */
+  async rename(from: string, to: string, canOverwrite: boolean): Promise<void> {
+    if (canOverwrite) {
+      try {
+        await this._call<undefined>((s, c) => {
+          s.ext_openssh_rename(from, to, (e) => {
+            c(e, undefined);
+          });
+        });
+        return;
+      } catch (e) {
+        if (!(e instanceof Error) || !e.message.startsWith(UNSUPPORTED)) {
+          throw e;
+        }
+      }
+      // A server without posix-rename: the plain rename never replaces, so the target goes first.
+      await this.unlink(to);
+    }
+    try {
+      await this._call<undefined>((s, c) => {
+        s.rename(from, to, (e) => {
+          c(e, undefined);
+        });
+      });
+    } catch (e) {
+      const code = (e as { code?: unknown } | undefined)?.code;
+      if (code === STATUS_CODE.FAILURE && (await this.stat(to)) !== undefined) {
+        throw new SftpFailure(BucketConflictError, 'The target exists', e);
+      }
+      throw e;
+    }
+  }
+
+  /** Copies a file into a new path, read and written through the connection. */
+  async copyFile(from: string, to: string): Promise<void> {
+    await pipeline(this.createReadStream(from), this.createWriteStream(to));
+  }
+
+  /** Deletes a file; `false` when it did not exist. */
+  async unlink(path: string): Promise<boolean> {
+    const done = await this._missing(
+      this._call<true>((s, c) => {
+        s.unlink(path, (e) => {
+          c(e, true);
+        });
+      }),
+    );
+    return done === true;
+  }
+
+  /** Deletes an empty folder; `false` when it is missing or not empty. */
+  async rmdir(path: string): Promise<boolean> {
+    try {
+      await this._call<undefined>((s, c) => {
+        s.rmdir(path, (e) => {
+          c(e, undefined);
+        });
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The entries of a folder, without `.` and `..`; `undefined` when it does not exist. */
+  async readdir(path: string): Promise<readonly BucketFsEntry[] | undefined> {
+    const items = await this._missing(
+      this._call<Ssh2.FileEntryWithStats[]>((s, c) => {
+        s.readdir(path, c);
+      }),
+    );
+    if (items === undefined) {
+      return undefined;
+    }
+    return items
+      .filter((i) => i.filename !== '.' && i.filename !== '..')
+      .map((i) => {
+        const type = ((i.attrs as Partial<Attributes>).mode ?? 0) & TYPE_MASK;
+        return { name: i.filename, isFile: type === FILE, isDirectory: type === DIRECTORY };
+      });
+  }
+
+  /** A text file (UTF-8), or `undefined` when it does not exist. */
+  async readFile(path: string): Promise<string | undefined> {
+    const content = await this._missing(
+      this._call<Buffer>((s, c) => {
+        s.readFile(path, c);
+      }),
+    );
+    return content?.toString('utf8');
+  }
+
+  /** Writes a text file (UTF-8), replacing it. */
+  async writeFile(path: string, text: string): Promise<void> {
+    await this._call<undefined>((s, c) => {
+      s.writeFile(path, text, (e) => {
+        c(e, undefined);
+      });
+    });
+  }
+
+  /** Closes the connection when the bucket owns it; a shared one stays open. */
+  async close(): Promise<void> {
+    if (this._isOwned) {
+      await this._connection.close();
+    }
+  }
+
+  /** The error class of an error of the files. */
+  errorClassOf(e: unknown): BucketErrorClass | undefined {
+    return BucketSftpFiles.classOf(e);
+  }
+
+  /** Creates a folder with its missing parents, from the deepest that exists. */
+  private async _mkdirAll(path: string): Promise<void> {
+    const found = await this.stat(path);
+    if (found?.isDirectory === true) {
+      return;
+    }
+    const parent = posix.dirname(path);
+    if (found === undefined && parent !== path && parent !== '.') {
+      await this._mkdirAll(parent);
+    }
+    await this._mkdirOne(path);
+  }
+
+  /** Creates one folder; fine when it is a folder (made by someone else in the meantime). */
+  private async _mkdirOne(path: string): Promise<void> {
+    try {
+      await this._call<undefined>((s, c) => {
+        s.mkdir(path, (e) => {
+          c(e, undefined);
+        });
+      });
+    } catch (e) {
+      if ((await this.stat(path))?.isDirectory !== true) {
+        throw e;
+      }
+    }
+  }
+
+  /** The SFTP channel of the connection; an error of the connection is one the bucket maps. */
+  private async _channel(): Promise<SFTPWrapper> {
+    try {
+      return await this._connection.$leyyo.channel();
+    } catch (e) {
+      throw BucketSftpFiles.fromConnection(e);
+    }
+  }
+
+  /** The value of a request, or `undefined` for a path that does not exist. */
+  private async _missing<T>(work: Promise<T>): Promise<T | undefined> {
+    try {
+      return await work;
+    } catch (e) {
+      if ((e as { code?: unknown } | undefined)?.code === STATUS_CODE.NO_SUCH_FILE) {
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Calls a method of the SFTP channel that takes a callback, within `requestTimeoutMs`; its
+   * synchronous throw rejects too.
+   */
+  private async _call<T>(work: (sftp: SFTPWrapper, callback: Callback<T>) => void): Promise<T> {
+    const sftp = await this._channel();
+    const request = new Promise<T>((resolve, reject) => {
+      work(sftp, (e, value) => {
+        if (e !== undefined && e !== null) {
+          reject(e);
+        } else {
+          resolve(value);
+        }
+      });
+    });
+    const ms = this._timeoutMs;
+    if (ms === undefined) {
+      return request;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new SftpFailure(BucketUnavailableError, `The request took more than ${String(ms)} ms`),
+        );
+      }, ms);
+    });
+    try {
+      return await Promise.race([request, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
