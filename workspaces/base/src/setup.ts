@@ -67,6 +67,12 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
     this._name = name ?? BUCKET_DEFAULT_NAME;
     this._create = create;
     this._own = own;
+    attachGuard.check({
+      kind: 'bucket',
+      name: this._name,
+      owner: '@leyyo/bucket',
+      skipCreator: true,
+    });
     bucketPool.track(this);
   }
 
