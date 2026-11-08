@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-gcs",
-  "version": "4.1.8",
+  "version": "4.1.9",
   "description": "The Google Cloud Storage driver of the Leyyo bucket base, on @google-cloud/storage",
   "keywords": [
     "leyyo",
@@ -57,11 +57,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.81",
+    "@leyyo/core": "^4.1.92",
     "@leyyo/bucket": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.81",
+    "@leyyo/core": "^4.1.92",
     "@leyyo/bucket": "*"
   },
   "dependencies": {

@@ -22,7 +22,7 @@ class SharingBucket extends FakeBucket {
   static share(own: Root, attached: readonly Root[]): Root | undefined {
     const bucket = new BucketSetup<SharingBucket, BucketOptions>(
       'sharing',
-      (settings, n) => new SharingBucket(n, settings),
+      (settings, n, _library, hooks) => new SharingBucket(n, settings, hooks),
       undefined,
     )
       .configure({})

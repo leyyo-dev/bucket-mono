@@ -8,6 +8,7 @@ import {
   sourceHookTool,
   sourceSettings,
   type ErrorParams,
+  type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
 import {
@@ -18,7 +19,7 @@ import {
   BucketUnavailableError,
   type BucketErrorClass,
 } from './errors.ts';
-import { bucketHooks } from './hooks.ts';
+import { bucketHooks, type BucketHook } from './hooks.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
 
 /** What `put` writes: text (UTF-8), bytes or a Node.js stream. */
@@ -301,6 +302,8 @@ export abstract class BucketBase<
   readonly tech: string;
   private readonly _bucketSettings: BucketSettings<O, C>;
   private readonly _bucketLibrary: unknown;
+  /** The connection's own hooks, from `.hook(...)` of its setup. */
+  private readonly _bucketHooks: HookSet<BucketHook> | undefined;
   private _bucketResolved: O | undefined;
   private _bucketPrefix: string | undefined;
   private _bucketLeyyo: BucketBaseLeyyo<O> | undefined;
@@ -311,7 +314,8 @@ export abstract class BucketBase<
   private _bucketShared: { readonly area: string; readonly name: string } | undefined;
 
   /**
-   * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
+   * Takes the driver, the name, where the settings come from and what `.native(...)` gave,
+   * and the hooks `.hook(...)` gave.
    * @throws {DeveloperError} `leyyo.bucket.invalid-name`.
    */
   protected constructor(
@@ -319,6 +323,7 @@ export abstract class BucketBase<
     name: string | undefined,
     settings: BucketSettings<O, C>,
     library?: unknown,
+    hooks?: HookSet<BucketHook>,
   ) {
     const given = name ?? BUCKET_DEFAULT_NAME;
     if (!NAME.test(given)) {
@@ -330,6 +335,7 @@ export abstract class BucketBase<
     this.name = given;
     this._bucketSettings = settings;
     this._bucketLibrary = library;
+    this._bucketHooks = hooks;
   }
 
   /**
@@ -495,6 +501,7 @@ export abstract class BucketBase<
       options: this.resolved(),
       library: this._bucketLibrary,
       ...(this._bucketShared === undefined ? {} : { sharedWith: this._bucketShared }),
+      own: this._bucketHooks,
     });
   }
 
@@ -518,6 +525,7 @@ export abstract class BucketBase<
         tech: this.tech,
         name: this.name,
         openedAt: this._bucketOpenedAt,
+        own: this._bucketHooks,
       });
     }
   }

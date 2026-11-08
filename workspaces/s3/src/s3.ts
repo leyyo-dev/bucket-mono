@@ -13,7 +13,7 @@ import {
 import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Readable } from 'node:stream';
-import { DeveloperError, logger } from '@leyyo/core';
+import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketBase,
@@ -33,6 +33,7 @@ import {
   type BucketRange,
   type BucketSettings,
   type BucketWrite,
+  type BucketHook,
 } from '@leyyo/bucket';
 import { BucketS3Config, type BucketS3Options } from './config/s3.config.ts';
 
@@ -144,19 +145,21 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   static create(name?: string): BucketS3Setup {
     return new BucketS3Setup(
       name,
-      (settings, n, library) => new BucketS3<BucketS3Options>('s3', n, settings, library),
+      (settings, n, library, hooks) =>
+        new BucketS3<BucketS3Options>('s3', n, settings, library, hooks),
       BucketS3Config,
     );
   }
 
-  /** Takes the driver (`s3`, or the vendor of a subclass), the name, the settings and the native. */
+  /** Takes the driver (`s3`, or the vendor of a subclass), the name, the settings, the native and the own hooks. */
   protected constructor(
     tech: string,
     name: string,
     settings: BucketSettings<O, O>,
     library: BucketS3Native | undefined,
+    hooks: HookSet<BucketHook> | undefined,
   ) {
-    super(tech, name, settings, library);
+    super(tech, name, settings, library, hooks);
     this._library = library ?? {};
   }
 

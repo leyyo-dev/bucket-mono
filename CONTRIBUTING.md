@@ -52,10 +52,17 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - The base sends the hooks of `buckets.hook(...)` (`docs/hooks.md` of leyyo/common-mono):
   `connect()` calls `sourceHookTool.opened` after a successful open and `close()` calls
   `sourceHookTool.closed`, with the settings and the `.native(...)` the base keeps; drivers, the
-  memory one included, do nothing for them. The hook set is `bucketHooks` in `src/hooks.ts`, not
+  memory one included, only forward a connection's own hooks (below). The hook set is `bucketHooks` in `src/hooks.ts`, not
   exported; `buckets.$testReset()` forgets the hooks too. A driver built on another repo's driver
   gives `shareOf` the root's area (bucket-sftp on legacy-sftp: `legacy`); it records the shared
   connection, which `opened` sends as `sharedWith`.
+- A connection's own hooks: `.hook(...)` of `BucketSetup` collects them into a `HookSet` made for the
+  connection, which the factory gets as its fourth argument and the driver passes on to
+  `BucketBase`'s constructor after the library (`undefined` without one), as it passes `.native(...)`.
+  The base gives it as `own` to `sourceHookTool.opened` and `closed`; `buckets.hook(...)` takes
+  `HookAddOptions` (`override`). A new driver forwards `hooks` the same way. The `LegacySftp` that
+  bucket-sftp builds for itself gets none of the bucket's own hooks: its events go to the defaults
+  (every data source, the legacy area).
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 - Error texts live in `workspaces/base/src/assets/i18n/en.json` (the leyyo `txt` rule); a test

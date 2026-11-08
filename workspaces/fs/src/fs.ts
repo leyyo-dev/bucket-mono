@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketBase,
@@ -23,6 +23,7 @@ import {
   type BucketRange,
   type BucketSettings,
   type BucketWrite,
+  type BucketHook,
 } from '@leyyo/bucket';
 import { BucketFsConfig, type BucketFsOptions } from './config/fs.config.ts';
 import type { BucketFsFiles } from './files.ts';
@@ -121,19 +122,21 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   static create(name?: string): BucketFsSetup {
     return new BucketFsSetup(
       name,
-      (settings, n) => new BucketFs<BucketFsOptions>('fs', n, settings),
+      (settings, n, _library, hooks) =>
+        new BucketFs<BucketFsOptions>('fs', n, settings, undefined, hooks),
       BucketFsConfig,
     );
   }
 
-  /** Takes the driver, the name, the settings and what `.native(...)` gave. */
+  /** Takes the driver, the name, the settings, what `.native(...)` gave and the own hooks. */
   protected constructor(
     tech: string,
     name: string,
     settings: BucketSettings<O, O>,
     library?: unknown,
+    hooks?: HookSet<BucketHook>,
   ) {
-    super(tech, name, settings, library);
+    super(tech, name, settings, library, hooks);
   }
 
   /** Whether the options have `link.baseUrl`. */

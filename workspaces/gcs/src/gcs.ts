@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Storage, type File, type FileMetadata, type StorageOptions } from '@google-cloud/storage';
-import { logger } from '@leyyo/core';
+import { logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketBase,
@@ -20,6 +20,7 @@ import {
   type BucketRange,
   type BucketSettings,
   type BucketWrite,
+  type BucketHook,
 } from '@leyyo/bucket';
 import { BucketGcsConfig, type BucketGcsOptions } from './config/gcs.config.ts';
 
@@ -99,7 +100,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   static create(name?: string): BucketGcsSetup {
     return new BucketGcsSetup(
       name,
-      (settings, n, library) => new BucketGcs(n, settings, library),
+      (settings, n, library, hooks) => new BucketGcs(n, settings, library, hooks),
       BucketGcsConfig,
     );
   }
@@ -108,8 +109,9 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     name: string,
     settings: BucketSettings<BucketGcsOptions, BucketGcsOptions>,
     library: BucketGcsNative | undefined,
+    hooks: HookSet<BucketHook> | undefined,
   ) {
-    super('gcs', name, settings, library);
+    super('gcs', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

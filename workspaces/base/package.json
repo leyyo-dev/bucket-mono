@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket",
-  "version": "4.1.8",
+  "version": "4.1.9",
   "description": "The object storage base of the Leyyo platform for Node.js: named buckets, one API for objects and signed links, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -60,15 +60,15 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.81",
+    "@leyyo/core": "^4.1.92",
     "vitest": "^5.0.0",
-    "@leyyo/app-infra": "^0.1.9"
+    "@leyyo/app-infra": "^0.1.10"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.81",
-    "@leyyo/app-infra": "^0.1.9",
-    "@leyyo/common-http": "^4.1.81",
-    "@leyyo/server": "^4.1.33"
+    "@leyyo/core": "^4.1.92",
+    "@leyyo/app-infra": "^0.1.10",
+    "@leyyo/common-http": "^4.1.92",
+    "@leyyo/server": "^4.1.35"
   },
   "peerDependenciesMeta": {
     "vitest": {

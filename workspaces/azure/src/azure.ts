@@ -14,7 +14,7 @@ import {
   type ListBlobsHierarchySegmentResponse,
   type StoragePipelineOptions,
 } from '@azure/storage-blob';
-import { DeveloperError, logger } from '@leyyo/core';
+import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketBase,
@@ -34,6 +34,7 @@ import {
   type BucketRange,
   type BucketSettings,
   type BucketWrite,
+  type BucketHook,
 } from '@leyyo/bucket';
 import {
   BucketAzureConfig,
@@ -145,7 +146,7 @@ export class BucketAzure extends BucketBase<
   static create(name?: string): BucketAzureSetup {
     return new BucketAzureSetup(
       name,
-      (settings, n, library) => new BucketAzure(n, settings, library),
+      (settings, n, library, hooks) => new BucketAzure(n, settings, library, hooks),
       BucketAzureConfig,
     );
   }
@@ -154,8 +155,9 @@ export class BucketAzure extends BucketBase<
     name: string,
     settings: BucketSettings<BucketAzureOptions, BucketAzureConf>,
     library: BucketAzureNative | undefined,
+    hooks: HookSet<BucketHook> | undefined,
   ) {
-    super('azure', name, settings, library);
+    super('azure', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

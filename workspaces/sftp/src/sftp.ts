@@ -1,5 +1,10 @@
-import { DeveloperError } from '@leyyo/core';
-import { BucketSetup, type BucketErrorClass, type BucketSettings } from '@leyyo/bucket';
+import { DeveloperError, type HookSet } from '@leyyo/core';
+import {
+  BucketSetup,
+  type BucketErrorClass,
+  type BucketSettings,
+  type BucketHook,
+} from '@leyyo/bucket';
 import { BucketFs, type BucketFsFiles } from '@leyyo/bucket-fs';
 import { legacies } from '@leyyo/legacy';
 import type { LegacySshNative } from '@leyyo/legacy-ssh';
@@ -28,6 +33,7 @@ const BucketFsBase = BucketFs as unknown as abstract new (
   name: string,
   settings: BucketSettings<BucketSftpOptions, BucketSftpOptions>,
   library?: unknown,
+  hooks?: HookSet<BucketHook>,
 ) => BucketFs<BucketSftpOptions>;
 
 /**
@@ -51,18 +57,19 @@ export class BucketSftp extends BucketFsBase {
   static create(name?: string): BucketSftpSetup {
     return new BucketSftpSetup(
       name,
-      (settings, n, library) => new BucketSftp(n, settings, library),
+      (settings, n, library, hooks) => new BucketSftp(n, settings, library, hooks),
       BucketSftpConfig,
     );
   }
 
-  /** Takes the name, the settings and what `.native(...)` gave. */
+  /** Takes the name, the settings, what `.native(...)` gave and the own hooks. */
   protected constructor(
     name: string,
     settings: BucketSettings<BucketSftpOptions, BucketSftpOptions>,
     library: LegacySshNative | undefined,
+    hooks: HookSet<BucketHook> | undefined,
   ) {
-    super('sftp', name, settings, library);
+    super('sftp', name, settings, library, hooks);
   }
 
   /**

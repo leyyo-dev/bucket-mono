@@ -1,3 +1,4 @@
+import type { HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketNotFoundError,
@@ -7,6 +8,7 @@ import {
   type BucketOptions,
   type BucketSettings,
   type BucketWrite,
+  type BucketHook,
 } from '@leyyo/bucket';
 import { BucketMemory, type MemoryObjects } from '@leyyo/bucket/testing';
 
@@ -37,13 +39,17 @@ export class FakeBucket extends BucketMemory {
   static override create(name?: string): BucketSetup<FakeBucket, BucketOptions> {
     return new BucketSetup<FakeBucket, BucketOptions>(
       name,
-      (settings, n) => new FakeBucket(n, settings),
+      (settings, n, _library, hooks) => new FakeBucket(n, settings, hooks),
       undefined,
     );
   }
 
-  protected constructor(name: string, settings: BucketSettings<BucketOptions, BucketOptions>) {
-    super(name, settings);
+  protected constructor(
+    name: string,
+    settings: BucketSettings<BucketOptions, BucketOptions>,
+    hooks: HookSet<BucketHook> | undefined,
+  ) {
+    super(name, settings, hooks);
   }
 
   protected override checkBucket(): Promise<void> {
@@ -70,7 +76,7 @@ export class OtherBucket extends FakeBucket {
   static override create(name?: string): BucketSetup<FakeBucket, BucketOptions> {
     return new BucketSetup<FakeBucket, BucketOptions>(
       name,
-      (settings, n) => new OtherBucket(n, settings),
+      (settings, n, _library, hooks) => new OtherBucket(n, settings, hooks),
       undefined,
     );
   }

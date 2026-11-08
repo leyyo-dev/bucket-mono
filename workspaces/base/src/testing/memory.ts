@@ -1,3 +1,4 @@
+import type { HookSet } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
@@ -19,6 +20,7 @@ import {
   type BucketOptions,
   type BucketSettings,
   type BucketWrite,
+  type BucketHook,
 } from '@leyyo/bucket';
 
 /** An object of the memory bucket: its content and what is known of it. */
@@ -47,11 +49,19 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
 
   /** The setup of a memory bucket. */
   static create(name?: string): BucketMemorySetup {
-    return new BucketMemorySetup(name, (settings, n) => new BucketMemory(n, settings), undefined);
+    return new BucketMemorySetup(
+      name,
+      (settings, n, _library, hooks) => new BucketMemory(n, settings, hooks),
+      undefined,
+    );
   }
 
-  protected constructor(name: string, settings: BucketSettings<BucketOptions, BucketOptions>) {
-    super('memory', name, settings);
+  protected constructor(
+    name: string,
+    settings: BucketSettings<BucketOptions, BucketOptions>,
+    hooks: HookSet<BucketHook> | undefined,
+  ) {
+    super('memory', name, settings, undefined, hooks);
   }
 
   protected open(): Promise<MemoryObjects> {
