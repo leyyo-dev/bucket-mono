@@ -1,6 +1,12 @@
 import { PassThrough, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
-import { BaseError, DeveloperError, type ErrorParams } from '@leyyo/core';
+import {
+  BaseError,
+  DeveloperError,
+  sourceSettings,
+  type ErrorParams,
+  type SourceSettings,
+} from '@leyyo/core';
 import {
   BucketConflictError,
   BucketInputError,
@@ -10,7 +16,6 @@ import {
   type BucketErrorClass,
 } from './errors.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
-import type { BucketOptions } from './setup.ts';
 
 /** What `put` writes: text (UTF-8), bytes or a Node.js stream. */
 export type BucketBody = string | Uint8Array | Readable;
@@ -187,6 +192,47 @@ export interface BucketLinkRequest {
   readonly contentDisposition?: string;
 }
 
+/** The name of a bucket connection created without one. */
+export const BUCKET_DEFAULT_NAME = 'main';
+
+/** The options every driver shares; a driver's options extend them. */
+export interface BucketOptions {
+  /**
+   * The bucket in the storage: an S3 or GCS bucket, an Azure container, a folder under the root of
+   * the file system driver. Every driver requires it; the memory bucket takes the connection's
+   * name without it.
+   */
+  readonly name?: string | undefined;
+  /**
+   * A folder inside the bucket the connection works in, e.g. `tenants/acme`: every key is written
+   * under it and read back without it, so several connections share one bucket.
+   */
+  readonly prefix?: string | undefined;
+  /** Whether the bucket is created at bootstrap when it does not exist; `false` by default. */
+  readonly shouldCreate?: boolean | undefined;
+  /** How long a signed link stays valid when `signUrl` is given no time; 3600 by default. */
+  readonly linkTtlSeconds?: number | undefined;
+  /** How long one request to the storage may take; the library's default when missing. */
+  readonly requestTimeoutMs?: number | undefined;
+}
+
+/**
+ * Where a connection takes its settings from, given by its setup: the options themselves, or the
+ * config section to read them from at bootstrap (`SourceSettings` of `@leyyo/core`).
+ */
+export type BucketSettings<O extends object, C extends object> = SourceSettings<O, C>;
+
+/**
+ * What only the packages of leyyo use of a connection (`nam.1.6`).
+ * @internal
+ */
+export interface BucketBaseLeyyo<O> {
+  /** The options of the connection, read from its config on the first call (after the load). */
+  options(): O;
+  /** What `.native(...)` gave the driver; `undefined` without it. */
+  readonly library: unknown;
+}
+
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const METADATA_NAME = /^[a-z][a-z0-9_]*$/;
 const PRINTABLE = /^[\x20-\x7e]*$/;
@@ -205,30 +251,33 @@ const DEFAULT_LINK_SECONDS = 3600;
  * empty, at most 1024 bytes, no leading or trailing `/`, no empty, `.` or `..` segment, no `\`
  * and no control characters.
  */
-export abstract class Bucket<N = unknown> {
+export abstract class BucketBase<
+  N = unknown,
+  O extends BucketOptions = BucketOptions,
+  C extends object = O,
+> {
   /** The name of the connection, unique among the buckets of the process. */
   readonly name: string;
   /** The driver, e.g. `s3`. */
   readonly tech: string;
-  /** The bucket in the storage (an Azure container, a folder of the file system driver). */
-  readonly bucketName: string;
-  /** The folder inside the bucket the connection works in, without a trailing `/`. */
-  readonly prefix: string | undefined;
-  /** The options of `.bucket(...)`. */
-  protected readonly options: BucketOptions;
+  private readonly _bucketSettings: BucketSettings<O, C>;
+  private readonly _bucketLibrary: unknown;
+  private _bucketResolved: O | undefined;
+  private _bucketPrefix: string | undefined;
+  private _bucketLeyyo: BucketBaseLeyyo<O> | undefined;
   private _native: N | undefined;
 
   /**
-   * Takes the driver, the name and the options of `.bucket(...)`; without them (the memory bucket)
-   * the bucket in the storage has the name of the connection.
-   * @throws {DeveloperError} `leyyo.bucket.invalid-name`, `leyyo.bucket.invalid-options`.
+   * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-name`.
    */
   protected constructor(
     tech: string,
     name: string | undefined,
-    options: BucketOptions | undefined,
+    settings: BucketSettings<O, C>,
+    library?: unknown,
   ) {
-    const given = name ?? 'default';
+    const given = name ?? BUCKET_DEFAULT_NAME;
     if (!NAME.test(given)) {
       throw new DeveloperError('leyyo.bucket.invalid-name', 'A bucket name is kebab-case', {
         name: given,
@@ -236,20 +285,75 @@ export abstract class Bucket<N = unknown> {
     }
     this.tech = tech;
     this.name = given;
-    this.options = options ?? { name: given };
-    this.bucketName = this.options.name;
-    this.prefix = this._prefixOf(this.options.prefix);
-    this._checkOptions();
+    this._bucketSettings = settings;
+    this._bucketLibrary = library;
+  }
+
+  /**
+   * The view of the connection for the packages of leyyo.
+   * @internal
+   */
+  get $leyyo(): BucketBaseLeyyo<O> {
+    this._bucketLeyyo ??= { options: () => this.resolved(), library: this._bucketLibrary };
+    return this._bucketLeyyo;
+  }
+
+  /**
+   * The bucket in the storage (an Azure container, a folder of the file system driver); the
+   * connection's name when the options have none (the memory bucket).
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.bucket.invalid-options`.
+   */
+  get bucketName(): string {
+    return this.resolved().name ?? this.name;
+  }
+
+  /**
+   * The folder inside the bucket the connection works in, without a trailing `/`.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.bucket.invalid-options`.
+   */
+  get prefix(): string | undefined {
+    this.resolved();
+    return this._bucketPrefix;
+  }
+
+  /** The options, as the driver reads them when it opens. */
+  protected get options(): O {
+    return this.resolved();
+  }
+
+  /**
+   * The options, resolved once and checked: those given in code, or the values of the config, read
+   * after the config is loaded. Drivers read them when they open, never in their constructor.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.bucket.wrong-config`,
+   * `leyyo.bucket.invalid-options`.
+   */
+  protected resolved(): O {
+    if (this._bucketResolved === undefined) {
+      const read = sourceSettings.read(this._bucketSettings, { area: 'bucket', name: this.name });
+      const options = 'options' in read ? read.options : this.toOptions(read.config);
+      this._checkOptions(options);
+      this._bucketPrefix = this._prefixOf(options.prefix);
+      this._bucketResolved = options;
+    }
+    return this._bucketResolved;
+  }
+
+  /**
+   * The options of a config: the config itself by default, since the config class implements the
+   * options interface (`C` = `O`). A driver whose config differs (`dsr.3.5`) turns it here.
+   */
+  protected toOptions(values: C): O {
+    return values as unknown as O;
   }
 
   /**
    * The client of the driver's library, for what Leyyo does not offer.
-   * @throws {DeveloperError} `leyyo.bucket.not-connected` before `connect`.
+   * @throws {DeveloperError} `leyyo.bucket.not-open` before `connect`.
    */
   get native(): N {
     if (this._native === undefined) {
       throw new DeveloperError(
-        'leyyo.bucket.not-connected',
+        'leyyo.bucket.not-open',
         'The native client exists once the bucket is open',
         { bucket: this.name },
       );
@@ -263,7 +367,7 @@ export abstract class Bucket<N = unknown> {
   }
 
   /** Whether `signUrl` works; a driver without links says no. */
-  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- FsBucket overrides it with a getter
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- BucketFs overrides it with a getter
   get hasLinks(): boolean {
     return true;
   }
@@ -278,6 +382,8 @@ export abstract class Bucket<N = unknown> {
     if (this._native !== undefined) {
       return;
     }
+    // A missing or wrong config is the config's error, never one of the storage.
+    this.resolved();
     await this._measure('connect', async () => {
       let native: N;
       try {
@@ -776,13 +882,13 @@ export abstract class Bucket<N = unknown> {
   }
 
   /**
-   * Checks the options of `.bucket(...)`.
+   * Checks the options every driver shares.
    * @throws {DeveloperError} `leyyo.bucket.invalid-options`.
    */
-  private _checkOptions(): void {
-    const { name, linkTtlSeconds, requestTimeoutMs } = this.options;
+  private _checkOptions(options: O): void {
+    const { name, linkTtlSeconds, requestTimeoutMs } = options;
     const wrong =
-      typeof name !== 'string' || name === ''
+      name !== undefined && (typeof name !== 'string' || name === '')
         ? 'name'
         : linkTtlSeconds !== undefined && !this._isLinkTime(linkTtlSeconds)
           ? 'linkTtlSeconds'
@@ -790,7 +896,7 @@ export abstract class Bucket<N = unknown> {
             ? 'requestTimeoutMs'
             : undefined;
     if (wrong !== undefined) {
-      throw new DeveloperError('leyyo.bucket.invalid-options', 'An option of .bucket() is wrong', {
+      throw new DeveloperError('leyyo.bucket.invalid-options', 'An option of the bucket is wrong', {
         bucket: this.name,
         option: wrong,
       });

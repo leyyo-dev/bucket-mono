@@ -29,42 +29,50 @@
 
 # @leyyo/bucket-s3
 
-The S3 driver of `@leyyo/bucket`, on the AWS SDK v3: AWS S3 and every S3-compatible storage.
-Applications import `s3`, `Upload` and `getSignedUrl` from here and never install the SDK
-themselves.
+The S3 driver of `@leyyo/bucket`, on the AWS SDK v3: the generic driver for an S3-compatible
+storage that has no package of its own, and the code every vendor package builds on. Applications
+import `s3`, `Upload` and `getSignedUrl` from here and never install the SDK themselves.
 
 ```ts
-import { S3Bucket } from '@leyyo/bucket-s3';
+import { BUCKET_S3_CONFIG, BucketS3 } from '@leyyo/bucket-s3';
 
-const avatars = S3Bucket.create('avatars')
-  .bucket({ name: 'prod-avatars' })
-  .s3({ endpoint: 'http://minio:9000', credentials: { accessKeyId, secretAccessKey } }) // S3Client's config
-  .vendor('minio')
+BucketS3.create().configure(BUCKET_S3_CONFIG).attach(); // BUCKET_S3_*
+BucketS3.create('avatars')
+  .configure({ name: 'avatars', endpoint: 'http://s3:9000', accessKeyId, secretAccessKey })
+  .native({ maxAttempts: 5 }) // the S3Client's own options; optional
   .attach();
 ```
 
-`.s3(...)` takes the `S3Client` config as it is; without `credentials` the SDK's default chain is
-used (environment, profile, instance or pod role). `.vendor(...)` picks a preset that fills what
-`.s3(...)` leaves out; every vendor other than `aws` needs an `endpoint`:
+`.configure(...)` takes `name` (the bucket in the storage), `endpoint` (required here), `region`
+(`us-east-1` when missing), `accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every
+bucket has; without an access key the SDK's default chain gives the credentials. `.native(...)`
+takes the rest of the `S3Client` config; the options win over it, with a warning.
+`requestTimeoutMs` replaces a `requestHandler` of `.native(...)`.
 
-| Vendor      | Storage             | Preset                                           |
-| ----------- | ------------------- | ------------------------------------------------ |
-| `aws`       | AWS S3 (default)    | none                                             |
-| `minio`     | MinIO               | path-style, `us-east-1`                          |
-| `ceph`      | Ceph RGW            | path-style, `us-east-1`, checksums when required |
-| `garage`    | Garage              | path-style, `garage`, checksums when required    |
-| `seaweedfs` | SeaweedFS           | path-style, `us-east-1`, checksums when required |
-| `r2`        | Cloudflare R2       | `auto`, checksums when required                  |
-| `b2`        | Backblaze B2        | checksums when required                          |
-| `wasabi`    | Wasabi              | checksums when required                          |
-| `spaces`    | DigitalOcean Spaces | checksums when required                          |
+Each vendor has its own package, class and keys, built on `BucketS3` (`dsr.5.7`: its config is its
+own, with no fallback). A vendor sets what its storage needs, and may get more of its own later:
+
+| Package                   | Class             | Keys                 | Preset                                           | Atomic `put` |
+| ------------------------- | ----------------- | -------------------- | ------------------------------------------------ | ------------ |
+| `@leyyo/bucket-aws`       | `BucketAws`       | `BUCKET_AWS_*`       | none; `endpoint` optional, `AWS_*` aliases       | yes          |
+| `@leyyo/bucket-minio`     | `BucketMinio`     | `BUCKET_MINIO_*`     | path-style, `us-east-1`                          | yes          |
+| `@leyyo/bucket-ceph`      | `BucketCeph`      | `BUCKET_CEPH_*`      | path-style, `us-east-1`, checksums when required | no           |
+| `@leyyo/bucket-garage`    | `BucketGarage`    | `BUCKET_GARAGE_*`    | path-style, `garage`, checksums when required    | no           |
+| `@leyyo/bucket-seaweedfs` | `BucketSeaweedfs` | `BUCKET_SEAWEEDFS_*` | path-style, `us-east-1`, checksums when required | yes          |
+| `@leyyo/bucket-r2`        | `BucketR2`        | `BUCKET_R2_*`        | `auto`, checksums when required                  | yes          |
+| `@leyyo/bucket-b2`        | `BucketB2`        | `BUCKET_B2_*`        | checksums when required                          | no           |
+| `@leyyo/bucket-wasabi`    | `BucketWasabi`    | `BUCKET_WASABI_*`    | checksums when required                          | no           |
+| `@leyyo/bucket-spaces`    | `BucketSpaces`    | `BUCKET_SPACES_*`    | checksums when required                          | no           |
+| `@leyyo/bucket-s3`        | `BucketS3`        | `BUCKET_S3_*`        | `us-east-1`, checksums when required             | no           |
 
 The SDK's default CRC32 checksums break several S3-compatible storages, hence "checksums when
 required". A stream is uploaded in parts (`Upload`), bytes in one request. `put` with
-`canOverwrite: false` is atomic (`If-None-Match: *`) on AWS, MinIO, SeaweedFS and R2; on the other
-vendors (Garage ignores the header) it checks the target first, and so does `copy` everywhere.
-Links are presigned URLs. `requestTimeoutMs` of `.bucket(...)` replaces a `requestHandler` of
-`.s3(...)`.
+`canOverwrite: false` is atomic (`If-None-Match: *`) where the table says so; elsewhere (Garage
+ignores the header, the others are not known to keep it) it checks the target first, and so does
+`copy` everywhere. Links are presigned URLs.
+
+A driver of its own (a subclass) overrides three protected getters: `preset` (the client options
+the storage needs), `hasConditionalPut` and `needsEndpoint`.
 
 What the storages do differently, and the driver cannot change:
 
@@ -73,3 +81,35 @@ What the storages do differently, and the driver cannot change:
 - Ceph RGW takes a host name it does not know as a bucket name (`localhost` included); give the
   endpoint as an IP address or the RGW's `rgw_dns_name`.
 - The first writes to a new SeaweedFS bucket wait while it creates its volumes.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                           | Type                 | Default    | Secret | Aliases |
+| ----------------------------- | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_S3_ENDPOINT`          | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_REGION`            | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
+| `BUCKET_S3_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                           | Message                                     |
+| ------------------------------ | ------------------------------------------- |
+| `leyyo.bucket.invalid-options` | An S3-compatible storage needs its endpoint |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

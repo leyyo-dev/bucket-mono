@@ -1,0 +1,73 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██                           ░██                  ░██           ░██████
+░██                           ░██                  ░██          ░██   ░██
+░████████ ░██    ░██ ░███████ ░██    ░██░███████░████████    ░██░████ ░██
+░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██  ░██░██████░███ ░█████
+░██    ░██░██    ░██░██       ░███████ ░█████████  ░██       ░██ ░██
+░███   ░██░██   ░███░██    ░██░██   ░██░██         ░██       ░██░██
+░██░█████  ░█████░██ ░███████ ░██    ░██░███████    ░████    ░██░████████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 bucket
+🟩 storage
+🟩 object-storage
+🟩 s3
+🟩 cloudflare
+🟩 r2
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/bucket-r2
+
+The Cloudflare R2 driver of the Leyyo bucket base: a bucket of Cloudflare R2 on the S3 API, built on
+`@leyyo/bucket-s3` (its code, its AWS SDK). Cloudflare R2 keeps `If-None-Match: *`, so `put` with `canOverwrite: false` is atomic.
+
+```ts
+import { BUCKET_R2_CONFIG, BucketR2 } from '@leyyo/bucket-r2';
+
+BucketR2.create().configure(BUCKET_R2_CONFIG).attach(); // BUCKET_R2_*
+BucketR2.create('avatars')
+  .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
+  .attach();
+```
+
+`.configure(...)` takes `name` (the bucket in the storage), `endpoint` (required), `region`,
+`accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every bucket has (`prefix`,
+`shouldCreate`, `linkTtlSeconds`, `requestTimeoutMs`); `.native(...)` the client options of the
+AWS SDK. Without an access key the SDK's default chain gives the credentials.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                           | Type                 | Default    | Secret | Aliases |
+| ----------------------------- | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_R2_ENDPOINT`          | text \| undefined    | (optional) |        |         |
+| `BUCKET_R2_REGION`            | text \| undefined    | (optional) |        |         |
+| `BUCKET_R2_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_R2_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
+| `BUCKET_R2_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

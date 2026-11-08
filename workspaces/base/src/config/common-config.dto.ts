@@ -1,0 +1,20 @@
+import { Field } from '@leyyo/core';
+import type { BucketOptions } from '../base.ts';
+
+/**
+ * The fields every driver's config shares, `<PREFIX>_NAME`, `_PREFIX`, `_SHOULD_CREATE`,
+ * `_LINK_TTL_SECONDS`, `_REQUEST_TIMEOUT_MS`. A driver's config class extends it under its own
+ * `@Config`.
+ */
+export class BucketCommonConfig implements BucketOptions {
+  /** The bucket in the storage (an Azure container, a folder of the file system driver). */
+  @Field('text') name!: string;
+  /** A folder inside the bucket the connection works in. */
+  @Field('text | undefined') prefix: string | undefined;
+  /** Whether the bucket is created at bootstrap when it does not exist; `false` when missing. */
+  @Field('boolean | undefined') shouldCreate: boolean | undefined;
+  /** How long a signed link stays valid when `signUrl` is given no time; 3600 when missing. */
+  @Field('integer | undefined') linkTtlSeconds: number | undefined;
+  /** How long one request to the storage may take; the library's default when missing. */
+  @Field('integer | undefined') requestTimeoutMs: number | undefined;
+}

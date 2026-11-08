@@ -1,110 +1,154 @@
-import { attachGuard, DeveloperError } from '@leyyo/core';
-import type { Bucket } from './bucket.ts';
+import {
+  attachGuard,
+  DeveloperError,
+  sourceSettings,
+  type ConfigClass,
+  type ConfigRef,
+} from '@leyyo/core';
+import { BUCKET_DEFAULT_NAME, type BucketBase, type BucketSettings } from './base.ts';
 import { buckets, type BucketPoolImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const bucketPool = buckets as BucketPoolImpl;
 
-/** The options of `.bucket(...)`, the same for every driver. */
-export interface BucketOptions {
-  /**
-   * The bucket in the storage: an S3 or GCS bucket, an Azure container, a folder under the root of
-   * the file system driver.
-   */
-  readonly name: string;
-  /**
-   * A folder inside the bucket the connection works in, e.g. `tenants/acme`: every key is written
-   * under it and read back without it, so several connections share one bucket.
-   */
-  readonly prefix?: string;
-  /** Whether the bucket is created at bootstrap when it does not exist; `false` by default. */
-  readonly shouldCreate?: boolean;
-  /** How long a signed link stays valid when `signUrl` is given no time; 3600 by default. */
-  readonly linkTtlSeconds?: number;
-  /** How long one request to the storage may take; the library's default when missing. */
-  readonly requestTimeoutMs?: number;
-}
-
-/** Options a setup collects, by setup method; a driver adds its own method's. */
-export interface BucketSetupOptions {
-  /** The options of `.bucket(...)`. */
-  readonly bucket?: BucketOptions;
-}
-
-/** Creates the bucket from the collected options; a driver passes a closure over its constructor. */
-export type BucketFactory<B extends Bucket, O extends object> = (
-  options: Readonly<O>,
-  name: string | undefined,
-) => B;
+/** Creates a bucket from where its settings come from, its name and `.native(...)`. */
+export type BucketFactory<D extends BucketBase, O extends object, C extends object, L> = (
+  settings: BucketSettings<O, C>,
+  name: string,
+  native: L | undefined,
+) => D;
 
 /**
- * The setup of a bucket: `.bucket(...)`, the driver's own method, `.attach()`. Each method is
- * called at most once; a setup is attached once, and one never attached stops the start.
+ * What only the packages of leyyo use of a setup (`nam.1.6`).
+ * @internal
  */
-export class BucketSetup<B extends Bucket, O extends BucketSetupOptions = BucketSetupOptions> {
-  private readonly _name: string | undefined;
-  private readonly _create: BucketFactory<B, O>;
-  private readonly _options: Partial<O> = {};
-  private _isUsed = false;
+export interface BucketSetupLeyyo<D extends BucketBase> {
+  /**
+   * Creates the connection without adding it to the pool, for a package that owns it: no
+   * `attachGuard`, no name in `buckets`; the package opens and closes it.
+   * @throws {DeveloperError} `leyyo.bucket.missing-options`, `leyyo.bucket.no-config`,
+   * `leyyo.bucket.attached`.
+   */
+  build(): D;
+}
 
-  /** Takes the name given to `create` and how the bucket is made. */
-  constructor(name: string | undefined, create: BucketFactory<B, O>) {
-    this._name = name;
+/**
+ * The setup of a bucket: `.configure(...)` (required), `.native(...)` (optional), `.attach()`.
+ * Each method is called at most once; a setup is attached once, and one never attached stops the
+ * start. `L` is the type of the library's own options.
+ */
+export class BucketSetup<D extends BucketBase, O extends object, C extends object = O, L = never> {
+  private readonly _name: string;
+  private readonly _create: BucketFactory<D, O, C, L>;
+  private readonly _own: ConfigClass<C> | undefined;
+  private _given: { readonly value: O | ConfigRef<C> } | undefined;
+  private _native: { readonly value: L } | undefined;
+  private _isUsed = false;
+  private _leyyo: BucketSetupLeyyo<D> | undefined;
+
+  /**
+   * Takes the name given to `create`, how the connection is made and the driver's own config class
+   * (none for a driver without one).
+   */
+  constructor(
+    name: string | undefined,
+    create: BucketFactory<D, O, C, L>,
+    own: ConfigClass<C> | undefined,
+  ) {
+    this._name = name ?? BUCKET_DEFAULT_NAME;
     this._create = create;
+    this._own = own;
     bucketPool.track(this);
   }
 
   /**
-   * The Leyyo options: the bucket in the storage, its prefix, the link time, the same for every
-   * driver.
+   * The settings of the connection: its options (`{ name, endpoint }`), or its config, read
+   * at bootstrap from the environment and the config files: the FQN token (`BUCKET_S3_CONFIG`),
+   * the config class, or an arrow returning it. A connection named other than `main` reads
+   * `<PREFIX>_<NAME>_*` (`BUCKET_S3_AVATARS_NAME`).
    * @throws {DeveloperError} `leyyo.bucket.repeated-option`, `leyyo.bucket.attached`.
    */
-  bucket(options: BucketOptions): this {
-    return this.set('bucket', options);
+  configure(value: O | ConfigRef<C>): this {
+    this._assertOpen();
+    this._assertOnce(this._given, 'configure');
+    this._given = { value };
+    return this;
   }
 
   /**
-   * Creates the bucket connection and adds it to the pool; it opens at bootstrap.
+   * The library's own options, which no environment variable carries (TLS objects, credential objects,
+   * timeouts of the client). Leyyo's own settings win over them; the driver says which.
+   * @throws {DeveloperError} `leyyo.bucket.repeated-option`, `leyyo.bucket.attached`.
+   */
+  native(options: L): this {
+    this._assertOpen();
+    this._assertOnce(this._native, 'native');
+    this._native = { value: options };
+    return this;
+  }
+
+  /**
+   * Creates the connection and adds it to the pool; it opens at bootstrap.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.bucket.missing-options` without
-   * `.bucket(...)` or a required driver method, `leyyo.bucket.attached`,
+   * `.configure(...)`, `leyyo.bucket.no-config`, `leyyo.bucket.attached`,
    * `leyyo.bucket.duplicate-name` and the checks of the connection.
    */
-  attach(): B {
+  attach(): D {
     this._assertOpen();
-    attachGuard.check({ kind: 'bucket', name: this._name ?? 'default', owner: '@leyyo/bucket' });
-    const missing = this.requiredMethods.find((m) => this._options[m] === undefined);
-    if (missing !== undefined) {
-      throw new DeveloperError(
-        'leyyo.bucket.missing-options',
-        'A bucket setup needs this method before .attach()',
-        { name: this._name ?? 'default', method: String(missing) },
-      );
-    }
-    this._isUsed = true;
-    const bucket = this._create(this._options as O, this._name);
+    attachGuard.check({
+      kind: 'bucket',
+      name: this._name,
+      owner: '@leyyo/bucket',
+    });
+    const bucket = this._build();
     bucketPool.add(this, bucket);
     return bucket;
   }
 
-  /** The setup methods `.attach()` needs; `.bucket(...)` by default, nothing for the memory bucket. */
-  protected readonly requiredMethods: readonly (keyof O)[] = ['bucket'];
-
   /**
-   * Stores the options of one setup method.
-   * @throws {DeveloperError} `leyyo.bucket.repeated-option`, `leyyo.bucket.attached`.
+   * The view of the setup for the packages of leyyo.
+   * @internal
    */
-  protected set<K extends keyof O>(key: K, value: O[K]): this {
-    this._assertOpen();
-    if (Object.hasOwn(this._options, key)) {
+  get $leyyo(): BucketSetupLeyyo<D> {
+    this._leyyo ??= {
+      build: () => {
+        this._assertOpen();
+        const bucket = this._build();
+        bucketPool.untrack(this);
+        return bucket;
+      },
+    };
+    return this._leyyo;
+  }
+
+  /** Creates the connection from what the setup was given. */
+  private _build(): D {
+    if (this._given === undefined) {
       throw new DeveloperError(
-        'leyyo.bucket.repeated-option',
-        `.${String(key)}() can be called once on a bucket setup`,
-        { method: String(key) },
+        'leyyo.bucket.missing-options',
+        'A bucket setup needs .configure(...) before .attach()',
+        { name: this._name, method: 'configure' },
       );
     }
-    this._options[key] = value;
-    return this;
+    this._isUsed = true;
+    const settings = sourceSettings.of(
+      this._given.value,
+      this._own,
+      { area: 'bucket', name: this._name },
+      BUCKET_DEFAULT_NAME,
+    );
+    return this._create(settings, this._name, this._native?.value);
+  }
+
+  private _assertOnce(value: unknown, method: string): void {
+    if (value !== undefined) {
+      throw new DeveloperError(
+        'leyyo.bucket.repeated-option',
+        `.${method}() can be called once on a bucket setup`,
+        { method },
+      );
+    }
   }
 
   private _assertOpen(): void {

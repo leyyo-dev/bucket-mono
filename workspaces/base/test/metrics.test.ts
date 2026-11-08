@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { config } from '@leyyo/core';
 import { MetricsService } from '@leyyo/app-infra';
 import { bucketMetrics, buckets } from '@leyyo/bucket';
-import { MemoryBucket } from '@leyyo/bucket/testing';
+import { BucketMemory } from '@leyyo/bucket/testing';
 
 afterEach(() => {
   bucketMetrics.$testReset();
@@ -16,7 +16,7 @@ describe('[7.1] metrics', () => {
     const service = new MetricsService();
     bucketMetrics.attach(service);
     bucketMetrics.attach(service);
-    const bucket = MemoryBucket.create('avatars').attach();
+    const bucket = BucketMemory.create('avatars').configure({}).attach();
     await bucket.connect();
     await bucket.put('users/u-42/photo.png', 'x', { metadata: { owner_id: 'u-42' } });
     await expect(
@@ -46,7 +46,7 @@ describe('[7.1] metrics', () => {
   });
 
   it('[7.1.2] nothing is measured before the metrics are attached', async () => {
-    const bucket = MemoryBucket.create('quiet').attach();
+    const bucket = BucketMemory.create('quiet').configure({}).attach();
     await bucket.connect();
     await bucket.ping();
     config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });

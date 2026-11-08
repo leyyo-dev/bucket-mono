@@ -30,18 +30,18 @@ same setup, the same calls and the same errors, and puts them into the lifecycle
 
 ```ts
 import { Injectable } from '@leyyo/core';
-import { InjectBucket, type Bucket } from '@leyyo/bucket';
-import { S3Bucket } from '@leyyo/bucket-s3';
+import { InjectBucket, type BucketBase } from '@leyyo/bucket';
+import { BUCKET_AWS_CONFIG, BucketAws } from '@leyyo/bucket-aws';
 
-S3Bucket.create('avatars')
-  .bucket({ name: 'prod-avatars', prefix: 'users', linkTtlSeconds: 600 }) // the same for every driver
-  .s3({ region: 'eu-central-1' }) // the library's own options
+BucketAws.create('avatars') // `main` without a name
+  .configure(BUCKET_AWS_CONFIG) // BUCKET_AWS_AVATARS_*, or the options themselves:
+  // .configure({ name: 'prod-avatars', prefix: 'users', linkTtlSeconds: 600, region: 'eu-central-1' })
   .attach(); // opens at bootstrap, closes at shutdown
 
 @Injectable()
 class AvatarService {
-  @InjectBucket('avatars') accessor avatars!: Bucket;
-  @InjectBucket(S3Bucket, 'avatars') accessor s3!: S3Bucket; // typed `native`
+  @InjectBucket('avatars') accessor avatars!: BucketBase;
+  @InjectBucket(BucketAws, 'avatars') accessor s3!: BucketAws; // typed `native`
 
   async save(userId: string, image: Uint8Array): Promise<string> {
     await this.avatars.put(`${userId}.png`, image, { contentType: 'image/png' });
@@ -63,7 +63,7 @@ class AvatarService {
 | `native`, `mapError(e, op?)`                      | the library's client; its errors turned into the classes below         |
 | `buckets.get(name?)`, `buckets.get(Class, name?)` | the connection of a name, typed by its class                           |
 
-`.bucket(...)` takes the bucket's `name` in the storage (an Azure container, a folder of the file
+Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
 connections share a bucket), `shouldCreate`, `linkTtlSeconds` (3600) and `requestTimeoutMs`.
 Keys are paths without a leading or trailing `/`, `.` or `..`; metadata names are lowercase
@@ -93,13 +93,13 @@ metadata. Without `@leyyo/app-infra` nothing is measured.
 
 ## Testing
 
-`@leyyo/bucket/testing` has `MemoryBucket` (for tests of code that uses a bucket) and
+`@leyyo/bucket/testing` has `BucketMemory` (for tests of code that uses a bucket) and
 `bucketSuite`, the tests every driver passes; the memory bucket passes them too.
 
 ```ts
-import { MemoryBucket } from '@leyyo/bucket/testing';
+import { BucketMemory } from '@leyyo/bucket/testing';
 
-const avatars = MemoryBucket.create('avatars').attach(); // no server, no .bucket(...) needed
+const avatars = BucketMemory.create('avatars').configure({}).attach(); // no server; the name is the connection's
 await avatars.connect(); // or BucketHost at bootstrap
 await avatars.put('a.txt', 'hello');
 avatars.native; // the objects by full key
@@ -107,3 +107,49 @@ avatars.native; // the objects by full key
 
 The memory bucket keeps its objects as long as the connection object lives, closing included.
 Its links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>`; nothing serves them.
+
+<!-- lists:start -->
+
+## Environment variables
+
+None: the package reads no environment variable.
+
+## Errors
+
+The error classes the package defines.
+
+| Error                       | Extends                    | Message                                                             |
+| --------------------------- | -------------------------- | ------------------------------------------------------------------- |
+| `BucketAuthenticationError` | `ServiceUnavailableError`  | BucketBase {{bucket}} refused the credentials ({{op}})              |
+| `BucketConflictError`       | `ConflictError`            | BucketBase {{bucket}} already has an object of this key ({{op}})    |
+| `BucketInputError`          | `BadRequestError`          | BucketBase {{bucket}} refused the {{field}} of the call ({{op}})    |
+| `BucketNotFoundError`       | `ServiceUnavailableError`  | BucketBase {{bucket}} does not exist in the storage ({{op}})        |
+| `BucketObjectNotFoundError` | `NotFoundError`            | BucketBase {{bucket}} has no object of this key ({{op}})            |
+| `BucketRangeError`          | `RangeNotSatisfiableError` | BucketBase {{bucket}} cannot give this range of the object ({{op}}) |
+| `BucketStorageError`        | `BaseError`                | BucketBase {{bucket}} failed ({{op}})                               |
+| `BucketUnavailableError`    | `ServiceUnavailableError`  | BucketBase {{bucket}} is unavailable ({{op}})                       |
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                              | Message                                                      |
+| --------------------------------- | ------------------------------------------------------------ |
+| `leyyo.bucket.attached`           | This bucket setup is already attached; create a new one      |
+| `leyyo.bucket.duplicate-name`     | A bucket of this name is already attached                    |
+| `leyyo.bucket.invalid-name`       | A bucket name is kebab-case                                  |
+| `leyyo.bucket.invalid-options`    | The prefix of a bucket is a key                              |
+| `leyyo.bucket.missing-options`    | A bucket setup needs .configure(...) before .attach()        |
+| `leyyo.bucket.no-links`           | This bucket cannot sign links                                |
+| `leyyo.bucket.not-attached`       | A bucket setup was created but never attached                |
+| `leyyo.bucket.not-found`          | No bucket of this name                                       |
+| `leyyo.bucket.not-open`           | The native client exists once the bucket is open             |
+| `leyyo.bucket.repeated-option`    | .${method}() can be called once on a bucket setup            |
+| `leyyo.bucket.stream-create-only` | canOverwrite: false needs a text or bytes body, not a stream |
+| `leyyo.bucket.wrong-class`        | The bucket of this name is of another class                  |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

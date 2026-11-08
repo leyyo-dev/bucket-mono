@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
-import { DefaultAzureCredential, type TokenCredential } from '@azure/identity';
-import type { AnonymousCredential } from '@azure/storage-blob';
+import { DefaultAzureCredential } from '@azure/identity';
 import {
+  AnonymousCredential,
   BlobSASPermissions,
   BlobServiceClient,
   generateBlobSASQueryParameters,
@@ -16,8 +16,8 @@ import {
 } from '@azure/storage-blob';
 import { DeveloperError, logger } from '@leyyo/core';
 import {
-  Bucket,
   BucketAuthenticationError,
+  BucketBase,
   BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
@@ -32,56 +32,31 @@ import {
   type BucketObject,
   type BucketObjectInfo,
   type BucketRange,
-  type BucketSetupOptions,
+  type BucketSettings,
   type BucketWrite,
 } from '@leyyo/bucket';
+import {
+  BucketAzureConfig,
+  type BucketAzureConf,
+  type BucketAzureOptions,
+} from './config/azure.config.ts';
 
-/** Where the storage account is and how to reach it: a connection string or a URL. */
-export interface AzureBlobOptions {
-  /**
-   * The connection string of the account (`DefaultEndpointsProtocol=...;AccountName=...;AccountKey=...`
-   * or one with a SAS). Not together with `url`.
-   */
-  readonly connectionString?: string;
-  /** The blob endpoint of the account: `https://{account}.blob.core.windows.net`. */
-  readonly url?: string;
-  /**
-   * The credential for `url`: an account key, a token credential of `@azure/identity` or
-   * anonymous; `DefaultAzureCredential` without it (environment, workload identity, managed
-   * identity, ...).
-   */
-  readonly credential?: StorageSharedKeyCredential | TokenCredential | AnonymousCredential;
-  /** The pipeline options of the client as they are: retries, proxy, user agent, ... */
-  readonly pipeline?: StoragePipelineOptions;
-}
+/**
+ * The library's own options of `.native(...)`: the pipeline options of the client (retries,
+ * proxy, user agent, ...). The account and its credential are the options'.
+ */
+export type BucketAzureNative = StoragePipelineOptions;
 
-/** Options an Azure setup collects, by setup method. */
-export interface AzureSetupOptions extends BucketSetupOptions {
-  readonly azure?: AzureBlobOptions;
-}
-
-/** The setup of `AzureBucket`: `.bucket(...)` (the container), `.azure(...)`, `.attach()`. */
-export class AzureSetup extends BucketSetup<AzureBucket, AzureSetupOptions> {
-  protected override readonly requiredMethods: readonly (keyof AzureSetupOptions)[] = [
-    'bucket',
-    'azure',
-  ];
-
-  /**
-   * The account: `connectionString`, or `url` with an optional `credential`.
-   * @throws {DeveloperError} `leyyo.bucket.invalid-options` without one of them, or with both.
-   */
-  azure(options: AzureBlobOptions): this {
-    if ((options.connectionString === undefined) === (options.url === undefined)) {
-      throw new DeveloperError(
-        'leyyo.bucket.invalid-options',
-        'Azure needs either connectionString or url',
-        { option: 'azure' },
-      );
-    }
-    return this.set('azure', options);
-  }
-}
+/**
+ * The setup of `BucketAzure`: `.configure(...)`, `.native(...)` with the pipeline options of the
+ * client, `.attach()`.
+ */
+export class BucketAzureSetup extends BucketSetup<
+  BucketAzure,
+  BucketAzureOptions,
+  BucketAzureConf,
+  BucketAzureNative
+> {}
 
 /** Error codes of the Blob service and names of the libraries. */
 const NAMES: Readonly<Record<string, BucketErrorClass>> = {
@@ -150,49 +125,60 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**
  * A container of Azure Blob Storage through `@azure/storage-blob`:
- * `AzureBucket.create('avatars').bucket({ name: 'prod-avatars' }).azure({ url }).attach()`.
+ * `BucketAzure.create().configure(BUCKET_AZURE_CONFIG).attach()` reads `BUCKET_AZURE_*`,
+ * `.configure({ name, url, credential })` takes the options.
  * The bucket name is the container's. Objects are block blobs; a stream is uploaded in blocks.
  * `canOverwrite: false` is atomic (`If-None-Match: *`), for `put` and `copy`. Links are SAS URLs:
- * signed with the account key when the client has one, otherwise with a user delegation key
- * (the identity needs `Storage Blob Delegator`). A `put` link needs the `x-ms-blob-type: BlockBlob`
- * header on the upload, and Azure does not hold it to the given media type.
+ * signed with the account key when the client has one (a connection string with a key, or a
+ * `StorageSharedKeyCredential`), otherwise with a user delegation key (the identity needs
+ * `Storage Blob Delegator`). A `put` link needs the `x-ms-blob-type: BlockBlob` header on the
+ * upload, and Azure does not hold it to the given media type.
  */
-export class AzureBucket extends Bucket<BlobServiceClient> {
-  private readonly _azure: AzureBlobOptions;
+export class BucketAzure extends BucketBase<
+  BlobServiceClient,
+  BucketAzureOptions,
+  BucketAzureConf
+> {
+  private readonly _library: BucketAzureNative;
 
   /** The setup of an Azure bucket. */
-  static create(name?: string): AzureSetup {
-    return new AzureSetup(name, (o, n) => new AzureBucket(n, o));
+  static create(name?: string): BucketAzureSetup {
+    return new BucketAzureSetup(
+      name,
+      (settings, n, library) => new BucketAzure(n, settings, library),
+      BucketAzureConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<AzureSetupOptions>) {
-    super('azure', name, options.bucket);
-    // attach() checks that .azure(...) was called.
-    const own = options.azure ?? {};
-    const timeout = this.options.requestTimeoutMs;
-    if (timeout !== undefined && own.pipeline?.retryOptions?.tryTimeoutInMs !== undefined) {
-      logger.named(this).warn('The tryTimeoutInMs of .azure(...) is replaced by requestTimeoutMs', {
-        bucket: this.name,
-      });
-    }
-    this._azure =
-      timeout === undefined
-        ? own
-        : {
-            ...own,
-            pipeline: {
-              ...own.pipeline,
-              retryOptions: { ...own.pipeline?.retryOptions, tryTimeoutInMs: timeout },
-            },
-          };
+  protected constructor(
+    name: string,
+    settings: BucketSettings<BucketAzureOptions, BucketAzureConf>,
+    library: BucketAzureNative | undefined,
+  ) {
+    super('azure', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /**
+   * Creates the service client from the connection string, or from the URL and its credential.
+   * @throws {DeveloperError} `leyyo.bucket.azure.missing-account` without either.
+   */
   protected open(): Promise<BlobServiceClient> {
-    const { connectionString, url, credential, pipeline } = this._azure;
+    const pipeline = this._pipelineOf();
+    const account = this._account();
+    if (account.connectionString !== undefined) {
+      return Promise.resolve(
+        BlobServiceClient.fromConnectionString(account.connectionString, pipeline),
+      );
+    }
+    const { url, credential } = account;
     return Promise.resolve(
-      connectionString === undefined
-        ? new BlobServiceClient(url ?? '', credential ?? new DefaultAzureCredential(), pipeline)
-        : BlobServiceClient.fromConnectionString(connectionString, pipeline),
+      new BlobServiceClient(
+        url,
+        credential ??
+          (this._hasSas(url) ? new AnonymousCredential() : new DefaultAzureCredential()),
+        pipeline,
+      ),
     );
   }
 
@@ -379,6 +365,60 @@ export class AzureBucket extends Bucket<BlobServiceClient> {
       return STATUSES[status];
     }
     return code !== undefined && NETWORK_CODES.has(code) ? BucketUnavailableError : undefined;
+  }
+
+  /** The pipeline options: `.native(...)`, with `requestTimeoutMs` as the try timeout. */
+  private _pipelineOf(): StoragePipelineOptions {
+    const { requestTimeoutMs } = this.resolved();
+    const own = this._library;
+    if (requestTimeoutMs === undefined) {
+      return own;
+    }
+    if (own.retryOptions?.tryTimeoutInMs !== undefined) {
+      logger
+        .named(this)
+        .warn('The tryTimeoutInMs of .native(...) is replaced by requestTimeoutMs', {
+          bucket: this.name,
+        });
+    }
+    return {
+      ...own,
+      retryOptions: { ...own.retryOptions, tryTimeoutInMs: requestTimeoutMs },
+    };
+  }
+
+  /**
+   * The account of the options: a connection string, or a URL with its credential.
+   * @throws {DeveloperError} `leyyo.bucket.azure.missing-account` without either.
+   */
+  private _account():
+    | { connectionString: string; url?: undefined; credential?: undefined }
+    | {
+        connectionString?: undefined;
+        url: string;
+        credential: BucketAzureOptions['credential'];
+      } {
+    const { connectionString, url, credential } = this.resolved();
+    if (connectionString !== undefined && connectionString !== '') {
+      return { connectionString };
+    }
+    if (url === undefined || url === '') {
+      throw new DeveloperError(
+        'leyyo.bucket.azure.missing-account',
+        'An Azure bucket needs a connection string or the URL of its account',
+        { bucket: this.name },
+      );
+    }
+    return { url, credential };
+  }
+
+  /** Whether a URL carries a SAS (its `sig` parameter). */
+  private _hasSas(url: string): boolean {
+    try {
+      return new URL(url).searchParams.has('sig');
+    } catch {
+      return false;
+    }
   }
 
   /** The blob of a full key. */

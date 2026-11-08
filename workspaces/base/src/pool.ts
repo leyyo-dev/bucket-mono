@@ -1,11 +1,11 @@
 import { DeveloperError } from '@leyyo/core';
-import type { Bucket } from './bucket.ts';
+import { BUCKET_DEFAULT_NAME, type BucketBase } from './base.ts';
 
 /**
  * A class of buckets, abstract ones included. Only its prototype and name are needed, so
  * classes with a protected constructor (every driver) fit too.
  */
-export interface BucketClass<D extends Bucket> {
+export interface BucketBaseClass<D extends BucketBase> {
   /** The prototype every connection of the class has. */
   readonly prototype: D;
   /** The class name, for messages. */
@@ -15,36 +15,39 @@ export interface BucketClass<D extends Bucket> {
 /** The buckets of the process, by name. */
 export interface BucketPool {
   /**
-   * The connection of the name (`default` when none is given).
+   * The connection of the name (`main` when none is given).
    * @throws {DeveloperError} `leyyo.bucket.not-found` when there is none.
    */
-  get(name?: string): Bucket;
+  get(name?: string): BucketBase;
   /**
-   * The connection of the name, typed by its class (`default` when no name is given).
+   * The connection of the name, typed by its class (`main` when no name is given).
    * @throws {DeveloperError} `leyyo.bucket.not-found` when there is none, `leyyo.bucket.wrong-class`
    * when it is of another class.
    */
-  get<D extends Bucket>(cls: BucketClass<D>, name?: string): D;
+  get<D extends BucketBase>(cls: BucketBaseClass<D>, name?: string): D;
   /** The connection of the name, or `undefined`. */
-  find(name?: string): Bucket | undefined;
+  find(name?: string): BucketBase | undefined;
   /** Every connection, in the order they were attached. */
-  list(): Bucket[];
+  list(): BucketBase[];
   /** Only for tests: forgets every connection and setup without closing them. */
   $testReset(): void;
 }
 
 /** The pool with the methods the package uses itself; not exported from the package. */
 export class BucketPoolImpl implements BucketPool {
-  private readonly _buckets = new Map<string, Bucket>();
+  private readonly _buckets = new Map<string, BucketBase>();
   private readonly _pending = new Set<object>();
 
   /** The connection of the name. */
-  get(name?: string): Bucket;
+  get(name?: string): BucketBase;
   /** The connection of the name, typed by its class. */
-  get<D extends Bucket>(cls: BucketClass<D>, name?: string): D;
-  get<D extends Bucket>(clsOrName?: string | BucketClass<D>, name?: string): Bucket | D {
+  get<D extends BucketBase>(cls: BucketBaseClass<D>, name?: string): D;
+  get<D extends BucketBase>(
+    clsOrName?: string | BucketBaseClass<D>,
+    name?: string,
+  ): BucketBase | D {
     const cls = typeof clsOrName === 'string' ? undefined : clsOrName;
-    const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? 'default';
+    const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? BUCKET_DEFAULT_NAME;
     const found = this._buckets.get(given);
     if (found === undefined) {
       throw new DeveloperError('leyyo.bucket.not-found', 'No bucket of this name', {
@@ -61,11 +64,11 @@ export class BucketPoolImpl implements BucketPool {
     return found;
   }
 
-  find(name = 'default'): Bucket | undefined {
+  find(name = BUCKET_DEFAULT_NAME): BucketBase | undefined {
     return this._buckets.get(name);
   }
 
-  list(): Bucket[] {
+  list(): BucketBase[] {
     return [...this._buckets.values()];
   }
 
@@ -79,11 +82,16 @@ export class BucketPoolImpl implements BucketPool {
     this._pending.add(setup);
   }
 
+  /** Forgets a setup that was built outside the pool (`BucketSetup.$leyyo.build()`). */
+  untrack(setup: object): void {
+    this._pending.delete(setup);
+  }
+
   /**
    * Adds an attached connection.
    * @throws {DeveloperError} `leyyo.bucket.duplicate-name`.
    */
-  add(setup: object, bucket: Bucket): void {
+  add(setup: object, bucket: BucketBase): void {
     this._pending.delete(setup);
     if (this._buckets.has(bucket.name)) {
       throw new DeveloperError(
@@ -110,5 +118,5 @@ export class BucketPoolImpl implements BucketPool {
   }
 }
 
-/** The buckets of the process: `buckets.get('avatars')`. */
+/** The buckets of the process: `buckets.get('reports')`. */
 export const buckets: BucketPool = new BucketPoolImpl();

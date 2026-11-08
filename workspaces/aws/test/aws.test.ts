@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, envSource } from '@leyyo/core';
+import { buckets } from '@leyyo/bucket';
+import { bucketSuite } from '@leyyo/bucket/testing';
+import { BUCKET_AWS_CONFIG, BucketAws } from '@leyyo/bucket-aws';
+
+afterEach(() => {
+  buckets.$testReset();
+});
+
+/** The client config a bucket builds when it opens. */
+function clientConfigOf(bucket: BucketAws): Record<string, unknown> {
+  return (bucket as unknown as { _configOf(): Record<string, unknown> })._configOf();
+}
+
+describe('[2.1] setup', () => {
+  it('[2.1.1] no endpoint is needed; the options win over the preset', () => {
+    const bucket = BucketAws.create('preset')
+      .configure({ name: 'x', region: 'eu-central-1', forcePathStyle: true })
+      .attach();
+    expect(bucket.tech).toBe('aws');
+    const config = clientConfigOf(bucket);
+    expect(config['endpoint']).toBeUndefined();
+    expect(config).toMatchObject({ region: 'eu-central-1', forcePathStyle: true });
+  });
+});
+
+// The suite runs when BUCKET_AWS_NAME is set (a bucket the credentials of the environment may
+// create objects in), with _REGION and the access key of the SDK's chain; skipped otherwise.
+const env = (key: string): string | undefined => process.env[`BUCKET_AWS_${key}`];
+describe.skipIf(env('NAME') === undefined)('[2.2] suite', () => {
+  bucketSuite(22, {
+    attach: (name, prefix) =>
+      BucketAws.create(name)
+        .configure({
+          name: env('NAME') ?? '',
+          prefix,
+          region: env('REGION'),
+          endpoint: env('ENDPOINT'),
+          accessKeyId: env('ACCESS_KEY_ID'),
+          secretAccessKey: env('SECRET_ACCESS_KEY'),
+        })
+        .attach(),
+    fetchLink: fetch,
+  });
+});
+
+describe('[3.1] config', () => {
+  afterEach(() => {
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.1.1] reads BUCKET_AWS_*, the variables of the AWS SDK as aliases', () => {
+    vi.stubEnv('AWS_REGION', 'eu-west-1');
+    vi.stubEnv('AWS_ENDPOINT_URL', 'http://localstack:4566');
+    vi.stubEnv('BUCKET_AWS_NAME', 'files');
+    vi.stubEnv('BUCKET_AWS_REGION', undefined);
+    vi.stubEnv('BUCKET_AWS_ENDPOINT', undefined);
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', undefined);
+    const main = BucketAws.create().configure(BUCKET_AWS_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      name: 'files',
+      region: 'eu-west-1',
+      endpoint: 'http://localstack:4566',
+    });
+  });
+});

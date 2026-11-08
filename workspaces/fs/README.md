@@ -27,28 +27,109 @@
 # @leyyo/bucket-fs
 
 The file system driver of `@leyyo/bucket`: a folder on a disk or a network file system (NFS,
-SMB) as a bucket, the classic file server. It needs no library.
+SMB, a Kubernetes volume) as a bucket, the classic file server. It needs no library.
 
 ```ts
-import { FsBucket } from '@leyyo/bucket-fs';
+import { BUCKET_FS_CONFIG, BucketFs } from '@leyyo/bucket-fs';
 
-const files = FsBucket.create('files')
-  .bucket({ name: 'uploads', shouldCreate: true })
-  .fs({ root: '/var/data', link: { baseUrl: 'https://files.example.com/uploads', secret } })
+BucketFs.create().configure(BUCKET_FS_CONFIG).attach(); // BUCKET_FS_*
+BucketFs.create('reports').configure(BUCKET_FS_CONFIG).attach(); // BUCKET_FS_REPORTS_*
+BucketFs.create('files')
+  .configure({
+    name: 'uploads',
+    root: '/var/data',
+    shouldCreate: true,
+    link: { baseUrl: 'https://files.example.com/uploads', secret },
+  })
   .attach();
 ```
 
-Every key is a file under `<root>/<bucket>`, written into `<root>/.leyyo-tmp` and renamed into
-place, so a reader never sees half a file. Its media type, headers and metadata are a JSON file
-under `<root>/.leyyo-meta`; a file put there by other means is an object too, typed
-`application/octet-stream`. A key cannot be both a file and a folder (`a` and `a/b`): the second
-write is `BucketConflictError`. `native` gives the three folders.
+| Option         | Key                       | Meaning                                                       |
+| -------------- | ------------------------- | ------------------------------------------------------------- |
+| `name`         | `BUCKET_FS_NAME`          | the bucket folder under the root (required)                   |
+| `root`         | `BUCKET_FS_ROOT`          | the mounted folder that holds the buckets (required)          |
+| `requireMount` | `BUCKET_FS_REQUIRE_MOUNT` | the root must be a mount point; `false` by default            |
+| `link.baseUrl` | `BUCKET_FS_LINK_BASE_URL` | the application's route for links; no links without it        |
+| `link.secret`  | `BUCKET_FS_LINK_SECRET`   | the HMAC secret of the links, at least 32 characters (secret) |
+| `prefix`, ...  | `BUCKET_FS_PREFIX`, ...   | the options every bucket has (`_SHOULD_CREATE`, ...)          |
+
+`requestTimeoutMs` (`BUCKET_FS_REQUEST_TIMEOUT_MS`) limits the check of the root and the bucket
+at the start and in `ping`, 5 seconds by default, so a hung NFS mount fails the health check
+instead of blocking it. There is no `.native(...)`.
+
+## The root
+
+The root is a folder the platform gives: the driver never creates it. At the start (and on every
+`ping`) it must exist and be a directory (else `BucketNotFoundError`) and take a file: a probe is
+written and deleted under `<root>/.leyyo-tmp`, the only folder the driver creates by itself
+(else `BucketAuthenticationError`). With `requireMount: true` the root must also be a mount
+point, its device differing from its parent's (else `BucketUnavailableError`): a missing mount then stops the start instead of filling the disk
+of the node. `shouldCreate` creates only the bucket folder and its metadata folder in the root;
+without it a missing bucket folder is `BucketNotFoundError`.
+
+## Layout
+
+```text
+<root>/
+├── .leyyo-tmp/                       files being written, renamed into place
+├── .leyyo-meta/
+│   └── uploads/                      the bucket's metadata, one file per key, by the key's path
+│       └── tenants/acme/docs/
+│           └── a.txt.json            { key, hash, size, lastModified, etag, contentType, ... }
+└── uploads/                          the bucket's objects, by the SHA-1 of the full key
+    └── 7c2/
+        └── 593/
+            └── 7c2593bd2ce4b949c773c7acbe317e71eb811963
+```
+
+An object lives at `<root>/<bucket>/<h[0..3]>/<h[3..6]>/<h>`, `h` the SHA-1 hex of its full key
+(the prefix included), so no folder grows past 4096 entries and key names never reach the file
+system. It is written into `.leyyo-tmp` and renamed into place (one file system, so the rename is
+atomic and a reader never sees half a file); `canOverwrite: false` links it into place instead,
+which fails when it exists. The metadata file is written after the object, the same way, and
+makes the object: `stat`, `exists` and `list` read the metadata tree, `get` and `copy` follow its
+hash. A file put into the bucket folder by other means is not an object. A key can be an object
+and a folder at once (`a` and `a/b`); in the metadata tree a folder segment ending with `.json`
+(and `~`s) gets one `~` more, so `a.json/b` never meets the metadata of `a`.
+
+## Giving the root
+
+**Kubernetes.** Mount a PersistentVolumeClaim at the root. Several pods writing the same bucket
+need a `ReadWriteMany` volume: NFS, CephFS, AWS EFS, Azure Files (SMB or NFS). Set the pod's
+`securityContext.fsGroup`, so the application's user can write the volume; the start fails with
+`BucketAuthenticationError` otherwise. `BUCKET_FS_REQUIRE_MOUNT=true` guards against a pod that
+starts without its volume.
+
+```yaml
+spec:
+  securityContext:
+    fsGroup: 1000
+  containers:
+    - name: app
+      env:
+        - { name: BUCKET_FS_NAME, value: uploads }
+        - { name: BUCKET_FS_ROOT, value: /var/data }
+        - { name: BUCKET_FS_REQUIRE_MOUNT, value: 'true' }
+      volumeMounts:
+        - { name: data, mountPath: /var/data }
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: files # accessModes: [ReadWriteMany]
+```
+
+**Standalone.** Mount an NFS or SMB share in `/etc/fstab` (or use a local disk) and point
+`BUCKET_FS_ROOT` at the mount point with `BUCKET_FS_REQUIRE_MOUNT=true`. Several servers share
+the bucket only through a network file system.
+
+**Locally.** Any existing folder; leave `BUCKET_FS_REQUIRE_MOUNT` unset:
+`BUCKET_FS_ROOT=/Users/me/data BUCKET_FS_NAME=uploads BUCKET_FS_SHOULD_CREATE=true`.
 
 ## Links
 
 There is no server to sign for, so links point at a route of the application and carry an HMAC
-signature of `secret` (at least 32 characters, the same on every pod). The route checks them and
-answers with `get` or `put`:
+signature of `link.secret` (at least 32 characters, the same on every pod). The route checks them
+and answers with `get` or `put`:
 
 ```ts
 const link = files.checkLink(request.url, request.method === 'PUT' ? 'put' : 'get');
@@ -59,4 +140,47 @@ if (link === undefined) {
 
 `checkLink` gives the key and what the link allows (`contentType` for an upload,
 `contentDisposition` for a download), or `undefined` when the path, the method, the signature or
-the time is wrong. Without `.fs({ link })`, `hasLinks` is `false` and `signUrl` is refused.
+the time is wrong. Without `link.baseUrl`, `hasLinks` is `false` and `signUrl` is refused.
+
+## Other file systems
+
+The layout is written once in `BucketFs`; the file operations it uses are the `BucketFsFiles`
+interface (`bucketFsLocalFiles` over `node:fs`). A driver over another file system extends
+`BucketFs` and gives its own from `openFiles()`. `native` is `{ files, root, objects, metadata,
+temporary }`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                            | Type                 | Default    | Secret | Aliases |
+| ------------------------------ | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_FS_NAME`               | text                 | (required) |        |         |
+| `BUCKET_FS_PREFIX`             | text \| undefined    | (optional) |        |         |
+| `BUCKET_FS_SHOULD_CREATE`      | boolean \| undefined | (optional) |        |         |
+| `BUCKET_FS_LINK_TTL_SECONDS`   | integer \| undefined | (optional) |        |         |
+| `BUCKET_FS_REQUEST_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `BUCKET_FS_ROOT`               | text                 | (required) |        |         |
+| `BUCKET_FS_REQUIRE_MOUNT`      | boolean \| undefined | (optional) |        |         |
+| `BUCKET_FS_LINK_BASE_URL`      | text \| undefined    | (optional) |        |         |
+| `BUCKET_FS_LINK_SECRET`        | text \| undefined    | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                           | Message                                                                           |
+| ------------------------------ | --------------------------------------------------------------------------------- |
+| `leyyo.bucket.invalid-options` | A file system bucket needs a root and a bucket name of a-z, 0-9, ".", "_" and "-" |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

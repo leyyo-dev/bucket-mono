@@ -10,10 +10,10 @@ import {
   BucketStorageError,
   BucketUnavailableError,
   InjectBucket,
-  type Bucket,
+  type BucketBase,
   type BucketListItem,
 } from '@leyyo/bucket';
-import { MemoryBucket } from '@leyyo/bucket/testing';
+import { BucketMemory } from '@leyyo/bucket/testing';
 import { FakeBucket, FakeLibraryError, OtherBucket } from './fake.ts';
 
 /** The key of a developer error, or `undefined` for anything else. */
@@ -41,9 +41,10 @@ afterEach(() => {
 });
 
 describe('[3.1] pool', () => {
-  it('[3.1.1] finds an attached bucket by its name, `default` without one', () => {
-    const avatars = FakeBucket.create('avatars').bucket(OPTIONS).attach();
-    const unnamed = FakeBucket.create().bucket(OPTIONS).attach();
+  it('[3.1.1] finds an attached bucket by its name, `main` without one', () => {
+    const avatars = FakeBucket.create('avatars').configure(OPTIONS).attach();
+    const unnamed = FakeBucket.create().configure(OPTIONS).attach();
+    expect(unnamed.name).toBe('main');
     expect(buckets.get('avatars')).toBe(avatars);
     expect(buckets.get()).toBe(unnamed);
     expect(buckets.find('other')).toBeUndefined();
@@ -55,14 +56,14 @@ describe('[3.1] pool', () => {
   });
 
   it('[3.1.3] gets a bucket typed by its class, and checks the class', () => {
-    const avatars = FakeBucket.create('avatars').bucket(OPTIONS).attach();
+    const avatars = FakeBucket.create('avatars').configure(OPTIONS).attach();
     expect(buckets.get(FakeBucket, 'avatars')).toBe(avatars);
     expect(codeOf(() => buckets.get(OtherBucket, 'avatars'))).toBe('leyyo.bucket.wrong-class');
   });
 
   it('[3.1.4] refuses a second bucket of the same name', () => {
-    FakeBucket.create('avatars').bucket(OPTIONS).attach();
-    expect(codeOf(() => FakeBucket.create('avatars').bucket(OPTIONS).attach())).toBe(
+    FakeBucket.create('avatars').configure(OPTIONS).attach();
+    expect(codeOf(() => FakeBucket.create('avatars').configure(OPTIONS).attach())).toBe(
       'leyyo.bucket.duplicate-name',
     );
   });
@@ -70,24 +71,25 @@ describe('[3.1] pool', () => {
 
 describe('[3.2] setup', () => {
   it('[3.2.1] a setup is attached once', () => {
-    const setup = FakeBucket.create('a').bucket(OPTIONS);
+    const setup = FakeBucket.create('a').configure(OPTIONS);
     setup.attach();
     expect(codeOf(() => setup.attach())).toBe('leyyo.bucket.attached');
   });
 
-  it('[3.2.2] .bucket() is called once', () => {
-    expect(codeOf(() => FakeBucket.create('a').bucket(OPTIONS).bucket(OPTIONS))).toBe(
+  it('[3.2.2] .configure() is called once', () => {
+    expect(codeOf(() => FakeBucket.create('a').configure(OPTIONS).configure(OPTIONS))).toBe(
       'leyyo.bucket.repeated-option',
     );
+    expect(codeOf(() => FakeBucket.create('b').attach())).toBe('leyyo.bucket.missing-options');
   });
 
   it('[3.2.3] a name is kebab-case', () => {
-    expect(codeOf(() => FakeBucket.create('Main').bucket(OPTIONS).attach())).toBe(
+    expect(codeOf(() => FakeBucket.create('Main').configure(OPTIONS).attach())).toBe(
       'leyyo.bucket.invalid-name',
     );
   });
 
-  it('[3.2.4] wrong options stop the attach', () => {
+  it('[3.2.4] wrong options stop the connection at bootstrap', async () => {
     for (const options of [
       { name: '' },
       { name: 'files', prefix: '/abs' },
@@ -96,15 +98,17 @@ describe('[3.2] setup', () => {
       { name: 'files', linkTtlSeconds: 700_000 },
       { name: 'files', requestTimeoutMs: -1 },
     ]) {
-      expect(codeOf(() => FakeBucket.create().bucket(options).attach())).toBe(
+      const bucket = FakeBucket.create().configure(options).attach();
+      const error = await rejectionOf(bucket.connect());
+      expect(error instanceof DeveloperError ? error.code : undefined).toBe(
         'leyyo.bucket.invalid-options',
       );
       buckets.$testReset();
     }
   });
 
-  it('[3.2.5] the memory bucket is named after the connection without .bucket()', () => {
-    const bucket = MemoryBucket.create('avatars').attach();
+  it('[3.2.5] the memory bucket is named after the connection without .configure()', () => {
+    const bucket = BucketMemory.create('avatars').configure({}).attach();
     expect(bucket.bucketName).toBe('avatars');
     expect(bucket.prefix).toBeUndefined();
     expect(bucket.tech).toBe('memory');
@@ -113,8 +117,8 @@ describe('[3.2] setup', () => {
 
 describe('[3.3] host', () => {
   it('[3.3.1] opens every bucket at bootstrap and closes them at shutdown', async () => {
-    const one = FakeBucket.create('one').bucket(OPTIONS).attach();
-    const two = FakeBucket.create('two').bucket(OPTIONS).attach();
+    const one = FakeBucket.create('one').configure(OPTIONS).attach();
+    const two = FakeBucket.create('two').configure(OPTIONS).attach();
     const host = new BucketHost();
     await host.connect();
     expect([one.isConnected, two.isConnected]).toEqual([true, true]);
@@ -128,7 +132,7 @@ describe('[3.3] host', () => {
   });
 
   it('[3.3.3] a missing bucket stops the bootstrap with a mapped error', async () => {
-    const bucket = FakeBucket.create('broken').bucket(OPTIONS).attach();
+    const bucket = FakeBucket.create('broken').configure(OPTIONS).attach();
     bucket.failCheck = new FakeLibraryError('missing-bucket', 'NoSuchBucket');
     const error = await rejectionOf(new BucketHost().connect());
     expect(error).toBeInstanceOf(BucketNotFoundError);
@@ -142,7 +146,9 @@ describe('[3.3] host', () => {
 
 describe('[3.4] operations and errors', () => {
   it('[3.4.1] works under the prefix and gives keys without it', async () => {
-    const bucket = FakeBucket.create().bucket({ name: 'files', prefix: 'tenants/acme/' }).attach();
+    const bucket = FakeBucket.create()
+      .configure({ name: 'files', prefix: 'tenants/acme/' })
+      .attach();
     await bucket.connect();
     expect(bucket.prefix).toBe('tenants/acme');
     await bucket.put('a/1.txt', '1');
@@ -153,21 +159,21 @@ describe('[3.4] operations and errors', () => {
   });
 
   it('[3.4.2] does nothing before connect', async () => {
-    const bucket = FakeBucket.create().bucket(OPTIONS).attach();
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await expect(bucket.put('a', 'x')).rejects.toThrow(BucketUnavailableError);
     await expect(bucket.ping()).rejects.toThrow(BucketUnavailableError);
-    expect(codeOf(() => bucket.native)).toBe('leyyo.bucket.not-connected');
+    expect(codeOf(() => bucket.native)).toBe('leyyo.bucket.not-open');
   });
 
   it('[3.4.3] maps the errors of the library, the original as the cause', async () => {
-    const bucket = FakeBucket.create().bucket(OPTIONS).attach();
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     const original = new FakeLibraryError('auth', 'SignatureDoesNotMatch');
     bucket.failWrite = original;
     const error = await rejectionOf(bucket.put('a.txt', 'x'));
     expect(error).toBeInstanceOf(BucketAuthenticationError);
     expect((error as BucketAuthenticationError).params).toMatchObject({
-      bucket: 'default',
+      bucket: 'main',
       op: 'put',
       key: 'a.txt',
     });
@@ -175,7 +181,7 @@ describe('[3.4] operations and errors', () => {
   });
 
   it('[3.4.4] an unknown error is BucketStorageError; an error of the platform stays', () => {
-    const bucket = FakeBucket.create().bucket(OPTIONS).attach();
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
     const error = bucket.mapError(new FakeLibraryError('other'), 'multipart');
     expect(error).toBeInstanceOf(BucketStorageError);
     expect(error.params).toMatchObject({ op: 'multipart' });
@@ -184,7 +190,7 @@ describe('[3.4] operations and errors', () => {
   });
 
   it('[3.4.5] checks ranges, link times, list prefixes and bodies before the storage', async () => {
-    const bucket = FakeBucket.create().bucket(OPTIONS).attach();
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     await bucket.put('a.txt', 'abc');
     const cases: [Promise<unknown>, string][] = [
@@ -207,7 +213,7 @@ describe('[3.4] operations and errors', () => {
 
   it('[3.4.6] a stream cannot be written with canOverwrite: false', async () => {
     const { Readable } = await import('node:stream');
-    const bucket = FakeBucket.create().bucket(OPTIONS).attach();
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     const error = await rejectionOf(
       bucket.put('a.txt', Readable.from(['x']), { canOverwrite: false }),
@@ -216,7 +222,7 @@ describe('[3.4] operations and errors', () => {
   });
 
   it('[3.4.7] a list limit outside 1 to 1000 is corrected, not refused', async () => {
-    const bucket = FakeBucket.create().bucket(OPTIONS).attach();
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     await bucket.put('a.txt', 'a');
     await bucket.put('b.txt', 'b');
@@ -225,7 +231,7 @@ describe('[3.4] operations and errors', () => {
   });
 
   it('[3.4.8] signs a link with the time of the bucket by default', async () => {
-    const bucket = FakeBucket.create().bucket({ name: 'files', linkTtlSeconds: 120 }).attach();
+    const bucket = FakeBucket.create().configure({ name: 'files', linkTtlSeconds: 120 }).attach();
     await bucket.connect();
     const before = Math.floor(Date.now() / 1000);
     const url = new URL(await bucket.signUrl('a b/ç.txt'));
@@ -239,14 +245,14 @@ describe('[3.5] injection', () => {
   it('[3.5.1] injects a bucket by its name and by its class', () => {
     @Injectable()
     class AvatarService {
-      @InjectBucket() accessor main!: Bucket;
-      @InjectBucket('avatars') accessor avatars!: Bucket;
+      @InjectBucket() accessor main!: BucketBase;
+      @InjectBucket('avatars') accessor avatars!: BucketBase;
       @InjectBucket(FakeBucket, 'avatars') accessor typed!: FakeBucket;
       @InjectBucket(OtherBucket, 'avatars') accessor wrong!: OtherBucket;
     }
     const service = new AvatarService();
-    const main = FakeBucket.create().bucket(OPTIONS).attach();
-    const avatars = FakeBucket.create('avatars').bucket(OPTIONS).attach();
+    const main = FakeBucket.create().configure(OPTIONS).attach();
+    const avatars = FakeBucket.create('avatars').configure(OPTIONS).attach();
     expect(service.main).toBe(main);
     expect(service.avatars).toBe(avatars);
     expect(service.typed).toBe(avatars);

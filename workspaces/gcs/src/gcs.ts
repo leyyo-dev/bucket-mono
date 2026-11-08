@@ -3,8 +3,8 @@ import { pipeline } from 'node:stream/promises';
 import { Storage, type File, type FileMetadata, type StorageOptions } from '@google-cloud/storage';
 import { logger } from '@leyyo/core';
 import {
-  Bucket,
   BucketAuthenticationError,
+  BucketBase,
   BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
@@ -18,26 +18,31 @@ import {
   type BucketObject,
   type BucketObjectInfo,
   type BucketRange,
-  type BucketSetupOptions,
+  type BucketSettings,
   type BucketWrite,
 } from '@leyyo/bucket';
+import { BucketGcsConfig, type BucketGcsOptions } from './config/gcs.config.ts';
 
-/** Options a GCS setup collects, by setup method. */
-export interface GcsSetupOptions extends BucketSetupOptions {
-  readonly gcs?: StorageOptions;
-}
+/**
+ * The library's own options of `.native(...)`: the options of `@google-cloud/storage`'s `Storage`
+ * (`authClient`, `credentials`, `retryOptions`, `universeDomain`, ...). The project and the
+ * endpoint are the options'.
+ */
+export type BucketGcsNative = Omit<StorageOptions, 'projectId' | 'apiEndpoint'>;
 
-/** The setup of `GcsBucket`: `.bucket(...)`, `.gcs(...)` (optional), `.attach()`. */
-export class GcsSetup extends BucketSetup<GcsBucket, GcsSetupOptions> {
-  /**
-   * The options of `@google-cloud/storage`'s `Storage` as they are: `projectId`, `keyFilename`,
-   * `credentials`, `apiEndpoint`, ... Without credentials the library's default chain is used
-   * (`GOOGLE_APPLICATION_CREDENTIALS`, the metadata server).
-   */
-  gcs(options: StorageOptions): this {
-    return this.set('gcs', options);
-  }
-}
+/** The setup of `BucketGcs`: `.configure(...)`, `.native(...)` with the `Storage` options, `.attach()`. */
+export class BucketGcsSetup extends BucketSetup<
+  BucketGcs,
+  BucketGcsOptions,
+  BucketGcsOptions,
+  BucketGcsNative
+> {}
+
+/** The keys of the client's options that the options of the bucket set. */
+const OWN_KEYS = ['projectId', 'apiEndpoint'] as const;
+
+/** A scheme at the start of an endpoint. */
+const SCHEME = /^\w+:\/\//;
 
 /** HTTP statuses of a GCS answer. */
 const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
@@ -81,33 +86,45 @@ const DELETE_BATCH = 100;
 
 /**
  * A bucket of Google Cloud Storage through `@google-cloud/storage`:
- * `GcsBucket.create('avatars').bucket({ name: 'prod-avatars' }).gcs({ projectId }).attach()`.
+ * `BucketGcs.create().configure(BUCKET_GCS_CONFIG).attach()` reads `BUCKET_GCS_*`,
+ * `.configure({ name, projectId })` takes the options.
  * `canOverwrite: false` is atomic (`ifGenerationMatch: 0`), for `put` and `copy`. Links are V4
  * signed URLs; they need credentials with a private key (a service account), not those of the
  * metadata server alone.
  */
-export class GcsBucket extends Bucket<Storage> {
-  private readonly _options: StorageOptions;
+export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
+  private readonly _library: BucketGcsNative;
 
   /** The setup of a GCS bucket. */
-  static create(name?: string): GcsSetup {
-    return new GcsSetup(name, (o, n) => new GcsBucket(n, o));
+  static create(name?: string): BucketGcsSetup {
+    return new BucketGcsSetup(
+      name,
+      (settings, n, library) => new BucketGcs(n, settings, library),
+      BucketGcsConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<GcsSetupOptions>) {
-    super('gcs', name, options.bucket);
-    const own = options.gcs ?? {};
-    const timeout = this.options.requestTimeoutMs;
-    if (timeout !== undefined && own.timeout !== undefined) {
-      logger.named(this).warn('The timeout of .gcs(...) is replaced by requestTimeoutMs', {
-        bucket: this.name,
-      });
-    }
-    this._options = { ...own, ...(timeout === undefined ? {} : { timeout }) };
+  protected constructor(
+    name: string,
+    settings: BucketSettings<BucketGcsOptions, BucketGcsOptions>,
+    library: BucketGcsNative | undefined,
+  ) {
+    super('gcs', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /**
+   * Creates the client: `.native(...)`, the options over it. With an endpoint the client goes to
+   * it also when `STORAGE_EMULATOR_HOST` names another one.
+   */
   protected open(): Promise<Storage> {
-    return Promise.resolve(new Storage(this._options));
+    const options = this._optionsOf();
+    const storage = new Storage(options);
+    if (options.apiEndpoint !== undefined) {
+      // The library takes STORAGE_EMULATOR_HOST over apiEndpoint for its JSON API requests.
+      storage.baseUrl = `${storage.apiEndpoint}/storage/v1`;
+    }
+    return Promise.resolve(storage);
   }
 
   protected shut(): Promise<void> {
@@ -268,6 +285,40 @@ export class GcsBucket extends Bucket<Storage> {
         ? e.code
         : undefined;
     return code !== undefined && NETWORK_CODES.has(code) ? BucketUnavailableError : undefined;
+  }
+
+  /** The options of the client: `.native(...)`, the options over it. */
+  private _optionsOf(): StorageOptions {
+    const { projectId, apiEndpoint, requestTimeoutMs } = this.resolved();
+    const log = logger.named(this);
+    for (const key of OWN_KEYS) {
+      if ((this._library as StorageOptions)[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { bucket: this.name });
+      }
+    }
+    if (requestTimeoutMs !== undefined && this._library.timeout !== undefined) {
+      log.warn('The timeout of .native(...) is replaced by requestTimeoutMs', {
+        bucket: this.name,
+      });
+    }
+    const endpoint = this._endpointOf(apiEndpoint);
+    return {
+      ...this._library,
+      ...(projectId === undefined ? {} : { projectId }),
+      ...(endpoint === undefined ? {} : { apiEndpoint: endpoint }),
+      ...(requestTimeoutMs === undefined ? {} : { timeout: requestTimeoutMs }),
+    };
+  }
+
+  /**
+   * The endpoint with its scheme: `host:port` (how emulators are named) is reached over `http://`;
+   * empty is none.
+   */
+  private _endpointOf(endpoint: string | undefined): string | undefined {
+    if (endpoint === undefined || endpoint === '') {
+      return undefined;
+    }
+    return SCHEME.test(endpoint) ? endpoint : `http://${endpoint}`;
   }
 
   /** The file of a full key. */

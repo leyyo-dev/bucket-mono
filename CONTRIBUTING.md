@@ -17,9 +17,15 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
   `Upload` and `getSignedUrl` (AWS SDK), `gcs` (`@google-cloud/storage`), `azure` and
   `azureIdentity` (`@azure/storage-blob`, `@azure/identity`). The file system driver uses only
   Node.js.
-- One S3 driver serves AWS and every S3-compatible storage; `.vendor(...)` picks the preset.
-  There is no package per vendor.
-- No package reads environment variables; the application passes the options.
+- Buckets are data sources (the leyyo `dsr` rule): a driver `Bucket{Driver}` extends `BucketBase`,
+  its setup `BucketSetup` (`.configure(...)`, `.native(...)`, `.attach()`); its config
+  `Bucket{Driver}Config` (`BUCKET_{DRIVER}_*`, extending `BucketCommonConfig`) is on demand. A
+  driver reads its options when it opens, never in its constructor.
+- `@leyyo/bucket-s3` is the generic S3 driver; every S3 vendor has a package of its own built on it
+  (`BucketAws`, `BucketMinio`, ...), with its own config and keys and no fallback (`dsr.5.7`). A
+  vendor overrides `preset`, `hasConditionalPut` and `needsEndpoint`.
+- No package reads environment variables itself: a driver's config is read only when an
+  application configures a bucket with it.
 - There is no `bucket-contracts` and no `bucket-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/bucket-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
@@ -52,16 +58,23 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
 - Test runs are quiet: console output shows only for failing tests.
-- The memory bucket of `@leyyo/bucket/testing` (`MemoryBucket`, `prv.6.8`) and the file system
+- The memory bucket of `@leyyo/bucket/testing` (`BucketMemory`, `prv.6.8`) and the file system
   driver (in a temporary folder) run the shared suite always, without a server.
-- Every other driver runs the shared suite of `@leyyo/bucket/testing` (`bucketSuite`) when its
-  variable is set and is skipped otherwise; each also has tests without a server (setup and error
-  mapping):
-  | Variable                          | Form                                                    | Local container                           |
-  | --------------------------------- | ------------------------------------------------------- | ----------------------------------------- |
-  | `S3_URL`, `S3_VENDOR`             | `http://key:secret@host:9000/bucket`, `minio` (default) | `quay.io/minio/minio`                     |
-  | `GCS_URL`                         | `http://localhost:4443/bucket` (an emulator) or a URL   | `fsouza/fake-gcs-server` (`-scheme http`) |
-  | `AZURE_STORAGE_CONNECTION_STRING` | a connection string; `AZURE_CONTAINER` (`leyyo-test`)   | `mcr.microsoft.com/azure-storage/azurite` |
+- Every other driver runs the shared suite of `@leyyo/bucket/testing` (`bucketSuite`) when its own
+  keys are set (`dsr.7.1`) and is skipped otherwise; each also has tests without a server (setup,
+  config and error mapping). The values are in the "Env" blocks of the Docker catalog; a storage
+  that differs in a way the driver cannot change skips a test with `gaps` and a reason:
+  | Keys                                                                  | Local container   |
+  | --------------------------------------------------------------------- | ----------------- |
+  | `BUCKET_S3_ENDPOINT`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NAME` | `my-minio`        |
+  | `BUCKET_MINIO_*` (the same keys)                                      | `my-minio`        |
+  | `BUCKET_SEAWEEDFS_*`                                                  | `my-seaweedfs`    |
+  | `BUCKET_GARAGE_*` (with `_REGION=garage`)                             | `my-garage`       |
+  | `BUCKET_CEPH_*` (the endpoint by IP)                                  | `my-ceph` (amd64) |
+  | `BUCKET_AWS_NAME`, `_REGION`, credentials of the SDK's chain          | none              |
+  | `BUCKET_R2_*`, `BUCKET_B2_*`, `BUCKET_WASABI_*`, `BUCKET_SPACES_*`    | none (an account) |
+  | `BUCKET_GCS_API_ENDPOINT`, `_PROJECT_ID`, `_NAME`                     | `my-fake-gcs`     |
+  | `BUCKET_AZURE_CONNECTION_STRING`, `_NAME`                             | `my-azurite`      |
 - The suite works under a prefix of its own and deletes what it wrote, so a shared bucket is fine.
   It creates the bucket when it is missing.
 - The link tests need something that answers a link: the file system test answers it like an

@@ -3,10 +3,12 @@ import {
   BucketNotFoundError,
   BucketUnavailableError,
   type BucketErrorClass,
-  type BucketSetupOptions,
+  BucketSetup,
+  type BucketOptions,
+  type BucketSettings,
   type BucketWrite,
 } from '@leyyo/bucket';
-import { MemoryBucket, MemoryBucketSetup, type MemoryObjects } from '@leyyo/bucket/testing';
+import { BucketMemory, type MemoryObjects } from '@leyyo/bucket/testing';
 
 /** An error of the fake library, with the kind the fake maps it by. */
 export class FakeLibraryError extends Error {
@@ -26,18 +28,22 @@ const CLASSES: Readonly<Record<FakeLibraryError['kind'], BucketErrorClass | unde
 };
 
 /** A memory bucket whose next write or check fails with a library error, for the base tests. */
-export class FakeBucket extends MemoryBucket {
+export class FakeBucket extends BucketMemory {
   /** When set, the next write fails with it. */
   failWrite: Error | undefined;
   /** When set, every bucket check (connect, ping) fails with it. */
   failCheck: Error | undefined;
 
-  static override create(name?: string): MemoryBucketSetup<FakeBucket> {
-    return new MemoryBucketSetup<FakeBucket>(name, (o, n) => new FakeBucket(n, o));
+  static override create(name?: string): BucketSetup<FakeBucket, BucketOptions> {
+    return new BucketSetup<FakeBucket, BucketOptions>(
+      name,
+      (settings, n) => new FakeBucket(n, settings),
+      undefined,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<BucketSetupOptions>) {
-    super(name, options);
+  protected constructor(name: string, settings: BucketSettings<BucketOptions, BucketOptions>) {
+    super(name, settings);
   }
 
   protected override checkBucket(): Promise<void> {
@@ -61,7 +67,11 @@ export class FakeBucket extends MemoryBucket {
 
 /** Another driver class, for the class checks of the pool. */
 export class OtherBucket extends FakeBucket {
-  static override create(name?: string): MemoryBucketSetup<FakeBucket> {
-    return new MemoryBucketSetup<FakeBucket>(name, (o, n) => new OtherBucket(n, o));
+  static override create(name?: string): BucketSetup<FakeBucket, BucketOptions> {
+    return new BucketSetup<FakeBucket, BucketOptions>(
+      name,
+      (settings, n) => new OtherBucket(n, settings),
+      undefined,
+    );
   }
 }

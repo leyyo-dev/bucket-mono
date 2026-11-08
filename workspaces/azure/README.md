@@ -36,27 +36,73 @@ The Azure Blob Storage driver of `@leyyo/bucket`, on `@azure/storage-blob`. Appl
 `azure` and `azureIdentity` from here and never install the libraries themselves.
 
 ```ts
-import { AzureBucket } from '@leyyo/bucket-azure';
+import { BUCKET_AZURE_CONFIG, BucketAzure } from '@leyyo/bucket-azure';
 
-const invoices = AzureBucket.create('invoices')
-  .bucket({ name: 'invoices' }) // the container
-  .azure({ url: 'https://acme.blob.core.windows.net' }) // DefaultAzureCredential
-  .attach();
+BucketAzure.create().configure(BUCKET_AZURE_CONFIG).attach(); // main: BUCKET_AZURE_*
+BucketAzure.create('archive').configure(BUCKET_AZURE_CONFIG).attach(); // BUCKET_AZURE_ARCHIVE_*
 
-const local = AzureBucket.create('local')
-  .bucket({ name: 'invoices', shouldCreate: true })
-  .azure({ connectionString }) // e.g. Azurite's
+BucketAzure.create('invoices')
+  .configure({ name: 'invoices', url: 'https://acme.blob.core.windows.net' }) // DefaultAzureCredential
+  .native({ retryOptions: { maxTries: 3 } }) // the pipeline options; optional
   .attach();
 ```
 
-`.azure(...)` takes either a `connectionString` or a `url` with an optional `credential` (an
-account key, a token credential of `@azure/identity`, anonymous); without one
-`DefaultAzureCredential` is used (environment, workload identity, managed identity). `pipeline`
-passes the client's pipeline options; `requestTimeoutMs` of `.bucket(...)` becomes its try
-timeout.
+| Key                               | Option                         |
+| --------------------------------- | ------------------------------ |
+| `BUCKET_AZURE_NAME`               | `name` (the container)         |
+| `BUCKET_AZURE_CONNECTION_STRING`  | `connectionString` (secret)    |
+| `BUCKET_AZURE_URL`                | `url` (secret, may hold a SAS) |
+| `BUCKET_AZURE_PREFIX`             | `prefix`                       |
+| `BUCKET_AZURE_SHOULD_CREATE`      | `shouldCreate`                 |
+| `BUCKET_AZURE_LINK_TTL_SECONDS`   | `linkTtlSeconds`               |
+| `BUCKET_AZURE_REQUEST_TIMEOUT_MS` | `requestTimeoutMs`             |
+
+A bucket named other than `main` reads `BUCKET_AZURE_{NAME}_*`. The Azure library reads no
+variable of its own, so there are no aliases. The account is a `connectionString` (Azurite's is
+`UseDevelopmentStorage=true`), or a `url`; the connection string wins when both are given, and
+without either the bucket fails at open (`leyyo.bucket.azure.missing-account`). A `credential`
+object for the `url` (an account key, a token credential of `@azure/identity`, anonymous) is given
+only in the options; without it a `url` with a SAS is used as it is, any other with
+`DefaultAzureCredential` (environment, workload identity, managed identity). `.native(...)` takes
+the client's pipeline options; `requestTimeoutMs` replaces their try timeout, with a warning.
 
 Objects are block blobs; a stream is uploaded in 8 MB blocks. `canOverwrite: false` is atomic
 (`If-None-Match: *`) for `put` and `copy`. Links are SAS URLs: signed with the account key when
-the client has one, otherwise with a user delegation key (the identity needs the
-`Storage Blob Delegator` role). An upload through a link must send `x-ms-blob-type: BlockBlob`,
-and Azure does not hold it to the given media type.
+the client has one (a connection string with a key, or a `StorageSharedKeyCredential`), otherwise
+with a user delegation key (the identity needs the `Storage Blob Delegator` role). An upload
+through a link must send `x-ms-blob-type: BlockBlob`, and Azure does not hold it to the given
+media type.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                               | Type                 | Default    | Secret | Aliases |
+| --------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_AZURE_NAME`               | text                 | (required) |        |         |
+| `BUCKET_AZURE_PREFIX`             | text \| undefined    | (optional) |        |         |
+| `BUCKET_AZURE_SHOULD_CREATE`      | boolean \| undefined | (optional) |        |         |
+| `BUCKET_AZURE_LINK_TTL_SECONDS`   | integer \| undefined | (optional) |        |         |
+| `BUCKET_AZURE_REQUEST_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `BUCKET_AZURE_CONNECTION_STRING`  | text \| undefined    | (optional) | secret |         |
+| `BUCKET_AZURE_URL`                | text \| undefined    | (optional) | secret |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                                 | Message                                                             |
+| ------------------------------------ | ------------------------------------------------------------------- |
+| `leyyo.bucket.azure.missing-account` | An Azure bucket needs a connection string or the URL of its account |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

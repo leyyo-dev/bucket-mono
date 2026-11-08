@@ -1,0 +1,73 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██                           ░██                  ░██       ░██        ░██████
+░██                           ░██                  ░██       ░██       ░██   ░██
+░████████ ░██    ░██ ░███████ ░██    ░██░███████░████████    ░████████       ░██
+░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██  ░██░██████░██    ░██  ░█████
+░██    ░██░██    ░██░██       ░███████ ░█████████  ░██       ░██    ░██ ░██
+░███   ░██░██   ░███░██    ░██░██   ░██░██         ░██       ░███   ░██░██
+░██░█████  ░█████░██ ░███████ ░██    ░██░███████    ░████    ░██░█████ ░████████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 bucket
+🟩 storage
+🟩 object-storage
+🟩 s3
+🟩 backblaze
+🟩 b2
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/bucket-b2
+
+The Backblaze B2 driver of the Leyyo bucket base: a bucket of the S3 API of Backblaze B2 on the S3 API, built on
+`@leyyo/bucket-s3` (its code, its AWS SDK). Backblaze B2 is not known to keep `If-None-Match: *`, so `put` with `canOverwrite: false` checks the target first.
+
+```ts
+import { BUCKET_B2_CONFIG, BucketB2 } from '@leyyo/bucket-b2';
+
+BucketB2.create().configure(BUCKET_B2_CONFIG).attach(); // BUCKET_B2_*
+BucketB2.create('avatars')
+  .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
+  .attach();
+```
+
+`.configure(...)` takes `name` (the bucket in the storage), `endpoint` (required), `region`,
+`accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every bucket has (`prefix`,
+`shouldCreate`, `linkTtlSeconds`, `requestTimeoutMs`); `.native(...)` the client options of the
+AWS SDK. Without an access key the SDK's default chain gives the credentials.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                           | Type                 | Default    | Secret | Aliases |
+| ----------------------------- | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_B2_ENDPOINT`          | text \| undefined    | (optional) |        |         |
+| `BUCKET_B2_REGION`            | text \| undefined    | (optional) |        |         |
+| `BUCKET_B2_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_B2_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
+| `BUCKET_B2_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, it } from 'vitest';
-import { DeveloperError } from '@leyyo/core';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { config, DeveloperError, envSource } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -11,7 +11,7 @@ import {
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
-import { S3Bucket, S3VendorItems, type S3Vendor } from '@leyyo/bucket-s3';
+import { BUCKET_S3_CONFIG, BucketS3, type BucketS3Options } from '@leyyo/bucket-s3';
 
 afterAll(() => {
   buckets.$testReset();
@@ -27,6 +27,19 @@ function codeOf(call: () => unknown): string | undefined {
   return undefined;
 }
 
+/** The error a promise rejects with, or `undefined`. */
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+}
+
+/** The client config a bucket builds when it opens. */
+function clientConfigOf(bucket: BucketS3): Record<string, unknown> {
+  return (bucket as unknown as { _configOf(): Record<string, unknown> })._configOf();
+}
+
 /** An error as the SDK throws it: a name and the HTTP status. */
 function sdkError(name: string, status?: number): Error {
   return Object.assign(new Error(name), {
@@ -35,49 +48,41 @@ function sdkError(name: string, status?: number): Error {
   });
 }
 
-const ENDPOINT = { endpoint: 'http://localhost:9000', region: 'us-east-1' };
+const OPTIONS: BucketS3Options = {
+  name: 'x',
+  endpoint: 'http://localhost:9000',
+  region: 'us-east-1',
+};
 
 describe('[2.1] setup', () => {
-  it('[2.1.1] .s3() is required, and a vendor other than aws needs an endpoint', () => {
-    expect(codeOf(() => S3Bucket.create('a').bucket({ name: 'x' }).attach())).toBe(
-      'leyyo.bucket.missing-options',
-    );
-    expect(
-      codeOf(() => S3Bucket.create('b').bucket({ name: 'x' }).s3({}).vendor('r2').attach()),
-    ).toBe('leyyo.bucket.invalid-options');
-    expect(codeOf(() => S3Bucket.create('c').vendor('nope' as S3Vendor))).toBe(
+  it('[2.1.1] .configure() is required, and the generic driver needs an endpoint', async () => {
+    expect(codeOf(() => BucketS3.create('a').attach())).toBe('leyyo.bucket.missing-options');
+    const bucket = BucketS3.create('b').configure({ name: 'x' }).attach();
+    const error = await rejectionOf(bucket.connect());
+    expect(error instanceof DeveloperError ? error.code : undefined).toBe(
       'leyyo.bucket.invalid-options',
     );
   });
 
-  it('[2.1.2] every vendor has a preset, and .s3() wins over it', () => {
-    for (const vendor of S3VendorItems) {
-      const bucket = S3Bucket.create(`v-${vendor}`)
-        .bucket({ name: 'x' })
-        .s3({ ...ENDPOINT, forcePathStyle: false })
-        .vendor(vendor)
-        .attach();
-      expect(bucket.vendor).toBe(vendor);
-      const config = (bucket as unknown as { _config: Record<string, unknown> })._config;
-      expect(config['forcePathStyle']).toBe(false);
-      expect(config['region']).toBe('us-east-1');
-    }
-    const garage = S3Bucket.create('garage')
-      .bucket({ name: 'x' })
-      .s3({ endpoint: 'http://localhost:3900' })
-      .vendor('garage')
+  it('[2.1.2] the preset, .native() over it and the options over both', () => {
+    const bucket = BucketS3.create('preset')
+      .configure({ ...OPTIONS, region: 'eu-1', accessKeyId: 'id', secretAccessKey: 'secret' })
+      .native({ maxAttempts: 2 })
       .attach();
-    expect((garage as unknown as { _config: Record<string, unknown> })._config).toMatchObject({
-      forcePathStyle: true,
-      region: 'garage',
+    expect(bucket.tech).toBe('s3');
+    expect(clientConfigOf(bucket)).toMatchObject({
+      endpoint: 'http://localhost:9000',
+      region: 'eu-1',
+      maxAttempts: 2,
       requestChecksumCalculation: 'WHEN_REQUIRED',
+      credentials: { accessKeyId: 'id', secretAccessKey: 'secret' },
     });
   });
 });
 
 describe('[2.2] errors', () => {
   it('[2.2.1] maps the errors of the SDK by name, then by status, then by socket code', () => {
-    const bucket = S3Bucket.create('errors').bucket({ name: 'x' }).s3(ENDPOINT).attach();
+    const bucket = BucketS3.create('errors').configure(OPTIONS).attach();
     const cases: [unknown, unknown][] = [
       [sdkError('NoSuchKey', 404), BucketObjectNotFoundError],
       [sdkError('NoSuchBucket', 404), BucketNotFoundError],
@@ -96,25 +101,58 @@ describe('[2.2] errors', () => {
   });
 });
 
-// A local run: S3_URL=http://leyyo:leyyo-secret-123@localhost:59000/leyyo-test S3_VENDOR=minio
-const url = process.env['S3_URL'];
-describe.skipIf(url === undefined)('[3] suite', () => {
-  const parsed = new URL(url ?? 'http://localhost');
-  const config = {
-    endpoint: `${parsed.protocol}//${parsed.host}`,
-    region: process.env['S3_REGION'] ?? 'us-east-1',
-    credentials: {
-      accessKeyId: decodeURIComponent(parsed.username),
-      secretAccessKey: decodeURIComponent(parsed.password),
-    },
-  };
+// The suite runs when BUCKET_S3_ENDPOINT is set, with _NAME, _REGION, _ACCESS_KEY_ID,
+// _SECRET_ACCESS_KEY and _FORCE_PATH_STYLE (locally MinIO, my-minio); skipped otherwise. The
+// generic driver checks the target before a put with canOverwrite: false.
+const env = (key: string): string | undefined => process.env[`BUCKET_S3_${key}`];
+const endpoint = env('ENDPOINT');
+describe.skipIf(endpoint === undefined)('[3] suite', () => {
   bucketSuite(3, {
     attach: (name, prefix) =>
-      S3Bucket.create(name)
-        .bucket({ name: parsed.pathname.slice(1), prefix, shouldCreate: true })
-        .s3(config)
-        .vendor((process.env['S3_VENDOR'] ?? 'minio') as S3Vendor)
+      BucketS3.create(name)
+        .configure({
+          name: env('NAME') ?? 'leyyo-test',
+          prefix,
+          shouldCreate: true,
+          endpoint,
+          region: env('REGION'),
+          accessKeyId: env('ACCESS_KEY_ID'),
+          secretAccessKey: env('SECRET_ACCESS_KEY'),
+          forcePathStyle: env('FORCE_PATH_STYLE') !== 'false',
+        })
         .attach(),
     fetchLink: fetch,
+  });
+});
+
+describe('[4.1] config', () => {
+  afterEach(() => {
+    buckets.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[4.1.1] the main bucket reads BUCKET_S3_*, another name its own keys', () => {
+    vi.stubEnv('BUCKET_S3_NAME', 'files');
+    vi.stubEnv('BUCKET_S3_ENDPOINT', 'http://s3:9000');
+    vi.stubEnv('BUCKET_S3_FORCE_PATH_STYLE', 'true');
+    vi.stubEnv('BUCKET_S3_AVATARS_NAME', 'avatars');
+    vi.stubEnv('BUCKET_S3_AVATARS_ENDPOINT', 'http://other:9000');
+    vi.stubEnv('BUCKET_S3_AVATARS_SECRET_ACCESS_KEY', 'secret');
+    vi.stubEnv('BUCKET_S3_AVATARS_PREFIX', 'tenants/acme');
+    const main = BucketS3.create().configure(BUCKET_S3_CONFIG).attach();
+    const avatars = BucketS3.create('avatars').configure(BUCKET_S3_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      name: 'files',
+      endpoint: 'http://s3:9000',
+      forcePathStyle: true,
+    });
+    expect(avatars.$leyyo.options()).toMatchObject({
+      name: 'avatars',
+      endpoint: 'http://other:9000',
+      secretAccessKey: 'secret',
+    });
+    expect(avatars.prefix).toBe('tenants/acme');
   });
 });

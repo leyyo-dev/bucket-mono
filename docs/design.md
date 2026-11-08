@@ -7,13 +7,15 @@ document, widecolumn).
 
 ## Connections
 
-- A connection is named and set up the same way for every driver:
-  `S3Bucket.create('avatars').bucket({ name, prefix, shouldCreate, linkTtlSeconds, requestTimeoutMs }).s3({ ... }).attach()`.
-  `.bucket(...)` is shared; the driver's own method (`.s3`, `.gcs`, `.azure`, `.fs`) takes the
-  library's options as they are.
-- `.attach()` puts it into the pool (`buckets.get(name)`, `buckets.get(S3Bucket, name)`,
-  `@InjectBucket`); without a name it is `default`. A second connection of a name is a developer
-  error.
+- A connection is named and set up the same way for every driver, by the leyyo `dsr` rule:
+  `BucketMinio.create('avatars').configure({ name, endpoint, accessKeyId, secretAccessKey, prefix }).attach()`,
+  or `.configure(BUCKET_MINIO_CONFIG)` to read `BUCKET_MINIO_AVATARS_*` at bootstrap. The options
+  every driver shares (`name`, `prefix`, `shouldCreate`, `linkTtlSeconds`, `requestTimeoutMs`) are
+  fields of every driver's options and config (`BucketCommonConfig`); `.native(...)` takes the
+  library's own options.
+- `.attach()` puts it into the pool (`buckets.get(name)`, `buckets.get(BucketMinio, name)`,
+  `@InjectBucket`); without a name it is `main`. A second connection of a name is a developer
+  error. The options are checked when the connection opens, at bootstrap.
 - `BucketHost` joins the lifecycle when the package is imported: every attached connection opens
   at bootstrap (and fails the start when its bucket is missing, unless `shouldCreate`) and closes
   at shutdown. A setup never attached is a developer error at bootstrap.
@@ -62,7 +64,8 @@ document, widecolumn).
   (`linkTtlSeconds`, 3600 by default). The object need not exist when it is signed.
 - S3: presigned URLs (SigV4). GCS: V4 signed URLs, which need a service account key. Azure: SAS,
   with the account key or a user delegation key; an upload needs `x-ms-blob-type: BlockBlob`.
-- The file system driver has no server of its own: `.fs({ link: { baseUrl, secret } })` signs
+- The file system driver has no server of its own: its `link` option (`BUCKET_FS_LINK_BASE_URL`,
+  `_SECRET`) signs
   links with HMAC to the application's route, which checks them with `checkLink` and answers
   with `get` or `put`. Without `link`, `hasLinks` is `false` and `signUrl` a developer error.
 
@@ -83,21 +86,25 @@ one) `key` in the params and the original as the cause:
 | `BucketStorageError`        | 500    | anything else                                                  |
 
 A missing bucket is the setup's fault, not the caller's, so it is 503 and not 404. Mistakes in
-the code (an unknown option, a stream with `canOverwrite: false`, links without `.fs({ link })`)
+the code (an unknown option, a stream with `canOverwrite: false`, links without the `link` option of the file system driver)
 are developer errors.
 
 ## Drivers
 
-| Driver  | Library                 | Notes                                                                       |
-| ------- | ----------------------- | --------------------------------------------------------------------------- |
-| `fs`    | Node.js                 | a folder on a disk or NFS; atomic writes through a temp folder              |
-| `s3`    | AWS SDK v3              | `.vendor(...)`: aws, minio, ceph, garage, seaweedfs, r2, b2, wasabi, spaces |
-| `gcs`   | `@google-cloud/storage` | default credentials chain without options                                   |
-| `azure` | `@azure/storage-blob`   | connection string, or `url` with `DefaultAzureCredential`                   |
+| Driver  | Library                 | Notes                                                              |
+| ------- | ----------------------- | ------------------------------------------------------------------ |
+| `fs`    | Node.js                 | a mounted folder; objects at SHA-1 paths, metadata by key          |
+| `s3`    | AWS SDK v3              | the generic S3 driver; each vendor has its own package built on it |
+| `gcs`   | `@google-cloud/storage` | default credentials chain without options                          |
+| `azure` | `@azure/storage-blob`   | connection string, or `url` with `DefaultAzureCredential`          |
 
-The S3 vendors are presets, not packages: path-style addresses, the region the storage expects,
-and checksums only where required (the SDK's default CRC32 checksums break several
-S3-compatible storages). `.s3(...)` wins over the preset.
+Each S3 vendor is a package of its own (decided 2026-11-08), built on `BucketS3` with its own
+config and keys (`dsr.5.7`): `@leyyo/bucket-aws`, `-minio`, `-ceph`, `-garage`, `-seaweedfs`, `-r2`,
+`-b2`, `-wasabi`, `-spaces`. A vendor sets its preset (path-style addresses, the region the storage
+expects, checksums only where required: the SDK's default CRC32 checksums break several
+S3-compatible storages), whether it keeps `If-None-Match: *` and whether it needs an endpoint, and
+may get features of its own later. The options win over the preset. Only `@leyyo/bucket-aws` has
+the AWS SDK's variables as aliases.
 
 ## Health and metrics
 
@@ -109,5 +116,25 @@ No key, prefix or metadata in a label.
 
 ## Testing
 
-`@leyyo/bucket/testing` has `MemoryBucket` for tests of code that uses a bucket, and
+`@leyyo/bucket/testing` has `BucketMemory` for tests of code that uses a bucket, and
 `bucketSuite`, the behaviour every driver passes; the memory bucket passes it too.
+
+## File system layout (2026-11-08)
+
+The root (`BUCKET_FS_ROOT`) is a folder the platform gives: a Kubernetes PVC (ReadWriteMany for
+several pods: NFS, CephFS, EFS, Azure Files), an NFS or SMB mount of a standalone server, a local
+disk. The driver never creates it; at the start and on every `ping` it must exist, be a directory
+and take a probe file, and with `requireMount` be a mount point, so a lost mount fails the start
+and the health check instead of filling the node's disk.
+
+```text
+<root>/
+├── <bucket>/<h[0..3]>/<h[3..6]>/<h>   the object; h = SHA-1 hex of the full key
+├── .leyyo-meta/<bucket>/<key>.json    key, hash, size, time, etag, headers, metadata
+└── .leyyo-tmp/                        writes, renamed into place (same file system: atomic)
+```
+
+Objects spread over at most 4096 × 4096 folders whatever the keys look like; the metadata keeps
+the key's own path, so `list` walks it in key order by prefix. A file put into the bucket folder by
+other means is not an object. The file operations sit behind `BucketFsFiles`, so another
+transport (SFTP, later) reuses the layout.

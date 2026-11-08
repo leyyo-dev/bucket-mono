@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import {
-  Bucket,
+  BucketBase,
   BucketConflictError,
   BucketObjectNotFoundError,
   bucketPager,
@@ -16,7 +16,8 @@ import {
   type BucketObject,
   type BucketObjectInfo,
   type BucketRange,
-  type BucketSetupOptions,
+  type BucketOptions,
+  type BucketSettings,
   type BucketWrite,
 } from '@leyyo/bucket';
 
@@ -31,27 +32,26 @@ export interface MemoryEntry {
 /** The objects of a memory bucket by full key: the `native` of `MemoryBucket`. */
 export type MemoryObjects = Map<string, MemoryEntry>;
 
-/** The setup of `MemoryBucket`: `.bucket(...)` is optional, `.attach()`. */
-export class MemoryBucketSetup<B extends MemoryBucket = MemoryBucket> extends BucketSetup<B> {
-  protected override readonly requiredMethods: readonly (keyof BucketSetupOptions)[] = [];
-}
+/** The setup of `BucketMemory`: `.configure({})` (the bucket's `name` is optional), `.attach()`. */
+export class BucketMemorySetup extends BucketSetup<BucketMemory, BucketOptions> {}
 
 /**
  * A bucket in memory, for tests of code that uses a bucket (`prv.6.8`):
- * `MemoryBucket.create('avatars').attach()`. It keeps every object while the connection object
- * lives, closing it included, and passes the shared driver suite. Its links are
- * `memory://<bucket>/<key>?method=get&expires=<epoch seconds>`; nothing serves them.
+ * `BucketMemory.create('avatars').configure({}).attach()`. It has no config: `.configure(...)`
+ * takes only options; without `name` the bucket has the connection's name. It keeps every object
+ * while the connection object lives, closing it included, and passes the shared driver suite. Its
+ * links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>`; nothing serves them.
  */
-export class MemoryBucket extends Bucket<MemoryObjects> {
+export class BucketMemory extends BucketBase<MemoryObjects> {
   private readonly _objects: MemoryObjects = new Map();
 
-  /** The setup of a memory bucket; without `.bucket(...)` its name is the connection's. */
-  static create(name?: string): MemoryBucketSetup {
-    return new MemoryBucketSetup(name, (o, n) => new MemoryBucket(n, o));
+  /** The setup of a memory bucket. */
+  static create(name?: string): BucketMemorySetup {
+    return new BucketMemorySetup(name, (settings, n) => new BucketMemory(n, settings), undefined);
   }
 
-  protected constructor(name: string | undefined, options: Readonly<BucketSetupOptions>) {
-    super('memory', name, options.bucket);
+  protected constructor(name: string, settings: BucketSettings<BucketOptions, BucketOptions>) {
+    super('memory', name, settings);
   }
 
   protected open(): Promise<MemoryObjects> {

@@ -34,13 +34,22 @@ signed links let a browser read or upload an object directly, and the errors of 
 come out as the same error classes. All workspaces share one version. The design is in
 `docs/design.md`.
 
-| Workspace | Folder             | Package               | What it is                                                     |
-| --------- | ------------------ | --------------------- | -------------------------------------------------------------- |
-| base      | `workspaces/base`  | `@leyyo/bucket`       | the bucket base, the memory bucket and the shared driver tests |
-| fs        | `workspaces/fs`    | `@leyyo/bucket-fs`    | a folder on a disk or NFS, links through the application       |
-| s3        | `workspaces/s3`    | `@leyyo/bucket-s3`    | AWS S3, MinIO, Ceph, Garage, SeaweedFS, R2, B2, Wasabi, Spaces |
-| gcs       | `workspaces/gcs`   | `@leyyo/bucket-gcs`   | Google Cloud Storage                                           |
-| azure     | `workspaces/azure` | `@leyyo/bucket-azure` | Azure Blob Storage                                             |
+| Workspace | Folder                 | Package                   | What it is                                                     |
+| --------- | ---------------------- | ------------------------- | -------------------------------------------------------------- |
+| base      | `workspaces/base`      | `@leyyo/bucket`           | the bucket base, the memory bucket and the shared driver tests |
+| fs        | `workspaces/fs`        | `@leyyo/bucket-fs`        | a folder on a disk or NFS, links through the application       |
+| s3        | `workspaces/s3`        | `@leyyo/bucket-s3`        | the generic S3 driver; every vendor below builds on it         |
+| aws       | `workspaces/aws`       | `@leyyo/bucket-aws`       | Amazon S3                                                      |
+| minio     | `workspaces/minio`     | `@leyyo/bucket-minio`     | MinIO                                                          |
+| ceph      | `workspaces/ceph`      | `@leyyo/bucket-ceph`      | Ceph RGW                                                       |
+| garage    | `workspaces/garage`    | `@leyyo/bucket-garage`    | Garage                                                         |
+| seaweedfs | `workspaces/seaweedfs` | `@leyyo/bucket-seaweedfs` | SeaweedFS                                                      |
+| r2        | `workspaces/r2`        | `@leyyo/bucket-r2`        | Cloudflare R2                                                  |
+| b2        | `workspaces/b2`        | `@leyyo/bucket-b2`        | Backblaze B2                                                   |
+| wasabi    | `workspaces/wasabi`    | `@leyyo/bucket-wasabi`    | Wasabi                                                         |
+| spaces    | `workspaces/spaces`    | `@leyyo/bucket-spaces`    | DigitalOcean Spaces                                            |
+| gcs       | `workspaces/gcs`       | `@leyyo/bucket-gcs`       | Google Cloud Storage                                           |
+| azure     | `workspaces/azure`     | `@leyyo/bucket-azure`     | Azure Blob Storage                                             |
 
 ## Commands
 

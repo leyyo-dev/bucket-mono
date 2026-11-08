@@ -1,0 +1,80 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██                           ░██                  ░██
+░██                           ░██                  ░██
+░████████ ░██    ░██ ░███████ ░██    ░██░███████░████████
+░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██  ░██
+░██    ░██░██    ░██░██       ░███████ ░█████████  ░██
+░███   ░██░██   ░███░██    ░██░██   ░██░██         ░██
+░██░█████  ░█████░██ ░███████ ░██    ░██░███████    ░████
+
+                                                                        ░██    ░████
+                                                                        ░██   ░██
+ ░███████  ░███████ ░██████ ░██    ░██    ░██ ░███████  ░███████  ░████████░████████░███████
+░██       ░██    ░██     ░██░██    ░██    ░██░██    ░██░██    ░██░██    ░██   ░██  ░██
+ ░███████ ░█████████░███████ ░██  ░████  ░██ ░█████████░█████████░██    ░██   ░██   ░███████
+       ░██░██      ░██   ░██  ░██░██ ░██░██  ░██       ░██       ░██   ░███   ░██         ░██
+ ░███████  ░███████ ░█████░██  ░███   ░███    ░███████  ░███████  ░█████░██   ░██   ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 bucket
+🟩 storage
+🟩 object-storage
+🟩 s3
+🟩 seaweedfs
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/bucket-seaweedfs
+
+The SeaweedFS driver of the Leyyo bucket base: a bucket of the S3 gateway of SeaweedFS on the S3 API, built on
+`@leyyo/bucket-s3` (its code, its AWS SDK). SeaweedFS keeps `If-None-Match: *`, so `put` with `canOverwrite: false` is atomic.
+
+```ts
+import { BUCKET_SEAWEEDFS_CONFIG, BucketSeaweedfs } from '@leyyo/bucket-seaweedfs';
+
+BucketSeaweedfs.create().configure(BUCKET_SEAWEEDFS_CONFIG).attach(); // BUCKET_SEAWEEDFS_*
+BucketSeaweedfs.create('avatars')
+  .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
+  .attach();
+```
+
+`.configure(...)` takes `name` (the bucket in the storage), `endpoint` (required), `region`,
+`accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every bucket has (`prefix`,
+`shouldCreate`, `linkTtlSeconds`, `requestTimeoutMs`); `.native(...)` the client options of the
+AWS SDK. Without an access key the SDK's default chain gives the credentials.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                                  | Type                 | Default    | Secret | Aliases |
+| ------------------------------------ | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_SEAWEEDFS_ENDPOINT`          | text \| undefined    | (optional) |        |         |
+| `BUCKET_SEAWEEDFS_REGION`            | text \| undefined    | (optional) |        |         |
+| `BUCKET_SEAWEEDFS_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_SEAWEEDFS_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
+| `BUCKET_SEAWEEDFS_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

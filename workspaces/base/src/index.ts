@@ -1,7 +1,11 @@
 import './guard.ts';
 
 export {
-  Bucket,
+  BUCKET_DEFAULT_NAME,
+  BucketBase,
+  type BucketBaseLeyyo,
+  type BucketOptions,
+  type BucketSettings,
   type BucketBody,
   type BucketCopyOptions,
   type BucketGetOptions,
@@ -19,7 +23,7 @@ export {
   type BucketRange,
   type BucketSignOptions,
   type BucketWrite,
-} from './bucket.ts';
+} from './base.ts';
 export {
   BucketAuthenticationError,
   BucketConflictError,
@@ -41,10 +45,6 @@ export {
   type OperationResult,
 } from './metrics.ts';
 export { bucketPager, type BucketPager } from './pager.ts';
-export { buckets, type BucketClass, type BucketPool } from './pool.ts';
-export {
-  BucketSetup,
-  type BucketFactory,
-  type BucketOptions,
-  type BucketSetupOptions,
-} from './setup.ts';
+export { buckets, type BucketBaseClass, type BucketPool } from './pool.ts';
+export { BucketCommonConfig } from './config/common-config.dto.ts';
+export { BucketSetup, type BucketFactory, type BucketSetupLeyyo } from './setup.ts';

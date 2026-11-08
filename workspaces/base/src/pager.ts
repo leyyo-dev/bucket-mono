@@ -1,4 +1,4 @@
-import type { BucketListItem, BucketListRequest, BucketListResult } from './bucket.ts';
+import type { BucketListItem, BucketListRequest, BucketListResult } from './base.ts';
 
 /**
  * Lists keys the way object storages do, for drivers that hold every key themselves (the memory

@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 import { DeveloperError } from '@leyyo/core';
 import {
   BucketConflictError,
@@ -8,7 +8,7 @@ import {
   BucketObjectNotFoundError,
   BucketRangeError,
   BucketUnavailableError,
-  type Bucket,
+  type BucketBase,
 } from '@leyyo/bucket';
 
 /** What a link test sends: `fetch`, or a function that answers the link another way. */
@@ -23,9 +23,14 @@ export interface BucketSuiteTarget {
    * Creates an attached, unopened bucket working under `prefix` (`.bucket({ name, prefix })`), so
    * a shared bucket is fine; the name is unique per call.
    */
-  readonly attach: (name: string, prefix: string) => Bucket;
+  readonly attach: (name: string, prefix: string) => BucketBase;
   /** Sends a signed link; the link tests are skipped without it. */
   readonly fetchLink?: BucketSuiteFetch;
+  /**
+   * Tests the storage cannot pass, by their id within the file (`'1.3'` for `[2.1.3]`), with the
+   * reason; for storages that differ in a way the driver cannot change. They are skipped.
+   */
+  readonly gaps?: Readonly<Record<string, string>>;
 }
 
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
@@ -38,7 +43,21 @@ const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 export function bucketSuite(file: number, target: BucketSuiteTarget): void {
   const n = String(file);
   const suffix = `${String(process.pid)}-${String(Date.now())}`;
-  let bucket: Bucket;
+  let bucket: BucketBase;
+
+  /** `it`, skipped for a gap of the target. */
+  const test = (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
+    const id = /^\[\d+\.([\d.]+)\]/.exec(title)?.[1];
+    const gap = id === undefined ? undefined : target.gaps?.[id];
+    (gap === undefined ? vitestIt : vitestIt.skip)(title, body, timeoutMs);
+  };
+  const it = Object.assign(test, {
+    skipIf:
+      (condition: boolean) =>
+      (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
+        (condition ? vitestIt.skip : test)(title, body, timeoutMs);
+      },
+  });
 
   beforeAll(async () => {
     bucket = target.attach(`suite-${suffix}`, `leyyo-suite/${suffix}`);
