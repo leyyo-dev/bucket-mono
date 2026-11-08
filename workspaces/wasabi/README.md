@@ -40,7 +40,7 @@ The Wasabi driver of the Leyyo bucket base: a bucket of Wasabi on the S3 API, bu
 ```ts
 import { BUCKET_WASABI_CONFIG, BucketWasabi } from '@leyyo/bucket-wasabi';
 
-BucketWasabi.create().configure(BUCKET_WASABI_CONFIG).attach(); // BUCKET_WASABI_*
+BucketWasabi.configure(BUCKET_WASABI_CONFIG); // BUCKET_WASABI_*
 BucketWasabi.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();

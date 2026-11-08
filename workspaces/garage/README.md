@@ -40,7 +40,7 @@ The Garage driver of the Leyyo bucket base: a bucket of Garage, the geo-distribu
 ```ts
 import { BUCKET_GARAGE_CONFIG, BucketGarage } from '@leyyo/bucket-garage';
 
-BucketGarage.create().configure(BUCKET_GARAGE_CONFIG).attach(); // BUCKET_GARAGE_*
+BucketGarage.configure(BUCKET_GARAGE_CONFIG); // BUCKET_GARAGE_*
 BucketGarage.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();

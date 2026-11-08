@@ -39,8 +39,8 @@ The AWS S3 driver of the Leyyo bucket base: a bucket of Amazon S3 itself on the 
 ```ts
 import { BUCKET_AWS_CONFIG, BucketAws } from '@leyyo/bucket-aws';
 
-BucketAws.create().configure(BUCKET_AWS_CONFIG).attach(); // BUCKET_AWS_*
-BucketAws.create('avatars').configure({ name: 'prod-avatars', region: 'eu-central-1' }).attach();
+BucketAws.configure(BUCKET_AWS_CONFIG); // BUCKET_AWS_*
+BucketAws.named('avatars').configure({ name: 'prod-avatars', region: 'eu-central-1' });
 ```
 
 `.configure(...)` takes `name` (the bucket in the storage), `region`,

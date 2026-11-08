@@ -40,8 +40,8 @@ import `gcs` from here and never install the library themselves.
 ```ts
 import { BUCKET_GCS_CONFIG, BucketGcs } from '@leyyo/bucket-gcs';
 
-BucketGcs.create().configure(BUCKET_GCS_CONFIG).attach(); // main: BUCKET_GCS_*
-BucketGcs.create('reports').configure(BUCKET_GCS_CONFIG).attach(); // BUCKET_GCS_REPORTS_*
+BucketGcs.configure(BUCKET_GCS_CONFIG); // main: BUCKET_GCS_*
+BucketGcs.named('reports').configure(BUCKET_GCS_CONFIG); // BUCKET_GCS_REPORTS_*
 
 BucketGcs.create('avatars')
   .configure({ name: 'prod-avatars', projectId: 'acme' }) // the options, no environment

@@ -40,7 +40,7 @@ The SeaweedFS driver of the Leyyo bucket base: a bucket of the S3 gateway of Sea
 ```ts
 import { BUCKET_SEAWEEDFS_CONFIG, BucketSeaweedfs } from '@leyyo/bucket-seaweedfs';
 
-BucketSeaweedfs.create().configure(BUCKET_SEAWEEDFS_CONFIG).attach(); // BUCKET_SEAWEEDFS_*
+BucketSeaweedfs.configure(BUCKET_SEAWEEDFS_CONFIG); // BUCKET_SEAWEEDFS_*
 BucketSeaweedfs.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();

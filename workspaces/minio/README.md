@@ -40,7 +40,7 @@ The MinIO driver of the Leyyo bucket base: a bucket of MinIO and its community f
 ```ts
 import { BUCKET_MINIO_CONFIG, BucketMinio } from '@leyyo/bucket-minio';
 
-BucketMinio.create().configure(BUCKET_MINIO_CONFIG).attach(); // BUCKET_MINIO_*
+BucketMinio.configure(BUCKET_MINIO_CONFIG); // BUCKET_MINIO_*
 BucketMinio.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();

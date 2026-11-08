@@ -105,7 +105,7 @@ skipped then. `.hook(...)` is the one setup method that may be called several ti
 adds a hook:
 
 ```ts
-BucketS3.create('avatars').configure(BucketS3Config).hook(auditHook).attach();
+BucketS3.named('avatars').configure(BucketS3Config).hook(auditHook);
 ```
 
 A hook runs after the work and is never awaited by it; a failing hook is logged and dropped, so it

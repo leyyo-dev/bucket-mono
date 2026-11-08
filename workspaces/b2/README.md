@@ -33,7 +33,7 @@ The Backblaze B2 driver of the Leyyo bucket base: a bucket of the S3 API of Back
 ```ts
 import { BUCKET_B2_CONFIG, BucketB2 } from '@leyyo/bucket-b2';
 
-BucketB2.create().configure(BUCKET_B2_CONFIG).attach(); // BUCKET_B2_*
+BucketB2.configure(BUCKET_B2_CONFIG); // BUCKET_B2_*
 BucketB2.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();

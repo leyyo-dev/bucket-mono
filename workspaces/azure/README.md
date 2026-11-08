@@ -38,8 +38,8 @@ The Azure Blob Storage driver of `@leyyo/bucket`, on `@azure/storage-blob`. Appl
 ```ts
 import { BUCKET_AZURE_CONFIG, BucketAzure } from '@leyyo/bucket-azure';
 
-BucketAzure.create().configure(BUCKET_AZURE_CONFIG).attach(); // main: BUCKET_AZURE_*
-BucketAzure.create('archive').configure(BUCKET_AZURE_CONFIG).attach(); // BUCKET_AZURE_ARCHIVE_*
+BucketAzure.configure(BUCKET_AZURE_CONFIG); // main: BUCKET_AZURE_*
+BucketAzure.named('archive').configure(BUCKET_AZURE_CONFIG); // BUCKET_AZURE_ARCHIVE_*
 
 BucketAzure.create('invoices')
   .configure({ name: 'invoices', url: 'https://acme.blob.core.windows.net' }) // DefaultAzureCredential

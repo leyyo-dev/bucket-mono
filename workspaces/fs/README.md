@@ -32,8 +32,8 @@ SMB, a Kubernetes volume) as a bucket, the classic file server. It needs no libr
 ```ts
 import { BUCKET_FS_CONFIG, BucketFs } from '@leyyo/bucket-fs';
 
-BucketFs.create().configure(BUCKET_FS_CONFIG).attach(); // BUCKET_FS_*
-BucketFs.create('reports').configure(BUCKET_FS_CONFIG).attach(); // BUCKET_FS_REPORTS_*
+BucketFs.configure(BUCKET_FS_CONFIG); // BUCKET_FS_*
+BucketFs.named('reports').configure(BUCKET_FS_CONFIG); // BUCKET_FS_REPORTS_*
 BucketFs.create('files')
   .configure({
     name: 'uploads',

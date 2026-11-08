@@ -36,7 +36,7 @@ import `s3`, `Upload` and `getSignedUrl` from here and never install the SDK the
 ```ts
 import { BUCKET_S3_CONFIG, BucketS3 } from '@leyyo/bucket-s3';
 
-BucketS3.create().configure(BUCKET_S3_CONFIG).attach(); // BUCKET_S3_*
+BucketS3.configure(BUCKET_S3_CONFIG); // BUCKET_S3_*
 BucketS3.create('avatars')
   .configure({ name: 'avatars', endpoint: 'http://s3:9000', accessKeyId, secretAccessKey })
   .native({ maxAttempts: 5 }) // the S3Client's own options; optional

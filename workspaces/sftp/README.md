@@ -44,8 +44,8 @@ server that is reached only over SSH.
 ```ts
 import { BUCKET_SFTP_CONFIG, BucketSftp } from '@leyyo/bucket-sftp';
 
-BucketSftp.create().configure(BUCKET_SFTP_CONFIG).attach(); // BUCKET_SFTP_*, then LEGACY_SFTP_*
-BucketSftp.create('reports').configure(BUCKET_SFTP_CONFIG).attach(); // BUCKET_SFTP_REPORTS_*
+BucketSftp.configure(BUCKET_SFTP_CONFIG); // BUCKET_SFTP_*, then LEGACY_SFTP_*
+BucketSftp.named('reports').configure(BUCKET_SFTP_CONFIG); // BUCKET_SFTP_REPORTS_*
 BucketSftp.create('files')
   .configure({
     host: 'files.example.com',
@@ -135,8 +135,8 @@ When several attached connections match, the start stops with the `DeveloperErro
 the connection the bucket runs on while it is open.
 
 ```ts
-LegacySftp.create().configure(LEGACY_SFTP_CONFIG).attach(); // LEGACY_SFTP_*
-BucketSftp.create().configure(BUCKET_SFTP_CONFIG).attach(); // shares it: BUCKET_SFTP_PASSWORD and
+LegacySftp.configure(LEGACY_SFTP_CONFIG); // LEGACY_SFTP_*
+BucketSftp.configure(BUCKET_SFTP_CONFIG); // shares it: BUCKET_SFTP_PASSWORD and
 // BUCKET_SFTP_NAME are set, every other key falls back
 ```
 

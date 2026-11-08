@@ -43,7 +43,7 @@ The Ceph RGW driver of the Leyyo bucket base: a bucket of the RADOS Gateway of C
 ```ts
 import { BUCKET_CEPH_CONFIG, BucketCeph } from '@leyyo/bucket-ceph';
 
-BucketCeph.create().configure(BUCKET_CEPH_CONFIG).attach(); // BUCKET_CEPH_*
+BucketCeph.configure(BUCKET_CEPH_CONFIG); // BUCKET_CEPH_*
 BucketCeph.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();

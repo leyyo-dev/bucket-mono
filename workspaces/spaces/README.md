@@ -41,7 +41,7 @@ The DigitalOcean Spaces driver of the Leyyo bucket base: a bucket of DigitalOcea
 ```ts
 import { BUCKET_SPACES_CONFIG, BucketSpaces } from '@leyyo/bucket-spaces';
 
-BucketSpaces.create().configure(BUCKET_SPACES_CONFIG).attach(); // BUCKET_SPACES_*
+BucketSpaces.configure(BUCKET_SPACES_CONFIG); // BUCKET_SPACES_*
 BucketSpaces.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();

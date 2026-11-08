@@ -33,7 +33,7 @@ The Cloudflare R2 driver of the Leyyo bucket base: a bucket of Cloudflare R2 on 
 ```ts
 import { BUCKET_R2_CONFIG, BucketR2 } from '@leyyo/bucket-r2';
 
-BucketR2.create().configure(BUCKET_R2_CONFIG).attach(); // BUCKET_R2_*
+BucketR2.configure(BUCKET_R2_CONFIG); // BUCKET_R2_*
 BucketR2.create('avatars')
   .configure({ name: 'avatars', endpoint, accessKeyId, secretAccessKey })
   .attach();
