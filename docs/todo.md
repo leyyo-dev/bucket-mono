@@ -25,7 +25,7 @@
   (downloads go through the service) and no conditional put; runs the shared suite with
   `MONGO_URL` against `my-mongo`. Decided 2026-11-08, to start later.
 - **SFTP driver** (put on hold 2026-11-08). `@leyyo/bucket-sftp`, `BucketSftp extends BucketFs`
-  with an SFTP implementation of `BucketFsFiles`: the same rules and layout, `BUCKET_SFTP_*`
-  (`host`, `port`, `user`, `password`, `privateKey`, `passphrase`, `root`), atomic rename through
-  `posix-rename@openssh.com`, `requireMount` not applying. Local server: `atmoz/sftp` is amd64 only;
-  `lscr.io/linuxserver/openssh-server` runs on arm64.
+  with an SFTP implementation of `BucketFsFiles`, built on `@leyyo/legacy-sftp` of
+  leyyo/legacy-mono (decided 2026-11-08, `dsr.5`): its config falls back to `LEGACY_SFTP_*`, and an
+  attached `LegacySftp` with the same parameters is shared. The same rules and layout as fs;
+  `requireMount` does not apply.
