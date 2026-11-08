@@ -29,7 +29,7 @@ export interface MemoryEntry {
   readonly info: BucketObjectInfo;
 }
 
-/** The objects of a memory bucket by full key: the `native` of `MemoryBucket`. */
+/** The objects of a memory bucket by full key: the `native` of `BucketMemory`. */
 export type MemoryObjects = Map<string, MemoryEntry>;
 
 /** The setup of `BucketMemory`: `.configure({})` (the bucket's `name` is optional), `.attach()`. */
