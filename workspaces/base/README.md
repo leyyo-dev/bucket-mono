@@ -178,7 +178,6 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.bucket.invalid-options`    | The prefix of a bucket is a key                              |
 | `leyyo.bucket.missing-options`    | A bucket setup needs .configure(...) before .attach()        |
 | `leyyo.bucket.no-links`           | This bucket cannot sign links                                |
-| `leyyo.bucket.not-attached`       | A bucket setup was created but never attached                |
 | `leyyo.bucket.not-found`          | No bucket of this name                                       |
 | `leyyo.bucket.not-open`           | The native client exists once the bucket is open             |
 | `leyyo.bucket.repeated-option`    | .${method}() can be called once on a bucket setup            |

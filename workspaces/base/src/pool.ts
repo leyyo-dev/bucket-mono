@@ -64,13 +64,21 @@ export class BucketPoolImpl implements BucketPool {
     if (found === undefined) {
       throw new DeveloperError('leyyo.bucket.not-found', 'No bucket of this name', {
         name: given,
+        hint: 'Only the buckets of setups made in the application are in the pool, under the name given to the setup (main without one).',
+        fix: `Create the bucket's setup with this name, e.g. BucketS3.named('${given}').configure(BUCKET_S3_CONFIG), or ask for a name that was given.`,
       });
     }
     if (cls !== undefined && !Object.prototype.isPrototypeOf.call(cls.prototype, found)) {
       throw new DeveloperError(
         'leyyo.bucket.wrong-class',
         'The bucket of this name is of another class',
-        { name: given, expected: cls.name, actual: found.constructor.name },
+        {
+          name: given,
+          expected: cls.name,
+          actual: found.constructor.name,
+          hint: 'A name belongs to one bucket; asking for it with a class checks that the bucket is of that class.',
+          fix: `Ask with the bucket's own class, buckets.get(${found.constructor.name}, '${given}'), or with BucketBase; or use the name of the ${cls.name} bucket.`,
+        },
       );
     }
     return found;
@@ -114,7 +122,11 @@ export class BucketPoolImpl implements BucketPool {
       throw new DeveloperError(
         'leyyo.bucket.duplicate-name',
         'A bucket of this name is already attached',
-        { name: bucket.name },
+        {
+          name: bucket.name,
+          hint: 'Buckets are looked up and injected by name, so every name is attached once.',
+          fix: `Give the other setup another name: ${bucket.constructor.name}.named('other-name').configure(...); a setup without a name is main.`,
+        },
       );
     }
     this._buckets.set(bucket.name, bucket);

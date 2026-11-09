@@ -227,7 +227,12 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       throw new DeveloperError(
         'leyyo.bucket.invalid-options',
         'A file system bucket needs a root and a bucket name of a-z, 0-9, ".", "_" and "-"',
-        { bucket: this.name, option: hasRoot ? 'name' : 'root' },
+        {
+          bucket: this.name,
+          option: hasRoot ? 'name' : 'root',
+          hint: 'The bucket is a folder under the root; the root must be given and the folder name must be safe on every file system.',
+          fix: "Set BUCKET_FS_ROOT to the mounted folder and BUCKET_FS_NAME to a name of a-z, 0-9, ., _ and - (BUCKET_FS_<NAME>_* for a named bucket), or .configure({ root, name: 'uploads' }).",
+        },
       );
     }
     const link = this.options.link;
@@ -235,7 +240,12 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       throw new DeveloperError(
         'leyyo.bucket.invalid-options',
         'The link secret of a file system bucket has at least 32 characters',
-        { bucket: this.name, option: 'link.secret' },
+        {
+          bucket: this.name,
+          option: 'link.secret',
+          hint: 'Links are signed with an HMAC of this secret; a short one could be guessed, and anyone with it can sign links.',
+          fix: 'Set BUCKET_FS_LINK_SECRET to a random secret of at least 32 characters (e.g. openssl rand -hex 32), or leave BUCKET_FS_LINK_BASE_URL unset for no links.',
+        },
       );
     }
     const files = await this.openFiles();

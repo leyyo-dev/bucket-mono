@@ -350,6 +350,8 @@ export abstract class BucketBase<
     if (!NAME.test(given)) {
       throw new DeveloperError('leyyo.bucket.invalid-name', 'A bucket name is kebab-case', {
         name: given,
+        hint: 'A connection name is a lookup key, a config prefix part (BUCKET_S3_<NAME>_*) and a metric label; kebab-case keeps it one form everywhere.',
+        fix: `Give the setup a kebab-case name: ${this.constructor.name}.named('user-avatars').configure(...), or ${this.constructor.name}.configure(...) for main.`,
       });
     }
     this.tech = tech;
@@ -443,7 +445,12 @@ export abstract class BucketBase<
       throw new DeveloperError(
         'leyyo.bucket.ambiguous-share',
         'Several connections have the parameters of this bucket connection',
-        { bucket: this.name, connections: matches.map((r) => r.name) },
+        {
+          bucket: this.name,
+          connections: matches.map((r) => r.name),
+          hint: 'The bucket shares the attached connection with the same parameters; with several of them it cannot tell which one to share.',
+          fix: `Keep one connection with these parameters (the others are the same connection twice), or make the "${this.name}" bucket's parameters differ from all but one, e.g. another host or user.`,
+        },
       );
     }
     const shared = matches[0];
@@ -466,7 +473,11 @@ export abstract class BucketBase<
       throw new DeveloperError(
         'leyyo.bucket.not-open',
         'The native client exists once the bucket is open',
-        { bucket: this.name },
+        {
+          bucket: this.name,
+          hint: 'The client of the library is created when the bucket opens at bootstrap; before that there is none.',
+          fix: `Read .native of the "${this.name}" bucket after bootstrap (in a method that runs after start, not in a constructor or a field initializer), or check .isConnected first.`,
+        },
       );
     }
     return this._native;
@@ -705,6 +716,8 @@ export abstract class BucketBase<
         throw new DeveloperError('leyyo.bucket.no-links', 'This bucket cannot sign links', {
           bucket: this.name,
           tech: this.tech,
+          hint: `The ${this.tech} driver has no signed links (or they are not set up), so signUrl has nothing to sign with.`,
+          fix: `Check bucket.hasLinks before calling signUrl and serve the object through the application otherwise (bucket.get(...)); for the file system driver set link.baseUrl and link.secret (BUCKET_FS_LINK_BASE_URL, BUCKET_FS_LINK_SECRET).`,
         });
       }
       const native = this._nativeFor('sign');
@@ -855,7 +868,11 @@ export abstract class BucketBase<
       throw new DeveloperError(
         'leyyo.bucket.stream-create-only',
         'canOverwrite: false needs a text or bytes body, not a stream',
-        { bucket: this.name },
+        {
+          bucket: this.name,
+          hint: 'A create-only write may have to be checked or retried as a whole; a stream can be read only once.',
+          fix: 'Read the stream into bytes first and put them with { canOverwrite: false }, or leave canOverwrite out (true) to write the stream.',
+        },
       );
     }
     const metadata = options.metadata ?? {};
@@ -1007,6 +1024,8 @@ export abstract class BucketBase<
       throw new DeveloperError('leyyo.bucket.invalid-options', 'The prefix of a bucket is a key', {
         bucket: this.name,
         option: 'prefix',
+        hint: 'The prefix is put in front of every key, so it follows the rules of a key itself.',
+        fix: "Give a prefix that is a valid key, with or without a trailing /: .configure({ ..., prefix: 'users/avatars' }) or the _PREFIX key of the driver's config (BUCKET_S3_PREFIX); leave it out for none.",
       });
     }
     return trimmed;
@@ -1030,6 +1049,8 @@ export abstract class BucketBase<
       throw new DeveloperError('leyyo.bucket.invalid-options', 'An option of the bucket is wrong', {
         bucket: this.name,
         option: wrong,
+        hint: 'name is the bucket of the storage, linkTtlSeconds the lifetime of a signed link and requestTimeoutMs the limit of a call; each has a range the drivers rely on.',
+        fix: `Correct ${wrong} of the "${this.name}" bucket: name a non-empty text, linkTtlSeconds a whole number of seconds from 1 to 604800 (7 days; 3600 by default), requestTimeoutMs a number above 0; or leave the optional ones out.`,
       });
     }
   }

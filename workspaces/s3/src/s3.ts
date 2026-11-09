@@ -421,7 +421,13 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       throw new DeveloperError(
         'leyyo.bucket.invalid-options',
         'An S3-compatible storage needs its endpoint',
-        { bucket: this.name, option: 'endpoint', tech: this.tech },
+        {
+          bucket: this.name,
+          option: 'endpoint',
+          tech: this.tech,
+          hint: `Only AWS S3 is found by its region; the ${this.tech} storage is reached at its own endpoint.`,
+          fix: `Give the endpoint of the storage: the _ENDPOINT key of the driver's config (BUCKET_${this.tech.toUpperCase()}_ENDPOINT), or .configure({ ..., endpoint }) in code.`,
+        },
       );
     }
     const log = logger.named(this);

@@ -408,7 +408,11 @@ export class BucketAzure extends BucketBase<
       throw new DeveloperError(
         'leyyo.bucket.azure.missing-account',
         'An Azure bucket needs a connection string or the URL of its account',
-        { bucket: this.name },
+        {
+          bucket: this.name,
+          hint: 'The Blob client reaches the account either through a connection string or through its URL (with a SAS or a credential); the bucket has neither.',
+          fix: `Give the "${this.name}" bucket one of them: BUCKET_AZURE_CONNECTION_STRING or BUCKET_AZURE_URL in the config (BUCKET_AZURE_<NAME>_* for a named bucket), or .configure({ name, url, credential: new DefaultAzureCredential() }) in code.`,
+        },
       );
     }
     return { url, credential };

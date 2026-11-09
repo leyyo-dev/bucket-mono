@@ -18,7 +18,7 @@ document, widecolumn).
   error. The options are checked when the connection opens, at bootstrap.
 - `BucketHost` joins the lifecycle when the package is imported: every attached connection opens
   at bootstrap (and fails the start when its bucket is missing, unless `shouldCreate`) and closes
-  at shutdown. A setup never attached is a developer error at bootstrap.
+  at shutdown. A setup left without `.attach()` is attached at the start.
 - Buckets are not providers (`prv.6.1`): an application names its connections and may have
   several of several drivers.
 

@@ -82,7 +82,11 @@ export class BucketSftp extends BucketFsBase {
       throw new DeveloperError(
         'leyyo.bucket.not-open',
         'The SFTP connection exists once the bucket is open',
-        { bucket: this.name },
+        {
+          bucket: this.name,
+          hint: 'The bucket opens or shares its SFTP connection at bootstrap; before that there is none.',
+          fix: `Read .sftp of the "${this.name}" bucket after bootstrap (in a method that runs after start, not in a constructor or a field initializer), or check .isConnected first.`,
+        },
       );
     }
     return files.connection;

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-ceph",
-  "version": "4.1.12",
+  "version": "4.1.13",
   "description": "The Ceph RGW driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -58,12 +58,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.108",
+    "@leyyo/core": "^4.1.127",
     "@leyyo/bucket": "^4.1.0",
     "@leyyo/bucket-s3": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.108",
+    "@leyyo/core": "^4.1.127",
     "@leyyo/bucket": "*",
     "@leyyo/bucket-s3": "*"
   }
