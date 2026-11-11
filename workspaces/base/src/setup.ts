@@ -1,5 +1,6 @@
 import {
   attachGuard,
+  connections,
   DeveloperError,
   HookSet,
   sourceSettings,
@@ -53,6 +54,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
   private _native: { readonly value: L } | undefined;
   private _hooks: HookSet<BucketHook> | undefined;
   private _isUsed = false;
+  private _isOptional = false;
   private _leyyo: BucketSetupLeyyo<D> | undefined;
 
   /**
@@ -99,6 +101,20 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
     this._assertOpen();
     this._assertOnce(this._native, 'native');
     this._native = { value: options };
+    return this;
+  }
+
+  /**
+   * Makes the connection optional: the application starts without it. When it cannot open, it is
+   * logged once as down and tried again in the background; its operations fail at once with
+   * `BucketUnavailableError` until it is back. Every connection is required otherwise.
+   * @throws {DeveloperError} `leyyo.bucket.repeated-option`, `leyyo.bucket.attached`.
+   */
+  optional(): this {
+    this._assertOpen();
+    this._assertOnce(this._isOptional ? true : undefined, 'optional');
+    this._isOptional = true;
+    connections.markOptional('bucket', this._name);
     return this;
   }
 

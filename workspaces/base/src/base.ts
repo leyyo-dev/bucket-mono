@@ -3,6 +3,7 @@ import { buffer } from 'node:stream/consumers';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
+  connections,
   DeveloperError,
   logger,
   sourceHookTool,
@@ -1060,12 +1061,20 @@ export abstract class BucketBase<
    * The labels are the connection and the operation, never a key, a prefix or metadata.
    */
   private async _measure<T>(op: BucketOperation, work: () => Promise<T>): Promise<T> {
+    // The state of an optional connection: down, its operations fail at once (not the ping, which
+    // tells whether it is back, nor the open of the host).
+    const connection = op === 'connect' ? undefined : connections.find('bucket', this.name);
+    if (op !== 'ping') {
+      connection?.assertUp();
+    }
     const startedAt = performance.now();
     try {
       const result = await work();
       bucketMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);
+      connection?.report();
       return result;
     } catch (e) {
+      connection?.report(e);
       const result =
         e instanceof BucketObjectNotFoundError
           ? 'not-found'

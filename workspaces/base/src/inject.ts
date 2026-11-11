@@ -1,4 +1,4 @@
-import { builtin, registry } from '@leyyo/core';
+import { builtin, connections, registry } from '@leyyo/core';
 import type { BucketBase } from './base.ts';
 import { buckets, type BucketBaseClass } from './pool.ts';
 
@@ -15,7 +15,12 @@ const injectBucketDef = builtin('leyyo.bucket.InjectBucket', () =>
     category: 'di',
     tags: ['bucket'],
     replace: ({ cls, name }) => ({
-      get: (): BucketBase => (cls === undefined ? buckets.get(name) : buckets.get(cls, name)),
+      get(this: object): BucketBase {
+        const bucket = cls === undefined ? buckets.get(name) : buckets.get(cls, name);
+        // The class that injects it uses it (`usedBy` of /infra/ready).
+        connections.find('bucket', bucket.name)?.use(this.constructor.name);
+        return bucket;
+      },
     }),
   }),
 );

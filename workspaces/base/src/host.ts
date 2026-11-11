@@ -1,4 +1,12 @@
-import { Injectable, OnBootstrap, OnShutdown, packageGuard } from '@leyyo/core';
+import {
+  connections,
+  Injectable,
+  type Connection,
+  OnBootstrap,
+  OnShutdown,
+  packageGuard,
+} from '@leyyo/core';
+import { BucketUnavailableError } from './errors.ts';
 import { bucketMetrics } from './metrics.ts';
 import { buckets, type BucketPoolImpl } from './pool.ts';
 
@@ -17,19 +25,30 @@ const checked = new Set<string>();
 @Injectable()
 export class BucketHost {
   /**
-   * Attaches the setups left without `.attach()`, then opens every connection; one that fails stops
-   * the start.
+   * Attaches the setups left without `.attach()`, then opens every connection; a required one that
+   * fails stops the start, an optional one (`.optional()`) is tried again in the background.
    */
   @OnBootstrap()
   async connect(): Promise<void> {
     bucketPool.verify();
-    await Promise.all(bucketPool.list().map((b) => b.connect()));
+    await Promise.all(
+      bucketPool.list().map((b) =>
+        connections.open({
+          area: 'bucket',
+          name: b.name,
+          open: () => b.connect(),
+          probe: () => (b.isConnected ? b.ping() : b.connect()),
+          unavailable: () => new BucketUnavailableError({ bucket: b.name, op: 'down' }),
+        }),
+      ),
+    );
     await this._attachInfra();
   }
 
   /** Closes every connection; one that fails to close does not keep the others open. */
   @OnShutdown()
   async close(): Promise<void> {
+    connections.stop('bucket');
     await Promise.allSettled(bucketPool.list().map((b) => b.close()));
   }
 
@@ -47,9 +66,20 @@ export class BucketHost {
     for (const connection of bucketPool.list()) {
       const name = `bucket-${connection.name}`;
       if (!checked.has(name)) {
-        infra.health.register({ name, critical: false, check: () => connection.ping() });
+        infra.health.register({
+          name,
+          critical: false,
+          ...this._connectionOf(connection.name),
+          check: () => connection.ping(),
+        });
         checked.add(name);
       }
     }
+  }
+
+  /** The state of a connection for its health check, once it was opened. */
+  private _connectionOf(name: string): { connection?: Connection } {
+    const connection = connections.find('bucket', name);
+    return connection === undefined ? {} : { connection };
   }
 }
