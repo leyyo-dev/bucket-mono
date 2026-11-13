@@ -1,8 +1,8 @@
 # Design
 
 Object storage for the Node.js services of the Leyyo platform: one API for objects and signed
-links over AWS S3 and the S3-compatible storages, Google Cloud Storage, Azure Blob Storage and a
-folder of the file system, in the same shape as the other leyyo connection kinds (graphdb,
+links over AWS S3 and the S3-compatible storages, Google Cloud Storage, Azure Blob Storage, a
+folder of the file system and MongoDB GridFS, in the same shape as the other leyyo connection kinds (graphdb,
 document, widecolumn).
 
 ## Connections
@@ -52,8 +52,8 @@ document, widecolumn).
   exists. It is atomic where the storage keeps a condition for it (S3 `If-None-Match: *` on `put`
   for AWS, MinIO, SeaweedFS and R2; GCS `ifGenerationMatch: 0`; Azure `If-None-Match: *`).
   Elsewhere the driver checks the target first, so two writes at the same moment may both win:
-  the S3 `copy`, and `put` on the S3 vendors that ignore the condition (Garage) or are not known
-  to keep it (Ceph, B2, Wasabi, Spaces). It is not allowed with a stream (the S3 multipart upload
+  the S3 `copy`, `put` on the S3 vendors that ignore the condition (Garage) or are not known
+  to keep it (Ceph, B2, Wasabi, Spaces), and GridFS (which also checks after the write). It is not allowed with a stream (the S3 multipart upload
   has no condition).
 - `size` is always the whole object's, also for a range. Entity tags come without quotes.
 - `limit` is 1 to 1000 (1000 by default); a value outside is corrected, not refused (`pag.2.7`).
@@ -68,6 +68,7 @@ document, widecolumn).
   `_SECRET`) signs
   links with HMAC to the application's route, which checks them with `checkLink` and answers
   with `get` or `put`. Without `link`, `hasLinks` is `false` and `signUrl` a developer error.
+- GridFS has no links: `hasLinks` is always `false`, downloads go through the service.
 
 ## Errors
 
@@ -91,13 +92,14 @@ are developer errors.
 
 ## Drivers
 
-| Driver  | Library                 | Notes                                                              |
-| ------- | ----------------------- | ------------------------------------------------------------------ |
-| `fs`    | Node.js                 | a mounted folder; objects at SHA-1 paths, metadata by key          |
-| `sftp`  | `@leyyo/legacy-sftp`    | the layout of `fs` on an SFTP server, through legacy-sftp          |
-| `s3`    | AWS SDK v3              | the generic S3 driver; each vendor has its own package built on it |
-| `gcs`   | `@google-cloud/storage` | default credentials chain without options                          |
-| `azure` | `@azure/storage-blob`   | connection string, or `url` with `DefaultAzureCredential`          |
+| Driver   | Library                   | Notes                                                              |
+| -------- | ------------------------- | ------------------------------------------------------------------ |
+| `fs`     | Node.js                   | a mounted folder; objects at SHA-1 paths, metadata by key          |
+| `sftp`   | `@leyyo/legacy-sftp`      | the layout of `fs` on an SFTP server, through legacy-sftp          |
+| `s3`     | AWS SDK v3                | the generic S3 driver; each vendor has its own package built on it |
+| `gcs`    | `@google-cloud/storage`   | default credentials chain without options                          |
+| `azure`  | `@azure/storage-blob`     | connection string, or `url` with `DefaultAzureCredential`          |
+| `gridfs` | `@leyyo/document-mongodb` | MongoDB `GridFSBucket`; no links, no conditional write             |
 
 Each S3 vendor is a package of its own (decided 2026-11-08), built on `BucketS3` with its own
 config and keys (`dsr.5.7`): `@leyyo/bucket-aws`, `-minio`, `-ceph`, `-garage`, `-seaweedfs`, `-r2`,
@@ -153,3 +155,28 @@ after a successful `connect()` and `closed` from `close()`, through `sourceHookT
 nothing is built without a hook; a hook never fails the work. `shareOf` takes the root's area
 (`legacy` for `@leyyo/bucket-sftp`) and records a shared `LegacySftp`, which `opened` sends as
 `sharedWith`.
+
+## GridFS (2026-11-13)
+
+`@leyyo/bucket-gridfs` keeps objects in MongoDB through `GridFSBucket` of the driver, for small
+installations that already run MongoDB and want no separate object storage; not as the main
+store. It builds on `@leyyo/document-mongodb` of leyyo/document-mono (`dsr.5`): its config is a
+fork of `DocumentMongodbConfig` (`BUCKET_GRIDFS_*`, falling back to `DOCUMENT_MONGODB_*` but the
+secrets), and an attached `DocumentMongodb` with the same parameters is shared (`shareOf`, area
+`document`); otherwise it opens a store of its own outside the document pool. The MongoDB driver
+is the one `@leyyo/document-mongodb` re-exports, never a second copy.
+
+- `name` is the GridFS bucket (`{name}.files`, `{name}.chunks`); it exists when `{name}.files`
+  does, and `shouldCreate` creates both collections and GridFS's indexes.
+- An object is a file whose `filename` is the full key; media type, headers and user metadata are
+  in its `metadata` (`{ contentType, contentDisposition, cacheControl, user }`), its entity tag is
+  the file's id. Chunks are 255 KB unless `chunkSizeBytes` says otherwise.
+- A write uploads a new revision, then deletes the older ones (by upload time, then id), so a
+  reader sees the old or the new object; a newer revision written at the same moment deletes this
+  one. `canOverwrite: false` checks before and undoes its own write after when an older revision
+  exists. A failed stream aborts the upload, which deletes its chunks.
+- `get` reads, `stat` and `list` show the newest revision of a key; `list` reads the file
+  documents of the prefix by `filename` with the cursor of `bucketPager` (the last key or group).
+- `copy` reads and writes the content again; `delete` removes the file documents first, then the
+  chunks, so a reader never finds a file without its content.
+- `requestTimeoutMs` is `timeoutMS` of every call (the driver's client-side operation timeout).

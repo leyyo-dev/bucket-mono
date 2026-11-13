@@ -1,0 +1,116 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██                           ░██                  ░██
+░██                           ░██                  ░██
+░████████ ░██    ░██ ░███████ ░██    ░██░███████░████████
+░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██  ░██
+░██    ░██░██    ░██░██       ░███████ ░█████████  ░██
+░███   ░██░██   ░███░██    ░██░██   ░██░██         ░██
+░██░█████  ░█████░██ ░███████ ░██    ░██░███████    ░████
+
+                  ░██       ░██    ░████
+                            ░██   ░██
+ ░████████░██░████░██ ░████████░████████░███████
+░██    ░██░███    ░██░██    ░██   ░██  ░██
+░██    ░██░██     ░██░██    ░██   ░██   ░███████
+░██   ░███░██     ░██░██   ░███   ░██         ░██
+ ░█████░██░██     ░██ ░█████░██   ░██   ░███████
+       ░██
+ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 bucket
+🟩 storage
+🟩 object-storage
+🟩 gridfs
+🟩 mongodb
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/bucket-gridfs
+
+The GridFS driver of `@leyyo/bucket`: objects in MongoDB through `GridFSBucket`, over a store of
+`@leyyo/document-mongodb`. Meant for small installations that already run MongoDB and want no
+separate object storage, not as the main store. The MongoDB driver comes from
+`@leyyo/document-mongodb` (`import { mongodb } from '@leyyo/document-mongodb'`); applications never
+install it themselves.
+
+```bash
+npm install @leyyo/core @leyyo/bucket @leyyo/document @leyyo/document-mongodb @leyyo/bucket-gridfs
+```
+
+```ts
+import { BUCKET_GRIDFS_CONFIG, BucketGridfs } from '@leyyo/bucket-gridfs';
+
+BucketGridfs.configure(BUCKET_GRIDFS_CONFIG); // main: BUCKET_GRIDFS_*, falling back to DOCUMENT_MONGODB_*
+BucketGridfs.named('reports').configure(BUCKET_GRIDFS_CONFIG); // BUCKET_GRIDFS_REPORTS_*
+
+BucketGridfs.create('avatars')
+  .configure({ url, database: 'files', name: 'avatars' }) // the options, no environment
+  .native({ maxPoolSize: 5 }) // the MongoDB client options; optional
+  .attach();
+```
+
+| Key                                | Fallback                      | Option                        |
+| ---------------------------------- | ----------------------------- | ----------------------------- |
+| `BUCKET_GRIDFS_URL`                | none (a secret)               | `url` (required)              |
+| `BUCKET_GRIDFS_DATABASE`           | `DOCUMENT_MONGODB_DATABASE`   | `database` (required)         |
+| `BUCKET_GRIDFS_USERNAME`           | `DOCUMENT_MONGODB_USERNAME`   | `username`                    |
+| `BUCKET_GRIDFS_PASSWORD`           | none (a secret)               | `password`                    |
+| `BUCKET_GRIDFS_SCAN_LIMIT`         | `DOCUMENT_MONGODB_SCAN_LIMIT` | `scanLimit` (the store's)     |
+| `BUCKET_GRIDFS_NAME`               |                               | `name` (required): the bucket |
+| `BUCKET_GRIDFS_PREFIX`             |                               | `prefix`                      |
+| `BUCKET_GRIDFS_SHOULD_CREATE`      |                               | `shouldCreate`                |
+| `BUCKET_GRIDFS_REQUEST_TIMEOUT_MS` |                               | `requestTimeoutMs`            |
+| `BUCKET_GRIDFS_CHUNK_SIZE_BYTES`   |                               | `chunkSizeBytes` (255 KB)     |
+
+The config is a fork of `DocumentMongodbConfig`: a key that is not set falls back to
+`DOCUMENT_MONGODB_*`, the secrets do not, and a bucket named other than `main` reads
+`BUCKET_GRIDFS_{NAME}_*` without fallback.
+
+## How it stores
+
+- `name` is the GridFS bucket: the objects are in `{name}.files` and `{name}.chunks` of the
+  database. The bucket exists when `{name}.files` does; `shouldCreate` creates both collections and
+  the indexes GridFS reads with.
+- An object is a GridFS file whose `filename` is its full key (with the connection's `prefix`). The
+  media type, `Content-Disposition`, `Cache-Control` and the user metadata are in the file's
+  `metadata` (`{ contentType, contentDisposition, cacheControl, user }`); the entity tag is the
+  file's id.
+- A write uploads a new revision and then deletes the older ones, so a reader sees the old object
+  or the new one, never a part. A stream that fails leaves no chunks.
+- `get` with a range reads only the chunks of the range. `list` reads the file documents of the
+  prefix in key order, the newest revision of each, grouped under the delimiter.
+- `copy` reads the object and writes it again: GridFS has no copy on the server.
+- `requestTimeoutMs` is the `timeoutMS` of every call; the client's own timeouts go to
+  `.native(...)`.
+
+## What it refuses
+
+- Signed links: `hasLinks` is `false` and `signUrl` throws `DeveloperError`
+  `leyyo.bucket.no-links`. Downloads and uploads go through the application.
+- An atomic create: GridFS has no conditional write, so `canOverwrite: false` checks the key
+  before and after the write (the later write is undone); two writes at the same moment may both
+  win. A stream with `canOverwrite: false` is refused by the base, as for every driver.
+
+## Sharing the MongoDB connection
+
+At bootstrap the bucket shares an attached `DocumentMongodb` with the same connection parameters
+(`url`, `database`, `username`, `password`, `scanLimit` and `.native(...)`, compared deeply;
+`dsr.5.5`), so one set of `DOCUMENT_MONGODB_*` keys and `BUCKET_GRIDFS_URL` serve both with one
+client. Otherwise it opens a store of its own with the code of `@leyyo/document-mongodb`, outside
+the document pool, and closes it at shutdown; a shared store stays its host's. `bucket.store` is
+the store the bucket runs on, `bucket.native` the `GridFSBucket` with its database and its two
+collections.
+
+## Tests
+
+`BUCKET_GRIDFS_URL='mongodb://127.0.0.1:27017/?directConnection=true' BUCKET_GRIDFS_DATABASE=leyyo_test npm test`
+runs the shared suite and the GridFS tests against `my-mongo`; without the URL they are skipped.

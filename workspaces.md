@@ -15,3 +15,4 @@
 - @leyyo/bucket-spaces (DigitalOcean Spaces)
 - @leyyo/bucket-gcs
 - @leyyo/bucket-azure
+- @leyyo/bucket-gridfs (MongoDB GridFS, on @leyyo/document-mongodb)

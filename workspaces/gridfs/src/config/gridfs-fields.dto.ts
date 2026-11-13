@@ -1,0 +1,21 @@
+import { Field } from '@leyyo/core';
+import { DocumentMongodbConfig } from '@leyyo/document-mongodb';
+import type { BucketGridfsOptions } from './gridfs.config.ts';
+
+/**
+ * The fields of the config: those of `DocumentMongodbConfig` (`_URL`, `_DATABASE`, `_USERNAME`,
+ * `_PASSWORD`, `_SCAN_LIMIT`) and those of a bucket. A subclass of a fork is not a config section
+ * of its own, so the bucket's fields extend `DocumentMongodbConfig` here and this class is forked.
+ */
+export class BucketGridfsFields extends DocumentMongodbConfig implements BucketGridfsOptions {
+  /** The GridFS bucket: its files are in `<name>.files` and `<name>.chunks`. */
+  @Field('text') name!: string;
+  /** A folder inside the bucket the connection works in. */
+  @Field('text | undefined') prefix: string | undefined;
+  /** Whether the bucket is created at bootstrap when it does not exist; `false` when missing. */
+  @Field('boolean | undefined') shouldCreate: boolean | undefined;
+  /** How long one request to MongoDB may take; the driver's default when missing. */
+  @Field('integer | undefined') requestTimeoutMs: number | undefined;
+  /** The size of a chunk of a new object; 255 KB (GridFS's) when missing. */
+  @Field('integer | undefined') chunkSizeBytes: number | undefined;
+}

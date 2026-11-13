@@ -36,7 +36,8 @@
     "workspaces/wasabi",
     "workspaces/spaces",
     "workspaces/gcs",
-    "workspaces/azure"
+    "workspaces/azure",
+    "workspaces/gridfs"
   ],
   "engines": {
     "node": ">=26"

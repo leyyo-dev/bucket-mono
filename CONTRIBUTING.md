@@ -16,7 +16,8 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
 - The library of a driver is installed by that driver only and re-exported from it: `s3`,
   `Upload` and `getSignedUrl` (AWS SDK), `gcs` (`@google-cloud/storage`), `azure` and
   `azureIdentity` (`@azure/storage-blob`, `@azure/identity`). The file system driver uses only
-  Node.js.
+  Node.js. `@leyyo/bucket-gridfs` installs no library: the MongoDB driver is the `mongodb` that
+  `@leyyo/document-mongodb` (a peer, with `@leyyo/document`) re-exports.
 - Buckets are data sources (the leyyo `dsr` rule): a driver `Bucket{Driver}` extends `BucketBase`,
   its setup `BucketSetup` (`.configure(...)`, `.native(...)`, `.attach()`); its config
   `Bucket{Driver}Config` (`BUCKET_{DRIVER}_*`, extending `BucketCommonConfig`) is on demand. A
@@ -54,7 +55,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `sourceHookTool.closed`, with the settings and the `.native(...)` the base keeps; drivers, the
   memory one included, only forward a connection's own hooks (below). The hook set is `bucketHooks` in `src/hooks.ts`, not
   exported; `buckets.$testReset()` forgets the hooks too. A driver built on another repo's driver
-  gives `shareOf` the root's area (bucket-sftp on legacy-sftp: `legacy`); it records the shared
+  gives `shareOf` the root's area (bucket-sftp on legacy-sftp: `legacy`, bucket-gridfs on
+  document-mongodb: `document`); it records the shared
   connection, which `opened` sends as `sharedWith`.
 - A connection's own hooks: `.hook(...)` of `BucketSetup` collects them into a `HookSet` made for the
   connection, which the factory gets as its fourth argument and the driver passes on to
@@ -89,6 +91,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `BUCKET_R2_*`, `BUCKET_B2_*`, `BUCKET_WASABI_*`, `BUCKET_SPACES_*`                                                                               | none (an account) |
   | `BUCKET_GCS_API_ENDPOINT`, `_PROJECT_ID`, `_NAME`                                                                                                | `my-fake-gcs`     |
   | `BUCKET_AZURE_CONNECTION_STRING`, `_NAME`                                                                                                        | `my-azurite`      |
+  | `BUCKET_GRIDFS_URL`, `_DATABASE` (the keys but the URL and the password fall back to `DOCUMENT_MONGODB_*`)                                       | `my-mongo`        |
   | `BUCKET_SFTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_HOST_FINGERPRINT`, `_ROOT`, `_NAME` (the keys but the secrets fall back to `LEGACY_SFTP_*`) | `my-openssh`      |
 - The suite works under a prefix of its own and deletes what it wrote, so a shared bucket is fine.
   It creates the bucket when it is missing.

@@ -20,9 +20,3 @@
   `.bucket({ partSizeBytes })` option when an application needs more.
 - [6][mid] **CDN.** Links point at the storage itself; a CDN in front of public objects (signed
   CDN URLs) is not in the first phase. Left for the end of the leyyo work (the user, 2026-11-13).
-- [7][low] **GridFS driver.** `@leyyo/bucket-gridfs` in `workspaces/gridfs`, storing objects in
-  MongoDB through `GridFSBucket` of the `mongodb` driver (255 KB chunks in `{prefix}.files` /
-  `{prefix}.chunks`, streams and range reads). Meant for small installations that already run
-  MongoDB and want no separate object storage, not as the main store. It has no presigned links
-  (downloads go through the service) and no conditional put; runs the shared suite with
-  `MONGO_URL` against `my-mongo`. Decided 2026-11-08, to start later.

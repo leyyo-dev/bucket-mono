@@ -51,6 +51,7 @@ come out as the same error classes. All workspaces share one version. The design
 | spaces    | `workspaces/spaces`    | `@leyyo/bucket-spaces`    | DigitalOcean Spaces                                            |
 | gcs       | `workspaces/gcs`       | `@leyyo/bucket-gcs`       | Google Cloud Storage                                           |
 | azure     | `workspaces/azure`     | `@leyyo/bucket-azure`     | Azure Blob Storage                                             |
+| gridfs    | `workspaces/gridfs`    | `@leyyo/bucket-gridfs`    | MongoDB GridFS, through `@leyyo/document-mongodb`; no links    |
 
 ## Commands
 
