@@ -2,6 +2,7 @@ import type { HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketNotFoundError,
+  BucketTimeoutError,
   BucketUnavailableError,
   type BucketErrorClass,
   BucketSetup,
@@ -12,20 +13,30 @@ import {
 } from '@leyyo/bucket';
 import { BucketMemory, type MemoryObjects } from '@leyyo/bucket/testing';
 
-/** An error of the fake library, with the kind the fake maps it by. */
-export class FakeLibraryError extends Error {
-  readonly kind: 'auth' | 'missing-bucket' | 'network' | 'other';
+/** The kinds of error the fake library throws; the fake bucket maps them. */
+export type FakeKind = 'auth' | 'missing-bucket' | 'network' | 'timeout' | 'other';
 
-  constructor(kind: 'auth' | 'missing-bucket' | 'network' | 'other', message = '') {
-    super(message);
-    this.kind = kind;
-  }
+/** An error of the fake library, with the kind the fake maps it by: a native error, like a library's. */
+export type FakeLibraryError = Error & {
+  readonly name: 'FakeLibraryError';
+  readonly kind: FakeKind;
+};
+
+/** Creates an error of the fake library. */
+export function fakeLibraryError(kind: FakeKind, message = ''): FakeLibraryError {
+  return Object.assign(new Error(message), { name: 'FakeLibraryError' as const, kind });
 }
 
-const CLASSES: Readonly<Record<FakeLibraryError['kind'], BucketErrorClass | undefined>> = {
+/** Whether `e` is an error of the fake library; matched by its name, like a library's class. */
+function isFakeLibraryError(e: unknown): e is FakeLibraryError {
+  return e instanceof Error && e.name === 'FakeLibraryError';
+}
+
+const CLASSES: Readonly<Record<FakeKind, BucketErrorClass | undefined>> = {
   auth: BucketAuthenticationError,
   'missing-bucket': BucketNotFoundError,
   network: BucketUnavailableError,
+  timeout: BucketTimeoutError,
   other: undefined,
 };
 
@@ -67,7 +78,7 @@ export class FakeBucket extends BucketMemory {
   }
 
   protected override errorClassOf(e: unknown): BucketErrorClass | undefined {
-    return e instanceof FakeLibraryError ? CLASSES[e.kind] : undefined;
+    return isFakeLibraryError(e) ? CLASSES[e.kind] : undefined;
   }
 }
 

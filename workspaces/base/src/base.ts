@@ -1,5 +1,4 @@
 import { PassThrough, Readable } from 'node:stream';
-import { buffer } from 'node:stream/consumers';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
@@ -16,12 +15,25 @@ import {
   BucketConflictError,
   BucketInputError,
   BucketObjectNotFoundError,
+  BucketObjectTooLargeError,
+  BucketReportedError,
   BucketStorageError,
   BucketUnavailableError,
   type BucketErrorClass,
 } from './errors.ts';
 import { bucketHooks, type BucketHook } from './hooks.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
+
+/** Error codes of Node.js sockets that could not connect or broke. */
+const NETWORK_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EAI_AGAIN',
+]);
 
 /** What `put` writes: text (UTF-8), bytes or a Node.js stream. */
 export type BucketBody = string | Uint8Array | Readable;
@@ -92,6 +104,16 @@ export interface BucketGetOptions {
   readonly range?: BucketRange;
 }
 
+/** How `read` reads an object into memory. */
+export interface BucketReadOptions {
+  /**
+   * The most bytes it buffers, a whole number above 0; 64 MiB by default. A larger object is
+   * refused with `BucketObjectTooLargeError` before more than this is buffered; stream it with
+   * `get` instead.
+   */
+  readonly maxBytes?: number;
+}
+
 /** An object being read: what the storage knows of it and its content as a stream. */
 export interface BucketObject {
   /** What the storage knows of the object. */
@@ -146,15 +168,26 @@ export interface BucketCopyOptions {
 /** What a signed link lets its holder do: read the object or write it. */
 export type BucketLinkMethod = 'get' | 'put';
 
-/** How `signUrl` signs a link. */
+/**
+ * How `signUrl` signs a link. A link never lets its holder choose what a browser does with the
+ * object: a `put` link binds the media type of the upload (`application/octet-stream` when none is
+ * given), and a `get` link answers with `Content-Disposition: attachment` unless the caller asks
+ * for another one (e.g. `inline`), so an uploaded HTML or SVG file is downloaded, not rendered.
+ */
 export interface BucketSignOptions {
   /** `get` (read) by default, or `put` (write). */
   readonly method?: BucketLinkMethod;
   /** How long the link is valid, 1 to 604800 (7 days); `linkTtlSeconds` of the bucket by default. */
   readonly expiresInSeconds?: number;
-  /** For `put`: the media type the upload must have. */
+  /**
+   * For `put`: the media type the upload must have; `application/octet-stream` by default (Azure
+   * cannot bind it, see its README).
+   */
   readonly contentType?: string;
-  /** For `get`: the `Content-Disposition` of the answer, e.g. to download under a file name. */
+  /**
+   * For `get`: the `Content-Disposition` of the answer; `attachment` by default. Give `inline`
+   * only for a media type that is safe to render (not HTML or SVG of a user).
+   */
   readonly contentDisposition?: string;
 }
 
@@ -192,9 +225,9 @@ export interface BucketLinkRequest {
   readonly method: BucketLinkMethod;
   /** 1 to 604800. */
   readonly expiresInSeconds: number;
-  /** For `put`: the media type the upload must have. */
+  /** For `put`, always set: the media type the upload must have. */
   readonly contentType?: string;
-  /** For `get`: the `Content-Disposition` of the answer. */
+  /** For `get`, always set: the `Content-Disposition` of the answer (`attachment` by default). */
   readonly contentDisposition?: string;
 }
 
@@ -285,6 +318,8 @@ const MAX_LINK_SECONDS = 604_800;
 const MAX_LIST = 1000;
 const DEFAULT_TYPE = 'application/octet-stream';
 const DEFAULT_LINK_SECONDS = 3600;
+const DEFAULT_DISPOSITION = 'attachment';
+const DEFAULT_READ_BYTES = 64 * 1024 * 1024;
 
 /**
  * A named connection to one bucket of an object storage. Drivers extend it; the lifecycle opens it
@@ -593,14 +628,39 @@ export abstract class BucketBase<
   }
 
   /**
-   * Reads a whole object into memory.
-   * @throws {BucketObjectNotFoundError} when there is no object of the key, and the other error
-   * classes.
+   * Reads a whole object into memory, at most `maxBytes` (64 MiB by default).
+   * @throws {BucketObjectNotFoundError} when there is no object of the key,
+   * {BucketObjectTooLargeError} when it is larger than `maxBytes`, {BucketInputError} for a wrong
+   * `maxBytes`, and the other error classes.
    */
-  read(key: string): Promise<Uint8Array> {
+  read(key: string, options: BucketReadOptions = {}): Promise<Uint8Array> {
     return this._measure('get', async () => {
+      const maxBytes = options.maxBytes ?? DEFAULT_READ_BYTES;
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+        throw new BucketInputError({
+          ...this._paramsOf('get', key),
+          field: 'maxBytes',
+          reason: 'out-of-range',
+        });
+      }
       const object = await this._open(key, {});
-      return new Uint8Array(await buffer(object.body));
+      const tooLarge = (): BucketObjectTooLargeError =>
+        new BucketObjectTooLargeError({ ...this._paramsOf('get', key), maxBytes });
+      if (object.info.size > maxBytes) {
+        object.body.destroy();
+        throw tooLarge();
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      // The size of the info may be stale; the bytes read count. Leaving the loop destroys the body.
+      for await (const chunk of object.body as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > maxBytes) {
+          throw tooLarge();
+        }
+        chunks.push(chunk);
+      }
+      return new Uint8Array(Buffer.concat(chunks, size));
     });
   }
 
@@ -722,14 +782,17 @@ export abstract class BucketBase<
         });
       }
       const native = this._nativeFor('sign');
-      const request: BucketLinkRequest = {
-        method: options.method ?? 'get',
-        expiresInSeconds,
-        ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
-        ...(options.contentDisposition === undefined
-          ? {}
-          : { contentDisposition: options.contentDisposition }),
-      };
+      const method = options.method ?? 'get';
+      // A put link always binds the media type and a get link always says how to answer, so the
+      // holder of a link never makes a browser render what it uploaded.
+      const request: BucketLinkRequest =
+        method === 'put'
+          ? { method, expiresInSeconds, contentType: options.contentType ?? DEFAULT_TYPE }
+          : {
+              method,
+              expiresInSeconds,
+              contentDisposition: options.contentDisposition ?? DEFAULT_DISPOSITION,
+            };
       try {
         return await this.signLink(native, full, request);
       } catch (e) {
@@ -758,6 +821,9 @@ export abstract class BucketBase<
    * for errors of the native client. An error of the platform comes back as it is.
    */
   mapError(e: unknown, op = 'native', key?: string): BaseError {
+    if (e instanceof BucketReportedError) {
+      return e.kind.from(e, this._paramsOf(op, key));
+    }
     if (e instanceof BaseError) {
       return e;
     }
@@ -771,6 +837,37 @@ export abstract class BucketBase<
    */
   protected failure(cls: BucketErrorClass, op: string, key?: string): BaseError {
     return new cls(this._paramsOf(op, this._shortOrUndefined(key)));
+  }
+
+  /** A field of a library error (`code`, `name`, `statusCode`, ...); `undefined` without it. */
+  protected fieldOf(e: unknown, field: string): unknown {
+    return typeof e === 'object' && e !== null && field in e
+      ? (e as Record<string, unknown>)[field]
+      : undefined;
+  }
+
+  /** Whether `code` is an error code of a Node.js socket that could not connect or broke. */
+  protected isNetworkCode(code: unknown): boolean {
+    return typeof code === 'string' && NETWORK_CODES.has(code);
+  }
+
+  /**
+   * Warns once for each of `keys` that `.native(...)` sets too: the options win over it
+   * (`dsr.4.3`).
+   */
+  protected warnOverridden(library: object, keys: readonly string[]): void {
+    for (const key of keys) {
+      if ((library as Record<string, unknown>)[key] !== undefined) {
+        logger
+          .named(this)
+          .warn(`${key} of .native(...) is overridden by the options`, { bucket: this.name });
+      }
+    }
+  }
+
+  /** An entity tag without its quotes, as the package gives it. */
+  protected etagOf(etag: string | undefined): string {
+    return (etag ?? '').replaceAll('"', '');
   }
 
   /** Creates the client of the library. */
@@ -895,6 +992,15 @@ export abstract class BucketBase<
     const prefix = options.prefix ?? '';
     if (prefix.startsWith('/') || CONTROL.test(prefix) || prefix.includes('\\')) {
       throw new BucketInputError({ ...this._paramsOf('list'), field: 'prefix', reason: 'wrong' });
+    }
+    // A prefix is the start of a key: its last segment may be partial, but no segment is `.` or
+    // `..`, which a file system driver would walk out of the bucket with.
+    if (prefix.split('/').some((s) => s === '.' || s === '..')) {
+      throw new BucketInputError({
+        ...this._paramsOf('list'),
+        field: 'prefix',
+        reason: 'dot-segment',
+      });
     }
     if (options.delimiter === '') {
       throw new BucketInputError({

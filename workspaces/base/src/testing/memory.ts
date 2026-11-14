@@ -182,9 +182,16 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
   ): Promise<string> {
     const expires = Math.floor(Date.now() / 1000) + request.expiresInSeconds;
     const path = key.split('/').map(encodeURIComponent).join('/');
-    return Promise.resolve(
-      `memory://${this.bucketName}/${path}?method=${request.method}&expires=${String(expires)}`,
-    );
+    const url = new URL(`memory://${this.bucketName}/${path}`);
+    url.searchParams.set('method', request.method);
+    url.searchParams.set('expires', String(expires));
+    if (request.contentType !== undefined) {
+      url.searchParams.set('type', request.contentType);
+    }
+    if (request.contentDisposition !== undefined) {
+      url.searchParams.set('disposition', request.contentDisposition);
+    }
+    return Promise.resolve(url.toString());
   }
 
   /** A memory bucket throws the errors of the base itself; anything else is a storage error. */

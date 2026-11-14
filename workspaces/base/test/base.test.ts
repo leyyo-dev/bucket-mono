@@ -2,10 +2,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DeveloperError, Injectable } from '@leyyo/core';
 import {
   BucketAuthenticationError,
+  BucketConflictError,
   BucketHost,
   BucketInputError,
   BucketNotFoundError,
+  BucketObjectNotFoundError,
+  BucketObjectTooLargeError,
   bucketPager,
+  BucketReportedError,
   buckets,
   BucketStorageError,
   BucketUnavailableError,
@@ -14,7 +18,7 @@ import {
   type BucketListItem,
 } from '@leyyo/bucket';
 import { BucketMemory } from '@leyyo/bucket/testing';
-import { FakeBucket, FakeLibraryError, OtherBucket } from './fake.ts';
+import { FakeBucket, fakeLibraryError, OtherBucket } from './fake.ts';
 
 /** The key of a developer error, or `undefined` for anything else. */
 function codeOf(call: () => unknown): string | undefined {
@@ -133,7 +137,7 @@ describe('[3.3] host', () => {
 
   it('[3.3.3] a missing bucket stops the bootstrap with a mapped error', async () => {
     const bucket = FakeBucket.create('broken').configure(OPTIONS).attach();
-    bucket.failCheck = new FakeLibraryError('missing-bucket', 'NoSuchBucket');
+    bucket.failCheck = fakeLibraryError('missing-bucket', 'NoSuchBucket');
     const error = await rejectionOf(new BucketHost().connect());
     expect(error).toBeInstanceOf(BucketNotFoundError);
     expect((error as BucketNotFoundError).params).toMatchObject({
@@ -168,7 +172,7 @@ describe('[3.4] operations and errors', () => {
   it('[3.4.3] maps the errors of the library, the original as the cause', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
-    const original = new FakeLibraryError('auth', 'SignatureDoesNotMatch');
+    const original = fakeLibraryError('auth', 'SignatureDoesNotMatch');
     bucket.failWrite = original;
     const error = await rejectionOf(bucket.put('a.txt', 'x'));
     expect(error).toBeInstanceOf(BucketAuthenticationError);
@@ -182,7 +186,7 @@ describe('[3.4] operations and errors', () => {
 
   it('[3.4.4] an unknown error is BucketStorageError; an error of the platform stays', () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
-    const error = bucket.mapError(new FakeLibraryError('other'), 'multipart');
+    const error = bucket.mapError(fakeLibraryError('other'), 'multipart');
     expect(error).toBeInstanceOf(BucketStorageError);
     expect(error.params).toMatchObject({ op: 'multipart' });
     const own = new BucketUnavailableError({ bucket: 'x', op: 'y' });
@@ -238,6 +242,63 @@ describe('[3.4] operations and errors', () => {
     expect(url.pathname).toBe('/a%20b/%C3%A7.txt');
     expect(Number(url.searchParams.get('expires')) - before).toBeGreaterThanOrEqual(119);
     expect(url.searchParams.get('method')).toBe('get');
+  });
+
+  it('[3.4.9] a list prefix with a . or .. segment is refused', async () => {
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
+    await bucket.connect();
+    for (const prefix of ['..', '../', 'a/../', 'a/..', './a', 'a/./b']) {
+      const error = await rejectionOf(bucket.list({ prefix }));
+      expect(error, prefix).toBeInstanceOf(BucketInputError);
+      expect((error as BucketInputError).params).toMatchObject({
+        field: 'prefix',
+        reason: 'dot-segment',
+      });
+    }
+    await bucket.put('..a/.b', 'x');
+    expect((await bucket.list({ prefix: '..a/.b' })).items.map((i) => i.key)).toEqual(['..a/.b']);
+  });
+
+  it('[3.4.10] read buffers at most maxBytes, 64 MiB by default', async () => {
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'abcdef');
+    expect(new TextDecoder().decode(await bucket.read('a.txt', { maxBytes: 6 }))).toBe('abcdef');
+    const error = await rejectionOf(bucket.read('a.txt', { maxBytes: 5 }));
+    expect(error).toBeInstanceOf(BucketObjectTooLargeError);
+    expect((error as BucketObjectTooLargeError).params).toMatchObject({ maxBytes: 5 });
+    await bucket.put('big.bin', new Uint8Array(64 * 1024 * 1024 + 1));
+    expect(await rejectionOf(bucket.read('big.bin'))).toBeInstanceOf(BucketObjectTooLargeError);
+    const wrong = await rejectionOf(bucket.read('a.txt', { maxBytes: 0 }));
+    expect((wrong as BucketInputError).params['field']).toBe('maxBytes');
+  });
+
+  it('[3.4.11] a put link binds a media type and a get link answers as an attachment', async () => {
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
+    await bucket.connect();
+    const put = new URL(await bucket.signUrl('a.html', { method: 'put' }));
+    expect(put.searchParams.get('type')).toBe('application/octet-stream');
+    const typed = new URL(
+      await bucket.signUrl('a.png', { method: 'put', contentType: 'image/png' }),
+    );
+    expect(typed.searchParams.get('type')).toBe('image/png');
+    const get = new URL(await bucket.signUrl('a.html'));
+    expect(get.searchParams.get('disposition')).toBe('attachment');
+    expect(get.searchParams.get('type')).toBeNull();
+    const inline = new URL(await bucket.signUrl('a.png', { contentDisposition: 'inline' }));
+    expect(inline.searchParams.get('disposition')).toBe('inline');
+  });
+  it('[3.4.12] a failure a driver reports itself becomes its class, with the bucket, the operation and the key', () => {
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
+    const reported = new BucketReportedError(BucketConflictError, 'The target exists');
+    const error = bucket.mapError(reported, 'copy', 'a.txt');
+    expect(error).toBeInstanceOf(BucketConflictError);
+    expect(error.params).toMatchObject({ bucket: 'main', op: 'copy', key: 'a.txt' });
+    expect(error.$causes).toContain(reported);
+    const cause = fakeLibraryError('other', 'no such file');
+    const wrapped = BucketReportedError.of(BucketObjectNotFoundError, 'Gone', cause);
+    expect(wrapped.kind).toBe(BucketObjectNotFoundError);
+    expect(bucket.mapError(wrapped, 'get')).toBeInstanceOf(BucketObjectNotFoundError);
   });
 });
 

@@ -7,6 +7,7 @@ import {
   BucketRangeError,
   buckets,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
@@ -72,7 +73,8 @@ describe('[2.2] errors', () => {
       [apiError(416), BucketRangeError],
       [apiError(401), BucketAuthenticationError],
       [apiError(403), BucketAuthenticationError],
-      [apiError(429), BucketUnavailableError],
+      [apiError(429), BucketTimeoutError],
+      [apiError(408), BucketTimeoutError],
       [apiError(503), BucketUnavailableError],
       [Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }), BucketUnavailableError],
       [apiError(400), BucketStorageError],

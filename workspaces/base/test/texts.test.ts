@@ -5,8 +5,11 @@ import {
   BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
+  BucketObjectTooLargeError,
   BucketRangeError,
+  BucketReportedError,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
@@ -23,13 +26,24 @@ describe('[2.1] en texts', () => {
       BucketInputError,
       BucketNotFoundError,
       BucketObjectNotFoundError,
+      BucketObjectTooLargeError,
       BucketRangeError,
+      BucketReportedError,
       BucketStorageError,
+      BucketTimeoutError,
       BucketUnavailableError,
     ];
     for (const cls of classes) {
       expect(errors[cls.name], cls.name).toBeTypeOf('string');
     }
     expect(Object.keys(errors).sort()).toEqual(classes.map((c) => c.name).sort());
+  });
+
+  it('[2.1.2] the texts name the bucket as the other data sources name theirs', () => {
+    const errors = texts['leyyo.bucket.error'] ?? {};
+    for (const [name, text] of Object.entries(errors)) {
+      expect(text, name).not.toContain('BucketBase');
+    }
+    expect(errors['BucketUnavailableError']).toBe('Bucket {{bucket}} is unavailable ({{op}})');
   });
 });

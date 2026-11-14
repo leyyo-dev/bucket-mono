@@ -8,6 +8,7 @@ import {
   BucketRangeError,
   buckets,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
@@ -89,7 +90,8 @@ describe('[2.2] errors', () => {
       [sdkError('PreconditionFailed', 412), BucketConflictError],
       [sdkError('InvalidRange', 416), BucketRangeError],
       [sdkError('SignatureDoesNotMatch', 403), BucketAuthenticationError],
-      [sdkError('SlowDown', 503), BucketUnavailableError],
+      [sdkError('SlowDown', 503), BucketTimeoutError],
+      [sdkError('RequestTimeout', 400), BucketTimeoutError],
       [sdkError('Unknown', 403), BucketAuthenticationError],
       [sdkError('Unknown', 500), BucketUnavailableError],
       [Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }), BucketUnavailableError],
@@ -154,5 +156,46 @@ describe('[4.1] config', () => {
       secretAccessKey: 'secret',
     });
     expect(avatars.prefix).toBe('tenants/acme');
+  });
+});
+
+describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
+  // Read while collecting: the config tests stub and clear the keys.
+  const server: BucketS3Options = {
+    name: env('NAME') ?? 'leyyo-test',
+    prefix: `leyyo-links/${String(process.pid)}-${String(Date.now())}`,
+    shouldCreate: true,
+    endpoint,
+    region: env('REGION'),
+    accessKeyId: env('ACCESS_KEY_ID'),
+    secretAccessKey: env('SECRET_ACCESS_KEY'),
+    forcePathStyle: env('FORCE_PATH_STYLE') !== 'false',
+  };
+
+  it('[4.2.1] a put link binds the media type; a get link answers as an attachment', async () => {
+    const bucket = BucketS3.create('links').configure(server).attach();
+    await bucket.connect();
+    try {
+      const put = await bucket.signUrl('page.html', { method: 'put' });
+      const body = new TextEncoder().encode('<script>alert(1)</script>');
+      const html = await fetch(put, {
+        method: 'PUT',
+        body,
+        headers: { 'content-type': 'text/html' },
+      });
+      expect(html.status).toBe(403);
+      const bytes = await fetch(put, {
+        method: 'PUT',
+        body,
+        headers: { 'content-type': 'application/octet-stream' },
+      });
+      expect(bytes.status).toBeLessThan(300);
+      const get = await fetch(await bucket.signUrl('page.html'));
+      expect(get.headers.get('content-disposition')).toBe('attachment');
+      await get.arrayBuffer();
+      await bucket.delete('page.html');
+    } finally {
+      await bucket.close();
+    }
   });
 });

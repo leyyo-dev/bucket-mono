@@ -21,7 +21,9 @@ import {
   BucketNotFoundError,
   BucketObjectNotFoundError,
   BucketRangeError,
+  BucketReportedError,
   BucketSetup,
+  BucketTimeoutError,
   BucketStorageError,
   BucketUnavailableError,
   type BucketErrorClass,
@@ -80,11 +82,11 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   ExpiredToken: BucketAuthenticationError,
   InvalidToken: BucketAuthenticationError,
   CredentialsProviderError: BucketAuthenticationError,
-  SlowDown: BucketUnavailableError,
+  SlowDown: BucketTimeoutError,
   ServiceUnavailable: BucketUnavailableError,
   InternalError: BucketUnavailableError,
-  RequestTimeout: BucketUnavailableError,
-  TimeoutError: BucketUnavailableError,
+  RequestTimeout: BucketTimeoutError,
+  TimeoutError: BucketTimeoutError,
   XMinioServerNotInitialized: BucketUnavailableError,
 };
 
@@ -96,33 +98,12 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   409: BucketConflictError,
   412: BucketConflictError,
   416: BucketRangeError,
-  429: BucketUnavailableError,
+  429: BucketTimeoutError,
   500: BucketUnavailableError,
   502: BucketUnavailableError,
   503: BucketUnavailableError,
-  504: BucketUnavailableError,
+  504: BucketTimeoutError,
 };
-
-/** Error codes of Node.js sockets. */
-const NETWORK_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-  'EAI_AGAIN',
-]);
-
-/** A failure the driver reports itself; `errorClassOf` maps it by its kind. */
-class S3Failure extends Error {
-  readonly kind: BucketErrorClass;
-
-  constructor(kind: BucketErrorClass) {
-    super(kind.name);
-    this.kind = kind;
-  }
-}
 
 const DELETE_BATCH = 1000;
 
@@ -205,7 +186,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       await native.send(new HeadBucketCommand({ Bucket: this.bucketName }));
     } catch (e) {
       // HeadBucket has no body, so a missing bucket is a bare 404.
-      throw this._statusOf(e) === 404 ? new S3Failure(BucketNotFoundError) : e;
+      throw this._statusOf(e) === 404 ? new BucketReportedError(BucketNotFoundError) : e;
     }
   }
 
@@ -214,14 +195,14 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       await this.checkBucket(native);
       return;
     } catch (e) {
-      if (!(e instanceof S3Failure)) {
+      if (!(e instanceof BucketReportedError)) {
         throw e;
       }
     }
     try {
       await native.send(new CreateBucketCommand({ Bucket: this.bucketName }));
     } catch (e) {
-      if (this._nameOf(e) !== 'BucketAlreadyOwnedByYou') {
+      if (this.fieldOf(e, 'name') !== 'BucketAlreadyOwnedByYou') {
         throw e;
       }
     }
@@ -244,12 +225,12 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       !this.hasConditionalPut &&
       (await this.statObject(native, key)) !== undefined
     ) {
-      throw new S3Failure(BucketConflictError);
+      throw new BucketReportedError(BucketConflictError);
     }
     if (write.body instanceof Readable) {
       const upload = new Upload({ client: native, params: { ...params, Body: write.body } });
       const done = await upload.done();
-      return this._tagOf(done.ETag);
+      return this.etagOf(done.ETag);
     }
     const answer = await native.send(
       new PutObjectCommand({
@@ -258,7 +239,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         ...(write.canOverwrite ? {} : { IfNoneMatch: '*' }),
       }),
     );
-    return this._tagOf(answer.ETag);
+    return this.etagOf(answer.ETag);
   }
 
   protected async readObject(
@@ -278,7 +259,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       }),
     );
     if (!(answer.Body instanceof Readable)) {
-      throw new S3Failure(BucketStorageError);
+      throw new BucketReportedError(BucketStorageError);
     }
     const total = /\/(\d+)$/.exec(answer.ContentRange ?? '')?.[1];
     return {
@@ -321,7 +302,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       items: (answer.Contents ?? []).map((c) => ({
         key: c.Key ?? '',
         size: c.Size ?? 0,
-        etag: this._tagOf(c.ETag),
+        etag: this.etagOf(c.ETag),
         lastModified: c.LastModified ?? new Date(0),
       })),
       prefixes: (answer.CommonPrefixes ?? []).flatMap((p) =>
@@ -340,7 +321,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     canOverwrite: boolean,
   ): Promise<string> {
     if (!canOverwrite && (await this.statObject(native, to)) !== undefined) {
-      throw new S3Failure(BucketConflictError);
+      throw new BucketReportedError(BucketConflictError);
     }
     const answer = await native.send(
       new CopyObjectCommand({
@@ -350,7 +331,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         MetadataDirective: 'COPY',
       }),
     );
-    return this._tagOf(answer.CopyObjectResult?.ETag);
+    return this.etagOf(answer.CopyObjectResult?.ETag);
   }
 
   protected async deleteObjects(native: S3Client, keys: readonly string[]): Promise<void> {
@@ -366,8 +347,8 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       );
       const failed = answer.Errors?.find((f) => f.Code !== 'NoSuchKey');
       if (failed !== undefined) {
-        throw Object.assign(new S3Failure(NAMES[failed.Code ?? ''] ?? BucketStorageError), {
-          detail: failed.Message,
+        throw new BucketReportedError(NAMES[failed.Code ?? ''] ?? BucketStorageError, undefined, {
+          $sensitive: { detail: failed.Message },
         });
       }
     }
@@ -388,14 +369,17 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
               ? {}
               : { ResponseContentDisposition: request.contentDisposition }),
           });
-    return getSignedUrl(native, command, { expiresIn: request.expiresInSeconds });
+    // The SDK leaves Content-Type out of the signed headers unless told; signed, an upload of
+    // another media type is refused, so the holder of a put link cannot upload HTML or SVG.
+    return getSignedUrl(native, command, {
+      expiresIn: request.expiresInSeconds,
+      ...(request.method === 'put' ? { signableHeaders: new Set(['content-type']) } : {}),
+    });
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
-    if (e instanceof S3Failure) {
-      return e.kind;
-    }
-    const byName = NAMES[this._nameOf(e) ?? ''];
+    const name = this.fieldOf(e, 'name');
+    const byName = typeof name === 'string' ? NAMES[name] : undefined;
     if (byName !== undefined) {
       return byName;
     }
@@ -403,11 +387,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     if (status !== undefined) {
       return STATUSES[status];
     }
-    const code =
-      typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string'
-        ? e.code
-        : undefined;
-    return code !== undefined && NETWORK_CODES.has(code) ? BucketUnavailableError : undefined;
+    return this.isNetworkCode(this.fieldOf(e, 'code')) ? BucketUnavailableError : undefined;
   }
 
   /**
@@ -431,11 +411,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       );
     }
     const log = logger.named(this);
-    for (const key of OWN_KEYS) {
-      if ((this._library as S3ClientConfig)[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { bucket: this.name });
-      }
-    }
+    this.warnOverridden(this._library, OWN_KEYS);
     if (requestTimeoutMs !== undefined && this._library.requestHandler !== undefined) {
       log.warn('The requestHandler of .native(...) is replaced by requestTimeoutMs', {
         bucket: this.name,
@@ -471,7 +447,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     return {
       key,
       size: answer.ContentLength ?? 0,
-      etag: this._tagOf(answer.ETag),
+      etag: this.etagOf(answer.ETag),
       lastModified: answer.LastModified ?? new Date(0),
       contentType: answer.ContentType ?? 'application/octet-stream',
       ...(answer.ContentDisposition === undefined
@@ -480,18 +456,6 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       ...(answer.CacheControl === undefined ? {} : { cacheControl: answer.CacheControl }),
       metadata: { ...answer.Metadata },
     };
-  }
-
-  /** An entity tag without quotes. */
-  private _tagOf(etag: string | undefined): string {
-    return (etag ?? '').replaceAll('"', '');
-  }
-
-  /** The name of an SDK error. */
-  private _nameOf(e: unknown): string | undefined {
-    return typeof e === 'object' && e !== null && 'name' in e && typeof e.name === 'string'
-      ? e.name
-      : undefined;
   }
 
   /** The HTTP status of an SDK error. */

@@ -8,6 +8,7 @@ import {
   BucketRangeError,
   buckets,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
@@ -121,7 +122,8 @@ describe('[2.2] errors', () => {
       [restError('ConditionNotMet', 412), BucketConflictError],
       [restError('InvalidRange', 416), BucketRangeError],
       [restError('AuthorizationPermissionMismatch', 403), BucketAuthenticationError],
-      [restError('ServerBusy', 503), BucketUnavailableError],
+      [restError('ServerBusy', 503), BucketTimeoutError],
+      [restError(undefined, 504), BucketTimeoutError],
       [restError('REQUEST_SEND_ERROR'), BucketUnavailableError],
       [
         Object.assign(new Error('no identity'), { name: 'CredentialUnavailableError' }),

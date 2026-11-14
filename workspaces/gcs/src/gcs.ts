@@ -9,7 +9,9 @@ import {
   BucketNotFoundError,
   BucketObjectNotFoundError,
   BucketRangeError,
+  BucketReportedError,
   BucketSetup,
+  BucketTimeoutError,
   BucketUnavailableError,
   type BucketErrorClass,
   type BucketLinkRequest,
@@ -53,33 +55,13 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   409: BucketConflictError,
   412: BucketConflictError,
   416: BucketRangeError,
-  429: BucketUnavailableError,
+  408: BucketTimeoutError,
+  429: BucketTimeoutError,
   500: BucketUnavailableError,
   502: BucketUnavailableError,
   503: BucketUnavailableError,
-  504: BucketUnavailableError,
+  504: BucketTimeoutError,
 };
-
-/** Error codes of Node.js sockets. */
-const NETWORK_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-  'EAI_AGAIN',
-]);
-
-/** A failure the driver reports itself; `errorClassOf` maps it by its kind. */
-class GcsFailure extends Error {
-  readonly kind: BucketErrorClass;
-
-  constructor(kind: BucketErrorClass) {
-    super(kind.name);
-    this.kind = kind;
-  }
-}
 
 /** Only an object that does not exist yet: generation 0. */
 const CREATE_ONLY = { preconditionOpts: { ifGenerationMatch: 0 } } as const;
@@ -136,7 +118,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   protected async checkBucket(native: Storage): Promise<void> {
     const [exists] = await native.bucket(this.bucketName).exists();
     if (!exists) {
-      throw new GcsFailure(BucketNotFoundError);
+      throw new BucketReportedError(BucketNotFoundError);
     }
   }
 
@@ -148,7 +130,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     try {
       await native.createBucket(this.bucketName);
     } catch (e) {
-      if (this._statusOf(e) !== 409) {
+      if (this.fieldOf(e, 'code') !== 409) {
         throw e;
       }
     }
@@ -185,7 +167,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     const [metadata] = await file.getMetadata();
     const info = this._infoOf(key, metadata);
     if (range !== undefined && range.start >= info.size) {
-      throw new GcsFailure(BucketRangeError);
+      throw new BucketReportedError(BucketRangeError);
     }
     const body = file.createReadStream({
       // A part has no checksum of its own.
@@ -200,7 +182,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       const [metadata] = await this._fileOf(native, key).getMetadata();
       return this._infoOf(key, metadata);
     } catch (e) {
-      if (this._statusOf(e) === 404) {
+      if (this.fieldOf(e, 'code') === 404) {
         return undefined;
       }
       throw e;
@@ -238,7 +220,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   ): Promise<string> {
     // GCS keeps the precondition on a copy, fake-gcs-server does not; the check covers it there.
     if (!canOverwrite && (await this.statObject(native, to)) !== undefined) {
-      throw new GcsFailure(BucketConflictError);
+      throw new BucketReportedError(BucketConflictError);
     }
     const [copy] = await this._fileOf(native, from).copy(
       this._fileOf(native, to),
@@ -275,29 +257,19 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
-    if (e instanceof GcsFailure) {
-      return e.kind;
+    // GCS gives the HTTP status in `code`, a socket its error code.
+    const code = this.fieldOf(e, 'code');
+    if (typeof code === 'number') {
+      return STATUSES[code];
     }
-    const status = this._statusOf(e);
-    if (status !== undefined) {
-      return STATUSES[status];
-    }
-    const code =
-      typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string'
-        ? e.code
-        : undefined;
-    return code !== undefined && NETWORK_CODES.has(code) ? BucketUnavailableError : undefined;
+    return this.isNetworkCode(code) ? BucketUnavailableError : undefined;
   }
 
   /** The options of the client: `.native(...)`, the options over it. */
   private _optionsOf(): StorageOptions {
     const { projectId, apiEndpoint, requestTimeoutMs } = this.resolved();
     const log = logger.named(this);
-    for (const key of OWN_KEYS) {
-      if ((this._library as StorageOptions)[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { bucket: this.name });
-      }
-    }
+    this.warnOverridden(this._library, OWN_KEYS);
     if (requestTimeoutMs !== undefined && this._library.timeout !== undefined) {
       log.warn('The timeout of .native(...) is replaced by requestTimeoutMs', {
         bucket: this.name,
@@ -345,12 +317,5 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
         Object.entries(custom).flatMap(([k, v]) => (v === null ? [] : [[k, String(v)]])),
       ),
     };
-  }
-
-  /** The HTTP status of a library error (`ApiError.code`). */
-  private _statusOf(e: unknown): number | undefined {
-    return typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'number'
-      ? e.code
-      : undefined;
   }
 }

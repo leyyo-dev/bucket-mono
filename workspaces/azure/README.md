@@ -70,8 +70,10 @@ Objects are block blobs; a stream is uploaded in 8 MB blocks. `canOverwrite: fal
 (`If-None-Match: *`) for `put` and `copy`. Links are SAS URLs: signed with the account key when
 the client has one (a connection string with a key, or a `StorageSharedKeyCredential`), otherwise
 with a user delegation key (the identity needs the `Storage Blob Delegator` role). An upload
-through a link must send `x-ms-blob-type: BlockBlob`, and Azure does not hold it to the given
-media type.
+through a link must send `x-ms-blob-type: BlockBlob`, and a SAS cannot hold it to the given
+media type (`contentType` is not enforced on Azure); `get` links answer with
+`Content-Disposition: attachment` unless asked otherwise, so an uploaded HTML or SVG file is
+downloaded, not rendered.
 
 <!-- lists:start -->
 

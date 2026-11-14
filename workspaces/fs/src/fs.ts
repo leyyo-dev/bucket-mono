@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Readable, Transform } from 'node:stream';
+import { Readable, Transform, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { DeveloperError, type HookSet } from '@leyyo/core';
 import {
@@ -9,7 +9,9 @@ import {
   BucketObjectNotFoundError,
   bucketPager,
   BucketRangeError,
+  BucketReportedError,
   BucketSetup,
+  BucketTimeoutError,
   BucketUnavailableError,
   type BucketErrorClass,
   type BucketLinkMethod,
@@ -54,8 +56,13 @@ export interface BucketFsCheckedLink {
   readonly method: BucketLinkMethod;
   /** For `put`: the media type the upload must have. */
   readonly contentType?: string;
-  /** For `get`: the `Content-Disposition` of the answer. */
+  /** For `get`: the `Content-Disposition` of the answer, `attachment` unless the link says else. */
   readonly contentDisposition?: string;
+  /**
+   * The headers the route answers a `get` with, besides the media type and the size:
+   * `Content-Disposition` and `X-Content-Type-Options: nosniff`; empty for `put`.
+   */
+  readonly headers: Readonly<Record<string, string>>;
 }
 
 /** What the metadata file of an object holds. */
@@ -69,16 +76,6 @@ interface FsMeta {
   readonly contentDisposition?: string;
   readonly cacheControl?: string;
   readonly metadata: BucketMetadata;
-}
-
-/** A failure the driver reports itself; `errorClassOf` maps it by its kind. */
-class FsFailure extends Error {
-  readonly kind: BucketErrorClass;
-
-  constructor(kind: BucketErrorClass, message: string) {
-    super(message);
-    this.kind = kind;
-  }
 }
 
 /** The link settings of a bucket that has links. */
@@ -95,7 +92,8 @@ const META_SUFFIX = '.json';
 // key (`a.json/b` and `a`): a key segment ending with `.json` and `~`s gets one `~` more.
 const FOLDER_TO_ESCAPE = /\.json~*$/;
 const ESCAPED_FOLDER = /\.json~+$/;
-const DEFAULT_CHECK_MS = 5000;
+const DEFAULT_REQUEST_MS = 5000;
+const DEFAULT_DISPOSITION = 'attachment';
 
 /**
  * A folder of a disk or of a network file system (NFS, SMB, a Kubernetes volume) as a bucket:
@@ -146,17 +144,24 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
 
   /**
    * Checks a signed link for the route that serves the bucket: its path is under `baseUrl`, its
-   * method is the request's, its signature is right and it has not expired. Gives the key and
-   * what the link allows, or `undefined`; then answer 403.
+   * method is the request's, its signature (over the full key, the prefix of the connection
+   * included, and the base path) is right and it has not expired. Gives the key, what the link
+   * allows and the headers of the answer, or `undefined` (also for a URL that does not parse);
+   * then answer 403. A `put` link without a media type is refused.
    */
   checkLink(url: string | URL, method: BucketLinkMethod): BucketFsCheckedLink | undefined {
     const linkOptions = this._linkOf();
     if (linkOptions === undefined) {
       return undefined;
     }
-    const base = new URL(linkOptions.baseUrl);
-    const parsed = new URL(url, base);
-    const basePath = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
+    let parsed: URL;
+    let basePath: string;
+    try {
+      parsed = new URL(url, linkOptions.baseUrl);
+      basePath = this._basePathOf(linkOptions.baseUrl);
+    } catch {
+      return undefined;
+    }
     if (!parsed.pathname.startsWith(basePath)) {
       return undefined;
     }
@@ -174,16 +179,24 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     if (query.get('method') !== method || !(expires * 1000 > Date.now())) {
       return undefined;
     }
-    const expected = this._signatureOf(method, key, expires, contentType, contentDisposition);
+    if (method === 'put' && contentType === undefined) {
+      return undefined;
+    }
+    const full = this.prefix === undefined ? key : `${this.prefix}/${key}`;
+    const expected = this._signatureOf(method, full, expires, contentType, contentDisposition);
     const given = Buffer.from(signature);
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
       return undefined;
     }
+    if (method === 'put') {
+      return { key, method, ...(contentType === undefined ? {} : { contentType }), headers: {} };
+    }
+    const disposition = contentDisposition ?? DEFAULT_DISPOSITION;
     return {
       key,
       method,
-      ...(contentType === undefined ? {} : { contentType }),
-      ...(contentDisposition === undefined ? {} : { contentDisposition }),
+      contentDisposition: disposition,
+      headers: { 'Content-Disposition': disposition, 'X-Content-Type-Options': 'nosniff' },
     };
   }
 
@@ -209,7 +222,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const own = await files.stat(root);
     const parent = await files.stat(files.dirname(root));
     if (own?.device === undefined || own.device === parent?.device) {
-      throw new FsFailure(
+      throw new BucketReportedError(
         BucketUnavailableError,
         `The root is not a mount point; mount the volume first: ${root}`,
       );
@@ -236,6 +249,18 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       );
     }
     const link = this.options.link;
+    if (link?.baseUrl !== undefined && link.baseUrl !== '' && !URL.canParse(link.baseUrl)) {
+      throw new DeveloperError(
+        'leyyo.bucket.invalid-options',
+        'The link base URL of a file system bucket is an absolute URL',
+        {
+          bucket: this.name,
+          option: 'link.baseUrl',
+          hint: 'Links are built on this URL and checked against its path; a relative or broken one gives links nobody can open.',
+          fix: 'Set BUCKET_FS_LINK_BASE_URL to the absolute URL of the route that serves the bucket, e.g. https://files.example.com/files, or leave it unset for no links.',
+        },
+      );
+    }
     if (link?.baseUrl !== undefined && link.baseUrl !== '' && (link.secret ?? '').length < 32) {
       throw new DeveloperError(
         'leyyo.bucket.invalid-options',
@@ -248,7 +273,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         },
       );
     }
-    const files = await this.openFiles();
+    const files = this._timedFiles(await this.openFiles());
     this._files = files;
     return {
       files,
@@ -269,7 +294,10 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       await this._checkRoot(native);
       const found = await native.files.stat(native.objects);
       if (found?.isDirectory !== true) {
-        throw new FsFailure(BucketNotFoundError, `The bucket folder is missing: ${native.objects}`);
+        throw new BucketReportedError(
+          BucketNotFoundError,
+          `The bucket folder is missing: ${native.objects}`,
+        );
       }
     });
   }
@@ -294,8 +322,15 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const temporary = files.join(native.temporary, randomUUID());
     const md5 = createHash('md5');
     let size = 0;
+    const source = write.body instanceof Readable ? write.body : Readable.from([write.body]);
     try {
-      const source = write.body instanceof Readable ? write.body : Readable.from([write.body]);
+      let output: Writable;
+      try {
+        output = await this._ready(files.createWriteStream(temporary));
+      } catch (e) {
+        source.destroy();
+        throw e;
+      }
       const counting = new Transform({
         transform(chunk: Buffer, _encoding, done): void {
           md5.update(chunk);
@@ -303,7 +338,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
           done(null, chunk);
         },
       });
-      await pipeline(source, counting, files.createWriteStream(temporary));
+      await pipeline(source, counting, output);
       await files.mkdir(files.dirname(target), true);
       await files.rename(temporary, target, write.canOverwrite);
     } finally {
@@ -333,16 +368,18 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   ): Promise<BucketObject> {
     const meta = await this._readMeta(native, key);
     if (meta === undefined) {
-      throw new FsFailure(BucketObjectNotFoundError, 'No metadata of the key');
+      throw new BucketReportedError(BucketObjectNotFoundError, 'No metadata of the key');
     }
     if (range !== undefined && range.start >= meta.size) {
-      throw new FsFailure(BucketRangeError, 'The range starts after the end');
+      throw new BucketReportedError(BucketRangeError, 'The range starts after the end');
     }
-    const body = native.files.createReadStream(
-      this._objectPathOf(native, meta.hash),
-      range === undefined
-        ? undefined
-        : { start: range.start, ...(range.end === undefined ? {} : { end: range.end }) },
+    const body = await this._ready(
+      native.files.createReadStream(
+        this._objectPathOf(native, meta.hash),
+        range === undefined
+          ? undefined
+          : { start: range.start, ...(range.end === undefined ? {} : { end: range.end }) },
+      ),
     );
     return { info: this._infoOf(meta), body };
   }
@@ -376,7 +413,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const { files } = native;
     const meta = await this._readMeta(native, from);
     if (meta === undefined) {
-      throw new FsFailure(BucketObjectNotFoundError, 'No metadata of the key');
+      throw new BucketReportedError(BucketObjectNotFoundError, 'No metadata of the key');
     }
     const hash = this._hashOf(to);
     const target = this._objectPathOf(native, hash);
@@ -417,9 +454,11 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const linkOptions = this._linkOf() ?? { baseUrl: '', secret: '' };
     const short = this.prefix === undefined ? key : key.slice(this.prefix.length + 1);
     const expires = Math.floor(Date.now() / 1000) + request.expiresInSeconds;
+    // The full key and the base path are signed, so a link of one connection (prefix) or route
+    // never opens another that shares the secret.
     const signature = this._signatureOf(
       request.method,
-      short,
+      key,
       expires,
       request.contentType,
       request.contentDisposition,
@@ -441,9 +480,6 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
-    if (e instanceof FsFailure) {
-      return e.kind;
-    }
     return (this._files ?? bucketFsLocalFiles).errorClassOf(e);
   }
 
@@ -455,10 +491,10 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const { files, root } = native;
     const found = await files.stat(root);
     if (found === undefined) {
-      throw new FsFailure(BucketNotFoundError, `The root is missing: ${root}`);
+      throw new BucketReportedError(BucketNotFoundError, `The root is missing: ${root}`);
     }
     if (!found.isDirectory) {
-      throw new FsFailure(BucketNotFoundError, `The root is not a directory: ${root}`);
+      throw new BucketReportedError(BucketNotFoundError, `The root is not a directory: ${root}`);
     }
     await this.checkMount(native);
     const probe = files.join(native.temporary, `probe-${randomUUID()}`);
@@ -468,26 +504,101 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       await files.unlink(probe);
     } catch (e) {
       if (files.errorClassOf(e) === BucketAuthenticationError) {
-        throw new FsFailure(BucketAuthenticationError, `The root is not writable: ${root}`);
+        throw new BucketReportedError(
+          BucketAuthenticationError,
+          `The root is not writable: ${root}`,
+        );
       }
       throw e;
     }
   }
 
   /** Runs a check within `requestTimeoutMs` (5 seconds by default), so a hung mount fails it. */
-  private async _timed(check: () => Promise<void>): Promise<void> {
-    const ms = this.options.requestTimeoutMs ?? DEFAULT_CHECK_MS;
+  private _timed(check: () => Promise<void>): Promise<void> {
+    return this._within(check(), 'check');
+  }
+
+  /** The time one request may take: `requestTimeoutMs`, 5 seconds by default. */
+  private _requestMs(): number {
+    return this.options.requestTimeoutMs ?? DEFAULT_REQUEST_MS;
+  }
+
+  /** A request within `requestTimeoutMs`, else `BucketTimeoutError`. */
+  private async _within<T>(work: Promise<T>, what: string): Promise<T> {
+    const ms = this._requestMs();
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
-        reject(new FsFailure(BucketUnavailableError, `The check took more than ${String(ms)} ms`));
+        reject(
+          new BucketReportedError(
+            BucketTimeoutError,
+            `The ${what} took more than ${String(ms)} ms`,
+          ),
+        );
       }, ms);
     });
     try {
-      await Promise.race([check(), timeout]);
+      return await Promise.race([work, timeout]);
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * A stream once its file is open (it emits `ready`), within `requestTimeoutMs`, else
+   * `BucketUnavailableError` and the stream is destroyed. The transfer after the open is not
+   * limited, so a large object is never cut.
+   */
+  private async _ready<S extends Readable | Writable>(stream: S): Promise<S> {
+    const opened = new Promise<S>((resolve, reject) => {
+      const onError = (e: Error): void => {
+        reject(e);
+      };
+      stream.once('error', onError);
+      stream.once('ready', () => {
+        stream.off('error', onError);
+        resolve(stream);
+      });
+    });
+    try {
+      return await this._within(opened, 'open of a file');
+    } catch (e) {
+      stream.destroy();
+      throw e;
+    }
+  }
+
+  /**
+   * The file operations with every request within `requestTimeoutMs`, so a hung mount or server
+   * fails the call instead of blocking it. Streams are given as they are (`readObject` and
+   * `writeObject` wait for their open with `_ready`); `copyFile` is one call that moves the whole
+   * file, so it is not limited, but the metadata read before it is.
+   */
+  private _timedFiles(files: BucketFsFiles): BucketFsFiles {
+    return {
+      join: (...parts) => files.join(...parts),
+      dirname: (path) => files.dirname(path),
+      stat: (path) => this._within(files.stat(path), 'request'),
+      mkdir: (path, isRecursive) => this._within(files.mkdir(path, isRecursive), 'request'),
+      createReadStream: (path, range) => files.createReadStream(path, range),
+      createWriteStream: (path) => files.createWriteStream(path),
+      rename: (from, to, canOverwrite) =>
+        this._within(files.rename(from, to, canOverwrite), 'request'),
+      copyFile: (from, to) => files.copyFile(from, to),
+      unlink: (path) => this._within(files.unlink(path), 'request'),
+      rmdir: (path) => this._within(files.rmdir(path), 'request'),
+      readdir: (path) => this._within(files.readdir(path), 'request'),
+      readFile: (path) => this._within(files.readFile(path), 'request'),
+      writeFile: (path, text) => this._within(files.writeFile(path, text), 'request'),
+      close: () => files.close(),
+      errorClassOf: (e) => files.errorClassOf(e),
+    };
+  }
+
+  /** The path of the link route, with a trailing `/`. */
+  private _basePathOf(baseUrl: string): string {
+    const path = new URL(baseUrl).pathname;
+    return path.endsWith('/') ? path : `${path}/`;
   }
 
   /** The link settings, or `undefined` when the bucket has no links. */
@@ -498,7 +609,10 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       : { baseUrl: link.baseUrl, secret: link.secret ?? '' };
   }
 
-  /** The signature of a link, base64url of an HMAC-SHA256. */
+  /**
+   * The signature of a link, base64url of an HMAC-SHA256 of the method, the bucket, the base path,
+   * the full key (the prefix of the connection included), the expiry and the bound headers.
+   */
   private _signatureOf(
     method: BucketLinkMethod,
     key: string,
@@ -509,6 +623,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const text = [
       method,
       this.bucketName,
+      this._basePathOf(this._linkOf()?.baseUrl ?? ''),
       key,
       String(expires),
       contentType ?? '',

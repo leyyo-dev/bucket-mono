@@ -44,7 +44,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - The base checks keys, metadata, ranges, limits and link times, adds and removes the prefix of
   the connection and measures every call; a driver only talks to its storage, with full keys.
 - A driver maps the errors of its library to the error classes of `@leyyo/bucket` in
-  `errorClassOf`; a failure it finds itself is thrown as a private `…Failure` carrying the class.
+  `errorClassOf`; a failure it finds itself is thrown as a `BucketReportedError` of the base
+  carrying the class (`new BucketReportedError(BucketConflictError)`), which `mapError` turns into
+  that class with the connection, the operation and the key. The base also gives `fieldOf`,
+  `isNetworkCode`, `etagOf` and `warnOverridden`, so drivers keep no copies of them.
 - When the application has imported `@leyyo/app-infra`, `BucketHost` registers a non-critical
   health check per connection (`bucket-<name>`); the package never loads it itself. The host also
   attaches `bucketMetrics` (`bucket_operations_total{connection, op, result}`,

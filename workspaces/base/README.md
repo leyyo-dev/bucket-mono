@@ -50,28 +50,36 @@ class AvatarService {
 }
 ```
 
-| Member                                            | What it does                                                           |
-| ------------------------------------------------- | ---------------------------------------------------------------------- |
-| `put(key, body, options?)`                        | writes text, bytes or a stream, with its media type, headers, metadata |
-| `get(key, { range? })`                            | `{ info, body }`, the body a stream; a range reads only those bytes    |
-| `read(key)`, `stat(key)`, `exists(key)`           | the whole object; what the storage knows of it; whether it exists      |
-| `list({ prefix, delimiter, limit, cursor })`      | a page in key order, groups under a delimiter, `cursor` for the next   |
-| `copy(from, to, options?)`                        | inside the bucket, with the media type and metadata                    |
-| `delete(key)`, `deleteMany(keys)`                 | a missing object is not an error                                       |
-| `signUrl(key, { method, expiresInSeconds, ... })` | a link that reads (`get`) or writes (`put`) one object, up to 7 days   |
-| `ping()`                                          | the health check: the bucket exists                                    |
-| `native`, `mapError(e, op?)`                      | the library's client; its errors turned into the classes below         |
-| `buckets.get(name?)`, `buckets.get(Class, name?)` | the connection of a name, typed by its class                           |
+| Member                                                 | What it does                                                                                  |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `put(key, body, options?)`                             | writes text, bytes or a stream, with its media type, headers, metadata                        |
+| `get(key, { range? })`                                 | `{ info, body }`, the body a stream; a range reads only those bytes                           |
+| `read(key, { maxBytes? })`, `stat(key)`, `exists(key)` | the whole object (64 MiB at most by default); what the storage knows of it; whether it exists |
+| `list({ prefix, delimiter, limit, cursor })`           | a page in key order, groups under a delimiter, `cursor` for the next                          |
+| `copy(from, to, options?)`                             | inside the bucket, with the media type and metadata                                           |
+| `delete(key)`, `deleteMany(keys)`                      | a missing object is not an error                                                              |
+| `signUrl(key, { method, expiresInSeconds, ... })`      | a link that reads (`get`) or writes (`put`) one object, up to 7 days                          |
+| `ping()`                                               | the health check: the bucket exists                                                           |
+| `native`, `mapError(e, op?)`                           | the library's client; its errors turned into the classes below                                |
+| `buckets.get(name?)`, `buckets.get(Class, name?)`      | the connection of a name, typed by its class                                                  |
 
 Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
 connections share a bucket), `shouldCreate`, `linkTtlSeconds` (3600) and `requestTimeoutMs`.
-Keys are paths without a leading or trailing `/`, `.` or `..`; metadata names are lowercase
-letters, digits and `_`. `canOverwrite: false` makes `put` and `copy` refuse an existing key.
+Keys are paths without a leading or trailing `/`, `.` or `..`; a list `prefix` has no `.` or `..`
+segment either; metadata names are lowercase letters, digits and `_`. `canOverwrite: false` makes `put` and `copy` refuse an existing key.
 
-Errors: `BucketUnavailableError`, `BucketAuthenticationError` and `BucketNotFoundError` (503,
-the bucket itself missing), `BucketObjectNotFoundError` (404), `BucketConflictError` (409),
-`BucketRangeError` (416), `BucketInputError` (400, `field` names the value) and
+Links never let their holder choose what a browser does with the object: a `put` link binds the
+media type of the upload (`contentType`, `application/octet-stream` when none is given), and a
+`get` link answers with `Content-Disposition: attachment` unless `contentDisposition` asks for
+another (`inline` only for a type that is safe to render, never a user's HTML or SVG).
+
+Errors: `BucketUnavailableError` (503), `BucketTimeoutError` (504: a request that did not
+finish in time, or throttled), `BucketAuthenticationError` and `BucketNotFoundError` (500: refused
+credentials or rights, the bucket itself missing; problems of the setup),
+`BucketObjectNotFoundError` (404), `BucketConflictError` (409),
+`BucketRangeError` (416), `BucketInputError` (400, `field` names the value),
+`BucketObjectTooLargeError` (413, an object larger than the `maxBytes` of `read`) and
 `BucketStorageError` for anything else. The params hold the connection, the operation and the
 key; the original error is the cause.
 
@@ -123,8 +131,8 @@ BucketS3.named('thumbnails').configure(THUMBNAILS_CONFIG).optional();
 
 When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again
 in the background; its operations fail at once with `BucketUnavailableError` until it is back,
-logged once too. An operation that fails with `BucketUnavailableError` (or another unavailable
-error: `BucketAuthenticationError`, `BucketNotFoundError`) marks it down the same way. Its health
+logged once too. An operation that fails with `BucketUnavailableError` marks it down the same
+way; no other class does (a timeout or a refused right fails only that operation). Its health
 check shows `required: false`, and `usedBy` lists the classes that inject it (`@InjectBucket`).
 
 ## Health and metrics
@@ -170,16 +178,18 @@ None: the package reads no environment variable.
 
 The error classes the package defines.
 
-| Error                       | Extends                    | Message                                                             |
-| --------------------------- | -------------------------- | ------------------------------------------------------------------- |
-| `BucketAuthenticationError` | `ServiceUnavailableError`  | BucketBase {{bucket}} refused the credentials ({{op}})              |
-| `BucketConflictError`       | `ConflictError`            | BucketBase {{bucket}} already has an object of this key ({{op}})    |
-| `BucketInputError`          | `BadRequestError`          | BucketBase {{bucket}} refused the {{field}} of the call ({{op}})    |
-| `BucketNotFoundError`       | `ServiceUnavailableError`  | BucketBase {{bucket}} does not exist in the storage ({{op}})        |
-| `BucketObjectNotFoundError` | `NotFoundError`            | BucketBase {{bucket}} has no object of this key ({{op}})            |
-| `BucketRangeError`          | `RangeNotSatisfiableError` | BucketBase {{bucket}} cannot give this range of the object ({{op}}) |
-| `BucketStorageError`        | `BaseError`                | BucketBase {{bucket}} failed ({{op}})                               |
-| `BucketUnavailableError`    | `ServiceUnavailableError`  | BucketBase {{bucket}} is unavailable ({{op}})                       |
+| Error                       | Extends                    | Message                                                         |
+| --------------------------- | -------------------------- | --------------------------------------------------------------- |
+| `BucketAuthenticationError` | `BaseError`                | Bucket {{bucket}} refused the credentials or a right ({{op}})   |
+| `BucketConflictError`       | `ConflictError`            | Bucket {{bucket}} already has an object of this key ({{op}})    |
+| `BucketInputError`          | `BadRequestError`          | Bucket {{bucket}} refused the {{field}} of the call ({{op}})    |
+| `BucketNotFoundError`       | `BaseError`                | Bucket {{bucket}} does not exist in the storage ({{op}})        |
+| `BucketObjectNotFoundError` | `NotFoundError`            | Bucket {{bucket}} has no object of this key ({{op}})            |
+| `BucketRangeError`          | `RangeNotSatisfiableError` | Bucket {{bucket}} cannot give this range of the object ({{op}}) |
+| `BucketReportedError`       | `BaseError`                | A bucket driver reported {{kind}}                               |
+| `BucketStorageError`        | `BaseError`                | Bucket {{bucket}} failed ({{op}})                               |
+| `BucketTimeoutError`        | `GatewayTimeoutError`      | Bucket {{bucket}} did not finish the request in time ({{op}})   |
+| `BucketUnavailableError`    | `ServiceUnavailableError`  | Bucket {{bucket}} is unavailable ({{op}})                       |
 
 ## Developer error codes
 

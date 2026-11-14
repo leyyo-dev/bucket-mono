@@ -17,6 +17,7 @@ import {
   BucketObjectNotFoundError,
   buckets,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite, type BucketSuiteFetch } from '@leyyo/bucket/testing';
@@ -255,8 +256,8 @@ describe('[5.1] root', () => {
     await bucket.connect();
     server.hang(true);
     try {
-      expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketUnavailableError);
-      expect(await rejectionOf(bucket.exists('a'))).toBeInstanceOf(BucketUnavailableError);
+      expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketTimeoutError);
+      expect(await rejectionOf(bucket.exists('a'))).toBeInstanceOf(BucketTimeoutError);
     } finally {
       server.hang(false);
     }
@@ -269,6 +270,30 @@ describe('[5.1] root', () => {
     await bucket.connect();
     await bucket.ping();
     expect(bucket).toBeInstanceOf(BucketFs);
+    await bucket.close();
+  });
+
+  it('[5.1.9] put, get, list, copy and delete fail within requestTimeoutMs when the server hangs', async () => {
+    const bucket = BucketSftp.create('hanging-data')
+      .configure({ ...serverOf(), name: 'hanging-data', shouldCreate: true, requestTimeoutMs: 100 })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'x');
+    server.hang(true);
+    try {
+      for (const call of [
+        () => bucket.put('b.txt', 'x'),
+        () => bucket.read('a.txt'),
+        () => bucket.list(),
+        () => bucket.copy('a.txt', 'c.txt'),
+        () => bucket.delete('a.txt'),
+      ]) {
+        expect(await rejectionOf(call())).toBeInstanceOf(BucketTimeoutError);
+      }
+    } finally {
+      server.hang(false);
+    }
+    await bucket.delete('a.txt');
     await bucket.close();
   });
 });

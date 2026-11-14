@@ -40,12 +40,16 @@ export interface BucketFsFiles {
   stat(path: string): Promise<BucketFsStat | undefined>;
   /** Creates a directory; with `isRecursive`, its missing parents too, and no error when it exists. */
   mkdir(path: string, isRecursive: boolean): Promise<void>;
-  /** Reads a file, or the bytes `start` to `end` (inclusive) of it. */
+  /**
+   * Reads a file, or the bytes `start` to `end` (inclusive) of it. The stream emits `ready` once
+   * the file is open (as Node's file streams do); `BucketFs` destroys one that does not open within
+   * `requestTimeoutMs`.
+   */
   createReadStream(
     path: string,
     range?: { readonly start: number; readonly end?: number },
   ): Readable;
-  /** Writes a new file; fails when the path exists. */
+  /** Writes a new file; fails when the path exists. The stream emits `ready` once the file is open. */
   createWriteStream(path: string): Writable;
   /**
    * Moves a file atomically on the same file system. With `canOverwrite` it replaces the target;

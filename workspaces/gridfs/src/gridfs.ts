@@ -8,8 +8,11 @@ import {
   BucketNotFoundError,
   BucketObjectNotFoundError,
   BucketRangeError,
+  BucketReportedError,
   BucketSetup,
+  BucketTimeoutError,
   BucketUnavailableError,
+  bucketPager,
   type BucketErrorClass,
   type BucketHook,
   type BucketListItem,
@@ -62,7 +65,7 @@ const SERVER_CODES: Readonly<Record<number, BucketErrorClass>> = {
   13: BucketAuthenticationError,
   18: BucketAuthenticationError,
   // MaxTimeMSExpired
-  50: BucketUnavailableError,
+  50: BucketTimeoutError,
   // DuplicateKey
   11000: BucketConflictError,
 };
@@ -74,23 +77,12 @@ const UNAVAILABLE: readonly (abstract new (...args: never[]) => Error)[] = [
   mongodb.MongoTopologyClosedError,
   mongodb.MongoClientClosedError,
   mongodb.MongoNotConnectedError,
-  mongodb.MongoOperationTimeoutError,
 ];
 
 /** The newest revision first. */
 const NEWEST = { uploadDate: -1, _id: -1 } as const;
 /** How many keys one delete query takes. */
 const DELETE_BATCH = 1000;
-
-/** A failure the driver reports itself; `errorClassOf` maps it by its kind. */
-class GridfsFailure extends Error {
-  readonly kind: BucketErrorClass;
-
-  constructor(kind: BucketErrorClass, cause?: unknown) {
-    super(kind.name, cause === undefined ? undefined : { cause });
-    this.kind = kind;
-  }
-}
 
 /**
  * A bucket in MongoDB through GridFS (`GridFSBucket` of the driver), over a store of
@@ -180,13 +172,14 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     }
     this._store = store;
     this._isOwned = shared === undefined;
-    const { name, chunkSizeBytes, requestTimeoutMs } = this.options;
+    const { name, chunkSizeBytes } = this.options;
     const db = store.connected.db;
+    // No timeoutMS on the GridFS bucket: it would limit a whole upload or download stream, so a
+    // transfer longer than requestTimeoutMs would fail; the calls around the streams carry it.
     return {
       gridfs: new mongodb.GridFSBucket(db, {
         bucketName: name,
         ...(chunkSizeBytes === undefined ? {} : { chunkSizeBytes }),
-        ...(requestTimeoutMs === undefined ? {} : { timeoutMS: requestTimeoutMs }),
       }),
       db,
       files: db.collection<mongodb.GridFSFile>(`${name}.files`),
@@ -206,7 +199,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   /** The bucket exists when its `<name>.files` collection does. */
   protected async checkBucket(native: BucketGridfsClient): Promise<void> {
     if (!(await this._hasCollection(native, native.files.collectionName))) {
-      throw new GridfsFailure(BucketNotFoundError);
+      throw new BucketReportedError(BucketNotFoundError);
     }
   }
 
@@ -234,7 +227,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     write: BucketWrite,
   ): Promise<string> {
     if (!write.canOverwrite && (await this._newestOf(native, key)) !== undefined) {
-      throw new GridfsFailure(BucketConflictError);
+      throw new BucketReportedError(BucketConflictError);
     }
     const metadata: FileMetadata = {
       contentType: write.contentType,
@@ -256,17 +249,16 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   ): Promise<BucketObject> {
     const file = await this._newestOf(native, key);
     if (file === undefined) {
-      throw new GridfsFailure(BucketObjectNotFoundError);
+      throw new BucketReportedError(BucketObjectNotFoundError);
     }
     if (range !== undefined && range.start >= file.length) {
-      throw new GridfsFailure(BucketRangeError);
+      throw new BucketReportedError(BucketRangeError);
     }
     // GridFS takes the end after the last byte, at most the length; it needs the end with a start.
     const body = native.gridfs.openDownloadStream(file._id, {
       ...(range === undefined
         ? {}
         : { start: range.start, end: Math.min((range.end ?? file.length) + 1, file.length) }),
-      ...this._timeoutOf(),
     });
     return { info: this._infoOf(file), body };
   }
@@ -308,7 +300,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     try {
       for await (const file of cursor) {
         const last = entries.at(-1);
-        const group = this._groupOf(file.filename, request);
+        const group = bucketPager.groupOf(file.filename, request);
         const token = group ?? file.filename;
         if (after !== undefined && token <= after) {
           continue;
@@ -348,12 +340,12 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   ): Promise<string> {
     const source = await this._newestOf(native, from);
     if (source === undefined) {
-      throw new GridfsFailure(BucketObjectNotFoundError);
+      throw new BucketReportedError(BucketObjectNotFoundError);
     }
     if (!canOverwrite && (await this._newestOf(native, to)) !== undefined) {
-      throw new GridfsFailure(BucketConflictError);
+      throw new BucketReportedError(BucketConflictError);
     }
-    const body = native.gridfs.openDownloadStream(source._id, this._timeoutOf());
+    const body = native.gridfs.openDownloadStream(source._id);
     return this._upload(native, to, source.metadata ?? {}, body, canOverwrite);
   }
 
@@ -389,8 +381,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
-    if (e instanceof GridfsFailure) {
-      return e.kind;
+    if (e instanceof mongodb.MongoOperationTimeoutError) {
+      return BucketTimeoutError;
     }
     if (e instanceof mongodb.MongoServerError) {
       return SERVER_CODES[Number(e.code)];
@@ -417,7 +409,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     body: Readable,
     canOverwrite: boolean,
   ): Promise<string> {
-    const upload = native.gridfs.openUploadStream(key, { metadata, ...this._timeoutOf() });
+    const upload = native.gridfs.openUploadStream(key, { metadata });
     try {
       await pipeline(body, upload);
     } catch (e) {
@@ -433,7 +425,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     const older = revisions.filter((r) => own !== undefined && this._isOlder(r, own));
     if (!canOverwrite && older.length > 0) {
       await this._deleteRevisions(native, [id]);
-      throw new GridfsFailure(BucketConflictError);
+      throw new BucketReportedError(BucketConflictError);
     }
     await this._deleteRevisions(
       native,
@@ -511,15 +503,6 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     };
   }
 
-  /** The group of a key under the delimiter, ending with it, or `undefined`. */
-  private _groupOf(key: string, request: BucketListRequest): string | undefined {
-    if (request.delimiter === undefined) {
-      return undefined;
-    }
-    const index = key.indexOf(request.delimiter, request.prefix.length);
-    return index < 0 ? undefined : key.slice(0, index + request.delimiter.length);
-  }
-
   /** A text as a regular expression that matches only itself. */
   private _escape(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -550,7 +533,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   private _fromStore(e: unknown): unknown {
     if (e instanceof BaseError && !(e instanceof DeveloperError)) {
       const cause = (e as { cause?: unknown }).cause;
-      return new GridfsFailure(this.errorClassOf(cause) ?? BucketUnavailableError, e);
+      const kind = this.errorClassOf(cause) ?? BucketUnavailableError;
+      return BucketReportedError.of(kind, kind.name, e);
     }
     return e;
   }

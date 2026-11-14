@@ -9,6 +9,7 @@ import {
   BucketRangeError,
   buckets,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
@@ -97,7 +98,7 @@ describe('[2.2] errors', () => {
       [serverError(11000), BucketConflictError],
       [serverError(18), BucketAuthenticationError],
       [serverError(13), BucketAuthenticationError],
-      [serverError(50), BucketUnavailableError],
+      [serverError(50), BucketTimeoutError],
       [serverError(2), BucketStorageError],
       [new mongodb.MongoNetworkError('reset'), BucketUnavailableError],
       [new mongodb.MongoClientClosedError(), BucketUnavailableError],
@@ -351,5 +352,40 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     await expect(bucket.put('failed.txt', failing)).rejects.toThrow();
     expect(await bucket.exists('failed.txt')).toBe(false);
     expect(await bucket.native.chunks.countDocuments()).toBe(before);
+  });
+
+  it('[5.2.6] a transfer longer than requestTimeoutMs is not cut', async () => {
+    const slow = BucketGridfs.create('slow')
+      .configure(
+        serverOf({ prefix: `${prefix}-slow`, chunkSizeBytes: 1024, requestTimeoutMs: 100 }),
+      )
+      .attach();
+    await slow.connect();
+    try {
+      // 150 chunks: more than the first batch of the chunk cursor (101), so the download asks the
+      // server again after the pause below.
+      const content = new Uint8Array(150 * 1024).map((_v, index) => index % 251);
+      const body = Readable.from(
+        (async function* () {
+          for (let index = 0; index < 3; index++) {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            yield Buffer.from(content.subarray(index * 51_200, (index + 1) * 51_200));
+          }
+        })(),
+      );
+      await slow.put('slow.bin', body);
+      const object = await slow.get('slow.bin');
+      const chunks: Buffer[] = [];
+      for await (const chunk of object.body as AsyncIterable<Buffer>) {
+        if (chunks.length === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        chunks.push(chunk);
+      }
+      expect(new Uint8Array(Buffer.concat(chunks))).toEqual(content);
+      await slow.delete('slow.bin');
+    } finally {
+      await slow.close();
+    }
   });
 });

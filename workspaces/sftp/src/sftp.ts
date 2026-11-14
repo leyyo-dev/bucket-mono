@@ -23,6 +23,9 @@ export class BucketSftpSetup extends BucketSetup<
   LegacySshNative
 > {}
 
+/** The time of one request without `requestTimeoutMs`, the default of `BucketFs`. */
+const DEFAULT_REQUEST_MS = 5000;
+
 /**
  * `BucketFs` without its static side: `BucketSftp.create` gives a setup of other options (the
  * server's are required), which TypeScript would refuse as an override of `BucketFs.create`. The
@@ -112,10 +115,12 @@ export class BucketSftp extends BucketFsBase {
     } catch (e) {
       throw BucketSftpFiles.fromConnection(e);
     }
+    // Every request and the open of every stream (the copies' too) within the time of a request,
+    // 5 seconds by default as in BucketFs.
     const files = new BucketSftpFiles(
       connection,
       shared === undefined,
-      this.options.requestTimeoutMs,
+      this.options.requestTimeoutMs ?? DEFAULT_REQUEST_MS,
     );
     this._sftpFiles = files;
     return files;

@@ -36,7 +36,7 @@ document, widecolumn).
 | -------------------------------------------- | ------------------------------------------------------------------------ |
 | `put(key, body, options?)`                   | writes text, bytes or a stream; media type, disposition, cache, metadata |
 | `get(key, { range? })`                       | `{ info, body }`, the body a stream; a range reads only those bytes      |
-| `read(key)`                                  | the whole object as bytes                                                |
+| `read(key, { maxBytes? })`                   | the whole object as bytes, 64 MiB at most by default                     |
 | `stat(key)`, `exists(key)`                   | what the storage knows of it; whether it exists                          |
 | `list({ prefix, delimiter, limit, cursor })` | a page in key order, groups under the delimiter, a cursor                |
 | `copy(from, to, options?)`                   | inside the bucket, with the media type and metadata                      |
@@ -62,11 +62,18 @@ document, widecolumn).
 
 - A link lets its holder read or write one object without credentials, 1 second to 7 days
   (`linkTtlSeconds`, 3600 by default). The object need not exist when it is signed.
+- A link never lets its holder choose what a browser does with the object (stored XSS through an
+  uploaded HTML or SVG file): a `put` link binds the media type (`application/octet-stream` when
+  none is given; Azure's SAS cannot bind it, so there the `get` side is the guard), and a `get`
+  link answers with `Content-Disposition: attachment` unless the caller asks for another one. The
+  file system driver's `checkLink` also gives the route `X-Content-Type-Options: nosniff`; the
+  storages' signed URLs cannot add that header.
 - S3: presigned URLs (SigV4). GCS: V4 signed URLs, which need a service account key. Azure: SAS,
   with the account key or a user delegation key; an upload needs `x-ms-blob-type: BlockBlob`.
 - The file system driver has no server of its own: its `link` option (`BUCKET_FS_LINK_BASE_URL`,
   `_SECRET`) signs
-  links with HMAC to the application's route, which checks them with `checkLink` and answers
+  links with HMAC (over the full key, the connection's prefix included, and the route's path, so a
+  link of one tenant never opens another that shares the secret) to the application's route, which checks them with `checkLink` and answers
   with `get` or `put`. Without `link`, `hasLinks` is `false` and `signUrl` a developer error.
 - GridFS has no links: `hasLinks` is always `false`, downloads go through the service.
 
@@ -75,18 +82,21 @@ document, widecolumn).
 Every library error comes out as one of these classes, with `bucket`, `op` and (where there is
 one) `key` in the params and the original as the cause:
 
-| Class                       | Status | When                                                           |
-| --------------------------- | ------ | -------------------------------------------------------------- |
-| `BucketUnavailableError`    | 503    | unreachable, throttled, timed out, or the connection is closed |
-| `BucketAuthenticationError` | 503    | credentials, signature or permission refused                   |
-| `BucketNotFoundError`       | 503    | the bucket (container, folder) itself is missing               |
-| `BucketObjectNotFoundError` | 404    | no object of the key                                           |
-| `BucketConflictError`       | 409    | the key exists and `canOverwrite` is `false`                   |
-| `BucketRangeError`          | 416    | the range starts after the end                                 |
-| `BucketInputError`          | 400    | a key, metadata or another value is wrong; `field` names it    |
-| `BucketStorageError`        | 500    | anything else                                                  |
+| Class                       | Status | When                                                                                  |
+| --------------------------- | ------ | ------------------------------------------------------------------------------------- |
+| `BucketUnavailableError`    | 503    | unreachable, or the connection is closed; the only class that marks a connection down |
+| `BucketTimeoutError`        | 504    | one request did not finish in time, or the storage throttled it                       |
+| `BucketAuthenticationError` | 500    | credentials, signature or permission refused                                          |
+| `BucketNotFoundError`       | 500    | the bucket (container, folder) itself is missing                                      |
+| `BucketObjectNotFoundError` | 404    | no object of the key                                                                  |
+| `BucketConflictError`       | 409    | the key exists and `canOverwrite` is `false`                                          |
+| `BucketRangeError`          | 416    | the range starts after the end                                                        |
+| `BucketInputError`          | 400    | a key, metadata or another value is wrong; `field` names it                           |
+| `BucketObjectTooLargeError` | 413    | `read` met an object larger than its `maxBytes`                                       |
+| `BucketStorageError`        | 500    | anything else                                                                         |
 
-A missing bucket is the setup's fault, not the caller's, so it is 503 and not 404. Mistakes in
+A missing bucket is the setup's fault, not the caller's, so it is 500 and not 404; like refused
+credentials it never marks the connection down (2026-11-14), only `BucketUnavailableError` does. Mistakes in
 the code (an unknown option, a stream with `canOverwrite: false`, links without the `link` option of the file system driver)
 are developer errors.
 
@@ -179,4 +189,5 @@ is the one `@leyyo/document-mongodb` re-exports, never a second copy.
   documents of the prefix by `filename` with the cursor of `bucketPager` (the last key or group).
 - `copy` reads and writes the content again; `delete` removes the file documents first, then the
   chunks, so a reader never finds a file without its content.
-- `requestTimeoutMs` is `timeoutMS` of every call (the driver's client-side operation timeout).
+- `requestTimeoutMs` is `timeoutMS` of every call (the driver's client-side operation timeout),
+  never of a whole upload or download stream, so a large transfer is not cut.

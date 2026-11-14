@@ -7,6 +7,8 @@ import {
   BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
+  BucketReportedError,
+  BucketTimeoutError,
   BucketUnavailableError,
   type BucketErrorClass,
 } from '@leyyo/bucket';
@@ -64,19 +66,9 @@ const UNSUPPORTED = 'Server does not support';
 /** What ssh2's callbacks give: an error, or the value. */
 type Callback<T> = (e: Error | null | undefined, value: T) => void;
 
-/** A failure the SFTP files report themselves; `errorClassOf` maps it by its kind. */
-class SftpFailure extends Error {
-  readonly kind: BucketErrorClass;
-
-  constructor(kind: BucketErrorClass, message: string, cause?: unknown) {
-    super(message, cause === undefined ? undefined : { cause });
-    this.kind = kind;
-  }
-}
-
 /**
  * Reads a file of the SFTP channel: the channel is taken (the connection may come up again first)
- * when the stream starts.
+ * when the stream starts; it emits `ready` once it is open.
  */
 class SftpReader extends Readable {
   private readonly _open: () => Promise<Readable>;
@@ -100,6 +92,7 @@ class SftpReader extends Readable {
         remote.on('error', (e: Error) => this.destroy(e));
         remote.pause();
         callback();
+        this.emit('ready');
       },
       (e: unknown) => {
         callback(e as Error);
@@ -118,8 +111,8 @@ class SftpReader extends Readable {
 }
 
 /**
- * Writes a new file over the SFTP channel; it finishes when the server has closed the file, so a
- * rename after it sees every byte.
+ * Writes a new file over the SFTP channel; it emits `ready` once it is open and finishes when the
+ * server has closed the file, so a rename after it sees every byte.
  */
 class SftpWriter extends Writable {
   private readonly _open: () => Promise<Writable>;
@@ -136,6 +129,7 @@ class SftpWriter extends Writable {
         this._remote = remote;
         remote.on('error', (e: Error) => this.destroy(e));
         callback();
+        this.emit('ready');
       },
       (e: unknown) => {
         callback(e as Error);
@@ -198,11 +192,15 @@ export class BucketSftpFiles implements BucketFsFiles {
 
   /** The error class of an error of SFTP, of ssh2 or of the SFTP connection. */
   static classOf(e: unknown): BucketErrorClass | undefined {
-    if (e instanceof SftpFailure) {
+    if (e instanceof BucketReportedError) {
       return e.kind;
     }
-    if (e instanceof LegacyUnavailableError || e instanceof LegacyQuotaError) {
+    if (e instanceof LegacyUnavailableError) {
       return BucketUnavailableError;
+    }
+    if (e instanceof LegacyQuotaError) {
+      // a limit of one request, never a lost connection
+      return BucketTimeoutError;
     }
     if (e instanceof LegacyAuthenticationError) {
       return BucketAuthenticationError;
@@ -236,10 +234,11 @@ export class BucketSftpFiles implements BucketFsFiles {
    */
   static fromConnection(e: unknown): unknown {
     if (e instanceof DeveloperError && e.code === 'leyyo.legacy.sftp.invalid-root') {
-      return new SftpFailure(BucketNotFoundError, 'The root is missing or not a folder', e);
+      return BucketReportedError.of(BucketNotFoundError, 'The root is missing or not a folder', e);
     }
     if (e instanceof BaseError && !(e instanceof DeveloperError)) {
-      return new SftpFailure(BucketSftpFiles.classOf(e) ?? BucketUnavailableError, e.message, e);
+      const kind = BucketSftpFiles.classOf(e) ?? BucketUnavailableError;
+      return BucketReportedError.of(kind, e.message, e);
     }
     return e;
   }
@@ -301,21 +300,25 @@ export class BucketSftpFiles implements BucketFsFiles {
     path: string,
     range?: { readonly start: number; readonly end?: number },
   ): Readable {
-    return new SftpReader(async () => {
-      const sftp = await this._channel();
-      return sftp.createReadStream(path, {
-        ...(range === undefined ? {} : { start: range.start }),
-        ...(range?.end === undefined ? {} : { end: range.end }),
-      });
-    });
+    return new SftpReader(() =>
+      this._opening(async () => {
+        const sftp = await this._channel();
+        return sftp.createReadStream(path, {
+          ...(range === undefined ? {} : { start: range.start }),
+          ...(range?.end === undefined ? {} : { end: range.end }),
+        });
+      }),
+    );
   }
 
   /** Writes a new file (`wx`): fails when the path exists. */
   createWriteStream(path: string): Writable {
-    return new SftpWriter(async () => {
-      const sftp = await this._channel();
-      return sftp.createWriteStream(path, { flags: 'wx' });
-    });
+    return new SftpWriter(() =>
+      this._opening(async () => {
+        const sftp = await this._channel();
+        return sftp.createWriteStream(path, { flags: 'wx' });
+      }),
+    );
   }
 
   /**
@@ -349,7 +352,7 @@ export class BucketSftpFiles implements BucketFsFiles {
     } catch (e) {
       const code = (e as { code?: unknown } | undefined)?.code;
       if (code === STATUS_CODE.FAILURE && (await this.stat(to)) !== undefined) {
-        throw new SftpFailure(BucketConflictError, 'The target exists', e);
+        throw BucketReportedError.of(BucketConflictError, 'The target exists', e);
       }
       throw e;
     }
@@ -472,6 +475,51 @@ export class BucketSftpFiles implements BucketFsFiles {
     }
   }
 
+  /**
+   * Opens a stream of the channel: the channel, then the remote file (ssh2's stream emits `ready`
+   * once the server has opened it), within `requestTimeoutMs` (no limit without it); a stream that
+   * opens after the time is destroyed.
+   */
+  private async _opening<S extends Readable | Writable>(open: () => Promise<S>): Promise<S> {
+    const opening = open().then(
+      (remote) =>
+        new Promise<S>((resolve, reject) => {
+          const onError = (e: Error): void => {
+            reject(e);
+          };
+          remote.once('error', onError);
+          remote.once('ready', () => {
+            remote.off('error', onError);
+            resolve(remote);
+          });
+        }),
+    );
+    const ms = this._timeoutMs;
+    if (ms === undefined) {
+      return opening;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new BucketReportedError(
+            BucketUnavailableError,
+            `Opening took more than ${String(ms)} ms`,
+          ),
+        );
+        void opening.then(
+          (late) => late.destroy(),
+          () => undefined,
+        );
+      }, ms);
+    });
+    try {
+      return await Promise.race([opening, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** The value of a request, or `undefined` for a path that does not exist. */
   private async _missing<T>(work: Promise<T>): Promise<T | undefined> {
     try {
@@ -507,7 +555,10 @@ export class BucketSftpFiles implements BucketFsFiles {
     const expired = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         reject(
-          new SftpFailure(BucketUnavailableError, `The request took more than ${String(ms)} ms`),
+          new BucketReportedError(
+            BucketTimeoutError,
+            `The request took more than ${String(ms)} ms`,
+          ),
         );
       }, ms);
     });

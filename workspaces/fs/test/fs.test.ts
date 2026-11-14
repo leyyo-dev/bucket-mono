@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { config, DeveloperError, envSource } from '@leyyo/core';
 import {
   BucketAuthenticationError,
+  BucketInputError,
   BucketNotFoundError,
   buckets,
+  BucketTimeoutError,
   BucketUnavailableError,
   type BucketSettings,
 } from '@leyyo/bucket';
@@ -171,7 +174,7 @@ describe('[2.1] root', () => {
       .attach();
     await bucket.connect();
     isHung = true;
-    expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketUnavailableError);
+    expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketTimeoutError);
     await bucket.close();
   });
 
@@ -240,6 +243,25 @@ describe('[2.2] layout', () => {
     expect((await bucket.list()).items).toEqual([]);
     await bucket.close();
   });
+
+  it('[2.2.4] a list prefix never walks out of the bucket with ..', async () => {
+    const bucket = BucketFs.create('walk')
+      .configure({ name: 'walk', root, prefix: 'tenants/acme', shouldCreate: true })
+      .attach();
+    const other = BucketFs.create('walk-other')
+      .configure({ name: 'walk', root, prefix: 'tenants/globex', shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await other.connect();
+    await other.put('secret.txt', 'x');
+    for (const prefix of ['../globex/', '../../tenants/globex/', '../']) {
+      expect(await rejectionOf(bucket.list({ prefix })), prefix).toBeInstanceOf(BucketInputError);
+    }
+    expect((await bucket.list()).items).toEqual([]);
+    await other.delete('secret.txt');
+    await bucket.close();
+    await other.close();
+  });
 });
 
 describe('[2.3] config', () => {
@@ -272,5 +294,131 @@ describe('[2.3] config', () => {
     expect(reports.$leyyo.options().requireMount).toBeUndefined();
     expect(reports.hasLinks).toBe(false);
     expect(reports.prefix).toBe('tenants/acme');
+  });
+});
+
+describe('[2.4] links', () => {
+  afterEach(() => {
+    buckets.$testReset();
+  });
+
+  /** A file system bucket with links. */
+  function linked(name: string, prefix: string, baseUrl: string): BucketFs {
+    return BucketFs.create(name)
+      .configure({ name: 'links', root, prefix, shouldCreate: true, link: { baseUrl, secret } })
+      .attach();
+  }
+
+  it('[2.4.1] a link of one connection does not open another that shares the secret', async () => {
+    const acme = linked('acme', 'tenants/acme', 'https://files.example.com/files');
+    const globex = linked('globex', 'tenants/globex', 'https://files.example.com/files');
+    await acme.connect();
+    await globex.connect();
+    const url = await acme.signUrl('report.pdf');
+    expect(acme.checkLink(url, 'get')?.key).toBe('report.pdf');
+    expect(globex.checkLink(url, 'get')).toBeUndefined();
+    const put = await acme.signUrl('report.pdf', { method: 'put', contentType: 'text/plain' });
+    expect(globex.checkLink(put, 'put')).toBeUndefined();
+  });
+
+  it('[2.4.2] a link of one route does not open another route', async () => {
+    const one = linked('route-one', 'shared', 'https://files.example.com/one');
+    const two = linked('route-two', 'shared', 'https://files.example.com/two');
+    await one.connect();
+    await two.connect();
+    const url = (await one.signUrl('a.txt')).replace('/one/', '/two/');
+    expect(two.checkLink(url, 'get')).toBeUndefined();
+  });
+
+  it('[2.4.3] a URL that does not parse is refused, not thrown', async () => {
+    const bucket = linked('broken-url', 'broken', 'https://files.example.com/files');
+    await bucket.connect();
+    expect(bucket.checkLink('http://[', 'get')).toBeUndefined();
+    expect(bucket.checkLink('//[::1', 'get')).toBeUndefined();
+  });
+
+  it('[2.4.4] a relative link.baseUrl stops the start', async () => {
+    const bucket = linked('relative', 'relative', '/files');
+    const error = await rejectionOf(bucket.connect());
+    expect(error).toBeInstanceOf(DeveloperError);
+    expect((error as DeveloperError).params).toMatchObject({ option: 'link.baseUrl' });
+  });
+
+  it('[2.4.5] a get link answers as an attachment with nosniff; a put link binds a type', async () => {
+    const bucket = linked('headers', 'headers', 'https://files.example.com/files');
+    await bucket.connect();
+    expect(bucket.checkLink(await bucket.signUrl('a.html'), 'get')?.headers).toEqual({
+      'Content-Disposition': 'attachment',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    const inline = await bucket.signUrl('a.png', { contentDisposition: 'inline' });
+    expect(bucket.checkLink(inline, 'get')?.headers['Content-Disposition']).toBe('inline');
+    const put = await bucket.signUrl('a.html', { method: 'put' });
+    expect(bucket.checkLink(put, 'put')?.contentType).toBe('application/octet-stream');
+    const html = new URL(put);
+    html.searchParams.set('type', 'text/html');
+    expect(bucket.checkLink(html, 'put')).toBeUndefined();
+    html.searchParams.delete('type');
+    expect(bucket.checkLink(html, 'put')).toBeUndefined();
+  });
+});
+
+describe('[2.5] request time', () => {
+  afterEach(() => {
+    buckets.$testReset();
+  });
+
+  it('[2.5.1] every request fails within requestTimeoutMs when the file system hangs', async () => {
+    let isHung = false;
+    const hanging = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      readFile: (path: string) =>
+        isHung ? new Promise(() => undefined) : bucketFsLocalFiles.readFile(path),
+      readdir: (path: string) =>
+        isHung ? new Promise(() => undefined) : bucketFsLocalFiles.readdir(path),
+      unlink: (path: string) =>
+        isHung ? new Promise(() => undefined) : bucketFsLocalFiles.unlink(path),
+      createWriteStream: (path: string) =>
+        isHung
+          ? new Writable({ construct: () => undefined })
+          : bucketFsLocalFiles.createWriteStream(path),
+    });
+    const bucket = FilesFs.over('hung-requests', hanging)
+      .configure({ name: 'hung', root, shouldCreate: true, requestTimeoutMs: 50 })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'x');
+    isHung = true;
+    for (const call of [
+      () => bucket.put('b.txt', 'x'),
+      () => bucket.read('a.txt'),
+      () => bucket.stat('a.txt'),
+      () => bucket.list(),
+      () => bucket.copy('a.txt', 'c.txt'),
+      () => bucket.delete('a.txt'),
+    ]) {
+      expect(await rejectionOf(call())).toBeInstanceOf(BucketTimeoutError);
+    }
+    isHung = false;
+    await bucket.delete('a.txt');
+    await bucket.close();
+  });
+
+  it('[2.5.2] a transfer longer than requestTimeoutMs is not cut', async () => {
+    const bucket = BucketFs.create('slow')
+      .configure({ name: 'slow', root, shouldCreate: true, requestTimeoutMs: 50 })
+      .attach();
+    await bucket.connect();
+    const slow = Readable.from(
+      (async function* () {
+        for (let index = 0; index < 4; index++) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          yield Buffer.from('x');
+        }
+      })(),
+    );
+    await bucket.put('slow.txt', slow);
+    expect(new TextDecoder().decode(await bucket.read('slow.txt'))).toBe('xxxx');
+    await bucket.delete('slow.txt');
+    await bucket.close();
   });
 });

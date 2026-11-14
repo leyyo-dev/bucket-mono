@@ -54,8 +54,9 @@ BucketFs.create('files')
 | `prefix`, ...  | `BUCKET_FS_PREFIX`, ...   | the options every bucket has (`_SHOULD_CREATE`, ...)          |
 
 `requestTimeoutMs` (`BUCKET_FS_REQUEST_TIMEOUT_MS`) limits the check of the root and the bucket
-at the start and in `ping`, 5 seconds by default, so a hung NFS mount fails the health check
-instead of blocking it. There is no `.native(...)`.
+at the start and in `ping`, and every request of `put`, `get`, `list`, `copy` and `delete` (each
+file call and the open of each file, not the transfer after it), 5 seconds by default, so a hung
+NFS mount fails the call with `BucketTimeoutError` instead of blocking it. There is no `.native(...)`.
 
 ## The root
 
@@ -138,9 +139,14 @@ if (link === undefined) {
 }
 ```
 
-`checkLink` gives the key and what the link allows (`contentType` for an upload,
-`contentDisposition` for a download), or `undefined` when the path, the method, the signature or
-the time is wrong. Without `link.baseUrl`, `hasLinks` is `false` and `signUrl` is refused.
+`checkLink` gives the key, what the link allows (`contentType` for an upload, always bound;
+`contentDisposition` for a download, `attachment` unless the link asks for another) and the
+`headers` to answer a download with (`Content-Disposition` and `X-Content-Type-Options: nosniff`),
+or `undefined` when the URL does not parse or the path, the method, the signature or the time is
+wrong. The signature covers the full key (the `prefix` of the connection included) and the path of
+`link.baseUrl`, so a link of one connection never opens another that shares the secret.
+`link.baseUrl` is an absolute URL; the start refuses another. Without it, `hasLinks` is `false`
+and `signUrl` is refused.
 
 ## Other file systems
 

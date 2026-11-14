@@ -22,8 +22,10 @@ import {
   BucketNotFoundError,
   BucketObjectNotFoundError,
   BucketRangeError,
+  BucketReportedError,
   BucketSetup,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
   type BucketErrorClass,
   type BucketLinkRequest,
@@ -74,8 +76,8 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   InsufficientAccountPermissions: BucketAuthenticationError,
   CredentialUnavailableError: BucketAuthenticationError,
   AuthenticationRequiredError: BucketAuthenticationError,
-  ServerBusy: BucketUnavailableError,
-  OperationTimedOut: BucketUnavailableError,
+  ServerBusy: BucketTimeoutError,
+  OperationTimedOut: BucketTimeoutError,
   InternalError: BucketUnavailableError,
   REQUEST_SEND_ERROR: BucketUnavailableError,
 };
@@ -88,33 +90,12 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   409: BucketConflictError,
   412: BucketConflictError,
   416: BucketRangeError,
-  429: BucketUnavailableError,
+  429: BucketTimeoutError,
   500: BucketUnavailableError,
   502: BucketUnavailableError,
   503: BucketUnavailableError,
-  504: BucketUnavailableError,
+  504: BucketTimeoutError,
 };
-
-/** Error codes of Node.js sockets. */
-const NETWORK_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-  'EAI_AGAIN',
-]);
-
-/** A failure the driver reports itself; `errorClassOf` maps it by its kind. */
-class AzureFailure extends Error {
-  readonly kind: BucketErrorClass;
-
-  constructor(kind: BucketErrorClass) {
-    super(kind.name);
-    this.kind = kind;
-  }
-}
 
 /** Only a blob that does not exist yet. */
 const CREATE_ONLY = { conditions: { ifNoneMatch: '*' } } as const;
@@ -190,7 +171,7 @@ export class BucketAzure extends BucketBase<
 
   protected async checkBucket(native: BlobServiceClient): Promise<void> {
     if (!(await native.getContainerClient(this.bucketName).exists())) {
-      throw new AzureFailure(BucketNotFoundError);
+      throw new BucketReportedError(BucketNotFoundError);
     }
   }
 
@@ -219,7 +200,7 @@ export class BucketAzure extends BucketBase<
       write.body instanceof Readable
         ? await blob.uploadStream(write.body, STREAM_BUFFER_BYTES, STREAM_CONCURRENCY, options)
         : await blob.upload(write.body, write.body.byteLength, options);
-    return this._tagOf(answer.etag);
+    return this.etagOf(answer.etag);
   }
 
   protected async readObject(
@@ -233,7 +214,7 @@ export class BucketAzure extends BucketBase<
     );
     const body = answer.readableStreamBody;
     if (!(body instanceof Readable)) {
-      throw new AzureFailure(BucketStorageError);
+      throw new BucketReportedError(BucketStorageError);
     }
     const total = /\/(\d+)$/.exec(answer.contentRange ?? '')?.[1];
     return {
@@ -252,7 +233,7 @@ export class BucketAzure extends BucketBase<
     try {
       return this._infoOf(key, await this._blobOf(native, key).getProperties());
     } catch (e) {
-      if (this._statusOf(e) === 404) {
+      if (this.fieldOf(e, 'statusCode') === 404) {
         return undefined;
       }
       throw e;
@@ -291,7 +272,7 @@ export class BucketAzure extends BucketBase<
       items: page.blobs.map((i) => ({
         key: i.name,
         size: i.properties.contentLength ?? 0,
-        etag: this._tagOf(i.properties.etag),
+        etag: this.etagOf(i.properties.etag),
         lastModified: i.properties.lastModified,
       })),
       prefixes: page.prefixes,
@@ -311,9 +292,9 @@ export class BucketAzure extends BucketBase<
     );
     const answer = await poller.pollUntilDone();
     if (answer.copyStatus !== undefined && answer.copyStatus !== 'success') {
-      throw new AzureFailure(BucketStorageError);
+      throw new BucketReportedError(BucketStorageError);
     }
-    return this._tagOf(answer.etag);
+    return this.etagOf(answer.etag);
   }
 
   protected async deleteObjects(native: BlobServiceClient, keys: readonly string[]): Promise<void> {
@@ -333,6 +314,9 @@ export class BucketAzure extends BucketBase<
   ): Promise<string> {
     const blob = this._blobOf(native, key);
     const expiresOn = new Date(Date.now() + request.expiresInSeconds * 1000);
+    // A SAS cannot bind the media type of an upload (its contentType is a header of the answer to a
+    // read), so a put link's type is not enforced here; the get link's disposition (attachment by
+    // default) keeps an uploaded HTML or SVG file from being rendered.
     const sas: BlobGenerateSasUrlOptions = {
       permissions: BlobSASPermissions.parse(request.method === 'put' ? 'cw' : 'r'),
       expiresOn,
@@ -354,19 +338,19 @@ export class BucketAzure extends BucketBase<
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
-    if (e instanceof AzureFailure) {
-      return e.kind;
-    }
-    const code = this._codeOf(e);
-    const byName = NAMES[code ?? ''] ?? NAMES[this._nameOf(e) ?? ''];
+    const code = this.fieldOf(e, 'code');
+    const name = this.fieldOf(e, 'name');
+    const byName =
+      (typeof code === 'string' ? NAMES[code] : undefined) ??
+      (typeof name === 'string' ? NAMES[name] : undefined);
     if (byName !== undefined) {
       return byName;
     }
-    const status = this._statusOf(e);
-    if (status !== undefined) {
+    const status = this.fieldOf(e, 'statusCode');
+    if (typeof status === 'number') {
       return STATUSES[status];
     }
-    return code !== undefined && NETWORK_CODES.has(code) ? BucketUnavailableError : undefined;
+    return this.isNetworkCode(code) ? BucketUnavailableError : undefined;
   }
 
   /** The pipeline options: `.native(...)`, with `requestTimeoutMs` as the try timeout. */
@@ -448,7 +432,7 @@ export class BucketAzure extends BucketBase<
     return {
       key,
       size: answer.contentLength ?? 0,
-      etag: this._tagOf(answer.etag),
+      etag: this.etagOf(answer.etag),
       lastModified: answer.lastModified ?? new Date(0),
       contentType: answer.contentType ?? 'application/octet-stream',
       ...(answer.contentDisposition === undefined
@@ -457,34 +441,5 @@ export class BucketAzure extends BucketBase<
       ...(answer.cacheControl === undefined ? {} : { cacheControl: answer.cacheControl }),
       metadata: { ...answer.metadata },
     };
-  }
-
-  /** An entity tag without quotes. */
-  private _tagOf(etag: string | undefined): string {
-    return (etag ?? '').replaceAll('"', '');
-  }
-
-  /** The error code of a `RestError` (`BlobNotFound`) or of a socket (`ECONNREFUSED`). */
-  private _codeOf(e: unknown): string | undefined {
-    return typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string'
-      ? e.code
-      : undefined;
-  }
-
-  /** The name of an error. */
-  private _nameOf(e: unknown): string | undefined {
-    return typeof e === 'object' && e !== null && 'name' in e && typeof e.name === 'string'
-      ? e.name
-      : undefined;
-  }
-
-  /** The HTTP status of a `RestError`. */
-  private _statusOf(e: unknown): number | undefined {
-    return typeof e === 'object' &&
-      e !== null &&
-      'statusCode' in e &&
-      typeof e.statusCode === 'number'
-      ? e.statusCode
-      : undefined;
   }
 }

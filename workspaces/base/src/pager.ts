@@ -10,6 +10,11 @@ export interface BucketPager {
    * group of the page, so a group is never split between pages.
    */
   page(items: Iterable<BucketListItem>, request: BucketListRequest): BucketListResult;
+  /**
+   * The group of a key under the delimiter of the request, ending with it (`a/b/` of `a/b/c`
+   * under `/`), or `undefined` when the key has none past the prefix.
+   */
+  groupOf(key: string, request: BucketListRequest): string | undefined;
 }
 
 class BucketPagerImpl implements BucketPager {
@@ -21,7 +26,7 @@ class BucketPagerImpl implements BucketPager {
       if (!item.key.startsWith(request.prefix)) {
         continue;
       }
-      const group = this._groupOf(item.key, request);
+      const group = this.groupOf(item.key, request);
       if (group === undefined) {
         entries.push({ token: item.key, item });
       } else if (!groups.has(group)) {
@@ -42,8 +47,7 @@ class BucketPagerImpl implements BucketPager {
     };
   }
 
-  /** The group of a key under the delimiter, ending with it, or `undefined`. */
-  private _groupOf(key: string, request: BucketListRequest): string | undefined {
+  groupOf(key: string, request: BucketListRequest): string | undefined {
     if (request.delimiter === undefined) {
       return undefined;
     }

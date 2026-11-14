@@ -1,12 +1,15 @@
 {
   "leyyo.bucket.error": {
-    "BucketUnavailableError": "BucketBase {{bucket}} is unavailable ({{op}})",
-    "BucketAuthenticationError": "BucketBase {{bucket}} refused the credentials ({{op}})",
-    "BucketNotFoundError": "BucketBase {{bucket}} does not exist in the storage ({{op}})",
-    "BucketObjectNotFoundError": "BucketBase {{bucket}} has no object of this key ({{op}})",
-    "BucketConflictError": "BucketBase {{bucket}} already has an object of this key ({{op}})",
-    "BucketRangeError": "BucketBase {{bucket}} cannot give this range of the object ({{op}})",
-    "BucketInputError": "BucketBase {{bucket}} refused the {{field}} of the call ({{op}})",
-    "BucketStorageError": "BucketBase {{bucket}} failed ({{op}})"
+    "BucketUnavailableError": "Bucket {{bucket}} is unavailable ({{op}})",
+    "BucketAuthenticationError": "Bucket {{bucket}} refused the credentials or a right ({{op}})",
+    "BucketTimeoutError": "Bucket {{bucket}} did not finish the request in time ({{op}})",
+    "BucketNotFoundError": "Bucket {{bucket}} does not exist in the storage ({{op}})",
+    "BucketObjectNotFoundError": "Bucket {{bucket}} has no object of this key ({{op}})",
+    "BucketConflictError": "Bucket {{bucket}} already has an object of this key ({{op}})",
+    "BucketRangeError": "Bucket {{bucket}} cannot give this range of the object ({{op}})",
+    "BucketInputError": "Bucket {{bucket}} refused the {{field}} of the call ({{op}})",
+    "BucketObjectTooLargeError": "Bucket {{bucket}} has an object larger than {{maxBytes}} bytes to read ({{op}})",
+    "BucketStorageError": "Bucket {{bucket}} failed ({{op}})",
+    "BucketReportedError": "A bucket driver reported {{kind}}"
   }
 }

@@ -69,7 +69,8 @@ The SDK's default CRC32 checksums break several S3-compatible storages, hence "c
 required". A stream is uploaded in parts (`Upload`), bytes in one request. `put` with
 `canOverwrite: false` is atomic (`If-None-Match: *`) where the table says so; elsewhere (Garage
 ignores the header, the others are not known to keep it) it checks the target first, and so does
-`copy` everywhere. Links are presigned URLs.
+`copy` everywhere. Links are presigned URLs; a `put` link signs the `Content-Type`, so an upload of
+another media type is refused.
 
 A driver of its own (a subclass) overrides three protected getters: `preset` (the client options
 the storage needs), `hasConditionalPut` and `needsEndpoint`.
