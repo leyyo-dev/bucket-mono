@@ -31,7 +31,7 @@ Object storage of the Leyyo platform for Node.js: the bucket base and its driver
 is named, set up the same way for every storage, opens at bootstrap and closes at shutdown, and
 is injected into services. Objects are written, read, listed, copied and deleted through one API,
 signed links let a browser read or upload an object directly, and the errors of every library
-come out as the same error classes. All workspaces share one version. The design is in
+come out as the same error classes. Each workspace versions on its own. The design is in
 `docs/design.md`.
 
 | Workspace | Folder                 | Package                   | What it is                                                     |
