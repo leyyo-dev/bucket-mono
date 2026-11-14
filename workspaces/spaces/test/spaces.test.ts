@@ -1,4 +1,4 @@
-import { BUCKET_SPACES_CONFIG, BucketSpaces } from '@leyyo/bucket-spaces';
+import { BUCKET_SPACES_CONFIG, BucketSpaces, BucketSpacesConfig } from '@leyyo/bucket-spaces';
 import { s3VendorSuite } from '../../s3/test/vendor-suite.ts';
 
 // The tests of every vendor on the S3 driver, with what this vendor differs in.
@@ -7,6 +7,7 @@ s3VendorSuite({
   tech: 'spaces',
   driver: BucketSpaces,
   configToken: BUCKET_SPACES_CONFIG,
+  configClass: BucketSpacesConfig,
   prefix: 'BUCKET_SPACES',
   preset: {
     requestChecksumCalculation: 'WHEN_REQUIRED',

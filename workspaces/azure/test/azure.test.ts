@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { config, DeveloperError, envSource } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -16,6 +16,7 @@ import {
   azure,
   BUCKET_AZURE_CONFIG,
   BucketAzure,
+  BucketAzureConfig,
   type BucketAzureNative,
 } from '@leyyo/bucket-azure';
 
@@ -206,5 +207,15 @@ describe('[4.1] config', () => {
     expect(error instanceof DeveloperError ? error.code : undefined).toBe(
       'leyyo.bucket.azure.missing-account',
     );
+  });
+});
+
+describe('[4.2] sealed fields', () => {
+  it('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketAzureConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(['connectionString', 'name', 'prefix', 'shouldCreate', 'url']);
   });
 });

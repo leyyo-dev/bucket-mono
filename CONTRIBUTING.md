@@ -27,6 +27,11 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
   vendor overrides `preset`, `hasConditionalPut` and `needsEndpoint`.
 - No package reads environment variables itself: a driver's config is read only when an
   application configures a bucket with it.
+- The fields of a config class that say where and as whom a bucket connects (the bucket's name and
+  prefix, `shouldCreate`, endpoints, regions, projects, roots, credentials, the link's base URL and
+  secret) are `@Sealed()` (`dsr.9.1`): they never change while running; only the link time, the
+  request timeout and the chunk size stay open. Each driver's test lists its sealed fields (the S3
+  vendors in `s3VendorSuite` [3.2]).
 - There is no `bucket-contracts` and no `bucket-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/bucket-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

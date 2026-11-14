@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { config, DeveloperError, envSource } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -12,7 +12,7 @@ import {
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
-import { BUCKET_S3_CONFIG, BucketS3, type BucketS3Options } from '@leyyo/bucket-s3';
+import { BUCKET_S3_CONFIG, BucketS3, BucketS3Config, type BucketS3Options } from '@leyyo/bucket-s3';
 
 afterAll(() => {
   buckets.$testReset();
@@ -197,5 +197,24 @@ describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
     } finally {
       await bucket.close();
     }
+  });
+});
+
+describe('[4.3] sealed fields', () => {
+  it('[4.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketS3Config, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual([
+      'accessKeyId',
+      'endpoint',
+      'forcePathStyle',
+      'name',
+      'prefix',
+      'region',
+      'secretAccessKey',
+      'shouldCreate',
+    ]);
   });
 });

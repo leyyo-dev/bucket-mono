@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, DeveloperError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -387,5 +387,18 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     } finally {
       await slow.close();
     }
+  });
+});
+
+describe('[5.3] sealed fields', () => {
+  it('[5.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketGridfsConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(expect.arrayContaining(['name', 'prefix', 'shouldCreate']));
+    expect(sealed.filter((f) => ['chunkSizeBytes', 'requestTimeoutMs'].includes(f ?? ''))).toEqual(
+      [],
+    );
   });
 });

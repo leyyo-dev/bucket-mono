@@ -7,6 +7,8 @@ import {
   ConfigLoadError,
   DeveloperError,
   envSource,
+  registry,
+  Sealed,
   sourceHookTool,
   type SourceOpened,
 } from '@leyyo/core';
@@ -653,3 +655,16 @@ describe('[5.6] hooks', () => {
 function hashOf(key: string): string {
   return createHash('sha1').update(key).digest('hex');
 }
+
+describe('[5.7] sealed fields', () => {
+  it('[5.7.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketSftpConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(expect.arrayContaining(['name', 'prefix', 'root', 'shouldCreate']));
+    expect(sealed.filter((f) => ['linkTtlSeconds', 'requestTimeoutMs'].includes(f ?? ''))).toEqual(
+      [],
+    );
+  });
+});

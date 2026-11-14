@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
-import { BUCKET_AWS_CONFIG, BucketAws } from '@leyyo/bucket-aws';
+import { BUCKET_AWS_CONFIG, BucketAws, BucketAwsConfig } from '@leyyo/bucket-aws';
 
 afterEach(() => {
   buckets.$testReset();
@@ -65,5 +65,24 @@ describe('[3.1] config', () => {
       region: 'eu-west-1',
       endpoint: 'http://localstack:4566',
     });
+  });
+});
+
+describe('[3.2] sealed fields', () => {
+  it('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketAwsConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual([
+      'accessKeyId',
+      'endpoint',
+      'forcePathStyle',
+      'name',
+      'prefix',
+      'region',
+      'secretAccessKey',
+      'shouldCreate',
+    ]);
   });
 });

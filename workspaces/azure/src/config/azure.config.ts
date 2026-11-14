@@ -1,7 +1,7 @@
 import type { TokenCredential } from '@azure/identity';
 import type { AnonymousCredential, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 
 /** The FQN of `BucketAzureConfig`, its token in `.configure(...)`. */
 export const BUCKET_AZURE_CONFIG = 'leyyo.bucket.azure.BucketAzureConfig';
@@ -46,7 +46,7 @@ export interface BucketAzureOptions extends BucketAzureConf {
 @Config(BUCKET_AZURE_CONFIG, { prefix: 'BUCKET_AZURE', onDemand: true })
 export class BucketAzureConfig extends BucketCommonConfig implements BucketAzureConf {
   /** `BUCKET_AZURE_CONNECTION_STRING`: the connection string of the account. */
-  @Field('text | undefined') @Secret() connectionString: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() connectionString: string | undefined;
   /** `BUCKET_AZURE_URL`: the blob endpoint, instead of a connection string; it may hold a SAS. */
-  @Field('text | undefined') @Secret() url: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() url: string | undefined;
 }

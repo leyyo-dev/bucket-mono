@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -12,7 +12,7 @@ import {
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
 import type { Storage } from '@google-cloud/storage';
-import { BUCKET_GCS_CONFIG, BucketGcs } from '@leyyo/bucket-gcs';
+import { BUCKET_GCS_CONFIG, BucketGcs, BucketGcsConfig } from '@leyyo/bucket-gcs';
 
 afterAll(() => {
   buckets.$testReset();
@@ -151,5 +151,15 @@ describe('[4.1] config', () => {
       apiEndpoint: 'localhost:4443',
     });
     expect(clientOptionsOf(main)).toMatchObject({ apiEndpoint: 'http://localhost:4443' });
+  });
+});
+
+describe('[4.2] sealed fields', () => {
+  it('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketGcsConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(['apiEndpoint', 'name', 'prefix', 'projectId', 'shouldCreate']);
   });
 });

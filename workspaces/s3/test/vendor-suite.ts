@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, DeveloperError, envSource } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed, type AnyClass } from '@leyyo/core';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
 import type { BucketS3, BucketS3Options } from '@leyyo/bucket-s3';
@@ -19,6 +19,8 @@ export interface S3VendorTarget {
   readonly driver: S3VendorDriver;
   /** The FQN token of the driver's config. */
   readonly configToken: string;
+  /** The driver's config class. */
+  readonly configClass: AnyClass;
   /** The prefix of the driver's keys: `BUCKET_B2`. */
   readonly prefix: string;
   /** What the vendor's preset adds to the client config. */
@@ -35,7 +37,8 @@ function clientConfigOf(bucket: BucketS3): Record<string, unknown> {
 /**
  * The tests every vendor driver on the S3 driver shares, by their ids: the preset [2.1], the
  * shared suite [2.2] when `{prefix}_ENDPOINT` is set (with `_NAME`, `_REGION`, `_ACCESS_KEY_ID`
- * and `_SECRET_ACCESS_KEY`, the Docker catalog's "Env" block of the container), the config [3.1].
+ * and `_SECRET_ACCESS_KEY`, the Docker catalog's "Env" block of the container), the config [3.1],
+ * the sealed fields [3.2].
  */
 export function s3VendorSuite(target: S3VendorTarget): void {
   const { driver, prefix } = target;
@@ -108,6 +111,25 @@ export function s3VendorSuite(target: S3VendorTarget): void {
         name: 'avatars',
         endpoint: 'http://other:9000',
       });
+    });
+  });
+
+  describe('[3.2] sealed fields', () => {
+    it('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+      const sealed = registry
+        .decoratorsOf(target.configClass, { def: registry.get(Sealed) })
+        .map((e) => e.member)
+        .sort();
+      expect(sealed).toEqual([
+        'accessKeyId',
+        'endpoint',
+        'forcePathStyle',
+        'name',
+        'prefix',
+        'region',
+        'secretAccessKey',
+        'shouldCreate',
+      ]);
     });
   });
 }

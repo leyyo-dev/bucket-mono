@@ -1,6 +1,6 @@
 import { BucketCommonConfig } from '@leyyo/bucket';
 import type { BucketS3Options } from '@leyyo/bucket-s3';
-import { Alias, Config, Field, Secret } from '@leyyo/core';
+import { Alias, Config, Field, Sealed, Secret } from '@leyyo/core';
 
 /** The FQN of `BucketAwsConfig`, its token in `.configure(...)`. */
 export const BUCKET_AWS_CONFIG = 'leyyo.bucket.aws.BucketAwsConfig';
@@ -20,14 +20,14 @@ export type BucketAwsOptions = BucketS3Options;
 @Config(BUCKET_AWS_CONFIG, { prefix: 'BUCKET_AWS', onDemand: true })
 export class BucketAwsConfig extends BucketCommonConfig implements BucketAwsOptions {
   /** `BUCKET_AWS_ENDPOINT`, else `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL`: another endpoint. */
-  @Field('text | undefined') @Alias('AWS_ENDPOINT_URL_S3', 'AWS_ENDPOINT_URL') endpoint:
+  @Field('text | undefined') @Alias('AWS_ENDPOINT_URL_S3', 'AWS_ENDPOINT_URL') @Sealed() endpoint:
     string | undefined;
   /** `BUCKET_AWS_REGION`, else `AWS_REGION`: the region. */
-  @Field('text | undefined') @Alias('AWS_REGION') region: string | undefined;
+  @Field('text | undefined') @Alias('AWS_REGION') @Sealed() region: string | undefined;
   /** `BUCKET_AWS_ACCESS_KEY_ID`: the access key; the SDK's default chain without it. */
-  @Field('text | undefined') accessKeyId: string | undefined;
+  @Field('text | undefined') @Sealed() accessKeyId: string | undefined;
   /** `BUCKET_AWS_SECRET_ACCESS_KEY`: the secret of the access key. */
-  @Field('text | undefined') @Secret() secretAccessKey: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() secretAccessKey: string | undefined;
   /** `BUCKET_AWS_FORCE_PATH_STYLE`: path-style addresses; virtual-host style when missing. */
-  @Field('boolean | undefined') forcePathStyle: boolean | undefined;
+  @Field('boolean | undefined') @Sealed() forcePathStyle: boolean | undefined;
 }

@@ -1,5 +1,5 @@
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 
 /** The FQN of `BucketS3Config`, its token in `.configure(...)`. */
 export const BUCKET_S3_CONFIG = 'leyyo.bucket.s3.BucketS3Config';
@@ -34,15 +34,15 @@ export interface BucketS3Options extends BucketOptions {
  */
 export class BucketS3CommonConfig extends BucketCommonConfig implements BucketS3Options {
   /** The address of the S3 API. */
-  @Field('text | undefined') endpoint: string | undefined;
+  @Field('text | undefined') @Sealed() endpoint: string | undefined;
   /** The region; the vendor's default when missing. */
-  @Field('text | undefined') region: string | undefined;
+  @Field('text | undefined') @Sealed() region: string | undefined;
   /** The access key; the SDK's default chain without it. */
-  @Field('text | undefined') accessKeyId: string | undefined;
+  @Field('text | undefined') @Sealed() accessKeyId: string | undefined;
   /** The secret of the access key. */
-  @Field('text | undefined') @Secret() secretAccessKey: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() secretAccessKey: string | undefined;
   /** Path-style addresses; the vendor's default when missing. */
-  @Field('boolean | undefined') forcePathStyle: boolean | undefined;
+  @Field('boolean | undefined') @Sealed() forcePathStyle: boolean | undefined;
 }
 
 /**

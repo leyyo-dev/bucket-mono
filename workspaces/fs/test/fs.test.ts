@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { config, DeveloperError, envSource } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketInputError,
@@ -19,10 +19,11 @@ import {
   BUCKET_FS_CONFIG,
   BucketFs,
   BucketFsConfig,
-  bucketFsLocalFiles,
-  BucketFsSetup,
   type BucketFsFiles,
+  BucketFsLinkConfig,
+  bucketFsLocalFiles,
   type BucketFsOptions,
+  BucketFsSetup,
 } from '@leyyo/bucket-fs';
 
 const root = await mkdtemp(join(tmpdir(), 'leyyo-bucket-fs-'));
@@ -420,5 +421,25 @@ describe('[2.5] request time', () => {
     expect(new TextDecoder().decode(await bucket.read('slow.txt'))).toBe('xxxx');
     await bucket.delete('slow.txt');
     await bucket.close();
+  });
+});
+
+describe('[2.6] sealed fields', () => {
+  it('[2.6.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketFsConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(['name', 'prefix', 'requireMount', 'root', 'shouldCreate']);
+  });
+});
+
+describe('[2.7] sealed fields', () => {
+  it('[2.7.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(BucketFsLinkConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(['baseUrl', 'secret']);
   });
 });

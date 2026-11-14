@@ -1,5 +1,5 @@
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 
 /** The FQN of `BucketFsConfig`, its token in `.configure(...)`. */
 export const BUCKET_FS_CONFIG = 'leyyo.bucket.fs.BucketFsConfig';
@@ -40,9 +40,9 @@ export interface BucketFsOptions extends BucketOptions {
 /** The link part of the config (`<PREFIX>_LINK_BASE_URL`, `_LINK_SECRET`). */
 export class BucketFsLinkConfig implements BucketFsLinkOptions {
   /** The address of the application's route that serves the bucket; no links without it. */
-  @Field('text | undefined') baseUrl: string | undefined;
+  @Field('text | undefined') @Sealed() baseUrl: string | undefined;
   /** The secret of the HMAC signature, at least 32 characters. */
-  @Field('text | undefined') @Secret() secret: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() secret: string | undefined;
 }
 
 /**
@@ -54,9 +54,9 @@ export class BucketFsLinkConfig implements BucketFsLinkOptions {
 @Config(BUCKET_FS_CONFIG, { prefix: 'BUCKET_FS', onDemand: true })
 export class BucketFsConfig extends BucketCommonConfig implements BucketFsOptions {
   /** The folder that holds the buckets; never created by the driver. */
-  @Field('text') root!: string;
+  @Field('text') @Sealed() root!: string;
   /** Whether the root must be a mount point; `false` when missing. */
-  @Field('boolean | undefined') requireMount: boolean | undefined;
+  @Field('boolean | undefined') @Sealed() requireMount: boolean | undefined;
   /** Signed links. */
   @Field(BucketFsLinkConfig) link!: BucketFsLinkConfig;
 }

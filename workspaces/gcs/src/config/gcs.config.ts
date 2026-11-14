@@ -1,5 +1,5 @@
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
-import { Alias, Config, Field } from '@leyyo/core';
+import { Alias, Config, Field, Sealed } from '@leyyo/core';
 
 /** The FQN of `BucketGcsConfig`, its token in `.configure(...)`. */
 export const BUCKET_GCS_CONFIG = 'leyyo.bucket.gcs.BucketGcsConfig';
@@ -31,7 +31,8 @@ export interface BucketGcsOptions extends BucketOptions {
 @Config(BUCKET_GCS_CONFIG, { prefix: 'BUCKET_GCS', onDemand: true })
 export class BucketGcsConfig extends BucketCommonConfig implements BucketGcsOptions {
   /** `BUCKET_GCS_PROJECT_ID`, else `GOOGLE_CLOUD_PROJECT`: the Google Cloud project. */
-  @Field('text | undefined') @Alias('GOOGLE_CLOUD_PROJECT') projectId: string | undefined;
+  @Field('text | undefined') @Alias('GOOGLE_CLOUD_PROJECT') @Sealed() projectId: string | undefined;
   /** `BUCKET_GCS_API_ENDPOINT`, else `STORAGE_EMULATOR_HOST`: another endpoint. */
-  @Field('text | undefined') @Alias('STORAGE_EMULATOR_HOST') apiEndpoint: string | undefined;
+  @Field('text | undefined') @Alias('STORAGE_EMULATOR_HOST') @Sealed() apiEndpoint:
+    string | undefined;
 }

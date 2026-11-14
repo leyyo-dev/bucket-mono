@@ -1,4 +1,8 @@
-import { BUCKET_SEAWEEDFS_CONFIG, BucketSeaweedfs } from '@leyyo/bucket-seaweedfs';
+import {
+  BUCKET_SEAWEEDFS_CONFIG,
+  BucketSeaweedfs,
+  BucketSeaweedfsConfig,
+} from '@leyyo/bucket-seaweedfs';
 import { s3VendorSuite } from '../../s3/test/vendor-suite.ts';
 
 // The tests of every vendor on the S3 driver, with what this vendor differs in.
@@ -7,6 +11,7 @@ s3VendorSuite({
   tech: 'seaweedfs',
   driver: BucketSeaweedfs,
   configToken: BUCKET_SEAWEEDFS_CONFIG,
+  configClass: BucketSeaweedfsConfig,
   prefix: 'BUCKET_SEAWEEDFS',
   preset: {
     forcePathStyle: true,
