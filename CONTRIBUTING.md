@@ -101,6 +101,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `BUCKET_AZURE_CONNECTION_STRING`, `_NAME`                                                                                                        | `my-azurite`      |
   | `BUCKET_GRIDFS_URL`, `_DATABASE` (the keys but the URL and the password fall back to `DOCUMENT_MONGODB_*`)                                       | `my-mongo`        |
   | `BUCKET_SFTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_HOST_FINGERPRINT`, `_ROOT`, `_NAME` (the keys but the secrets fall back to `LEGACY_SFTP_*`) | `my-openssh`      |
+- The contract of every data source area (pool, setup, host, attach guard, optional connections,
+  health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in
+  `workspaces/base/test/contract.test.ts`, through the fake bucket; the guard tests of every
+  package are `guardSuite(...)`. Config sources, thrown errors, waits and the keys of a server
+  suite come from `testTool` of `@leyyo/core/testing`, temporary folders from `tempFolder` of
+  `@leyyo/test`.
 - The suite works under a prefix of its own and deletes what it wrote, so a shared bucket is fine.
   It creates the bucket when it is missing.
 - The link tests need something that answers a link: the file system test answers it like an
@@ -118,6 +124,4 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 ## Before committing
 
-`npm run check` must pass. Every commit raises the version, the same in every workspace:
-`leyyo commit "<message>"` raises the build number when needed. The pre-commit hook
-(`leyyo guard`) refuses a commit whose version is not greater than the one in `HEAD`.
+`npm run check` must pass. Packages version on their own: every commit raises the version of each package it changes and leaves the others as they are. Stage the files (`git add`), then `leyyo commit "<message>"` raises the build number of the changed packages when needed (`leyyo bump minor -w <workspace>` and the like for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit that leaves a changed package at its version in `HEAD` or moves the version of a package that did not change.

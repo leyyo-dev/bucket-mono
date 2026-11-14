@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
+import { testKit } from '@leyyo/test';
+import { vitestKit } from '@leyyo/test/vitest';
 import {
   BucketAuthenticationError,
   BucketInputError,
@@ -26,22 +28,15 @@ import {
   BucketFsSetup,
 } from '@leyyo/bucket-fs';
 
-const root = await mkdtemp(join(tmpdir(), 'leyyo-bucket-fs-'));
+const folder = testKit.tempFolder({});
+const root = folder.path;
 const secret = 'a-test-secret-of-at-least-32-characters';
 let main: BucketFs | undefined;
 
-afterAll(async () => {
+afterAll(() => {
   buckets.$testReset();
-  await rm(root, { recursive: true, force: true });
+  folder.remove();
 });
-
-/** The error a promise rejects with, or `undefined`. */
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  return promise.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-}
 
 /** The local file operations with another `stat`. */
 function withStat(statOf: BucketFsFiles['stat']): BucketFsFiles {
@@ -111,7 +106,7 @@ describe('[2.1] root', () => {
     const bucket = BucketFs.create('missing')
       .configure({ name: 'files', root: missing, shouldCreate: true })
       .attach();
-    expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
+    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
     expect(await stat(missing).catch(() => undefined)).toBeUndefined();
   });
 
@@ -121,7 +116,7 @@ describe('[2.1] root', () => {
     const bucket = BucketFs.create('file-root')
       .configure({ name: 'files', root: file, shouldCreate: true })
       .attach();
-    expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
+    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
   });
 
   it('[2.1.3] a root that is not writable fails the start', async () => {
@@ -132,7 +127,9 @@ describe('[2.1] root', () => {
       const bucket = BucketFs.create('locked')
         .configure({ name: 'files', root: locked, shouldCreate: true })
         .attach();
-      expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketAuthenticationError);
+      expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(
+        BucketAuthenticationError,
+      );
     } finally {
       await chmod(locked, 0o755);
     }
@@ -140,7 +137,7 @@ describe('[2.1] root', () => {
 
   it('[2.1.4] without shouldCreate a missing bucket folder fails the start', async () => {
     const bucket = BucketFs.create('no-bucket').configure({ name: 'nothing', root }).attach();
-    expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
+    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
     expect(await stat(join(root, 'nothing')).catch(() => undefined)).toBeUndefined();
   });
 
@@ -148,7 +145,7 @@ describe('[2.1] root', () => {
     const bucket = BucketFs.create('unmounted')
       .configure({ name: 'files', root, requireMount: true, shouldCreate: true })
       .attach();
-    expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketUnavailableError);
+    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketUnavailableError);
   });
 
   it('[2.1.6] requireMount takes a root on another device than its parent', async () => {
@@ -175,24 +172,20 @@ describe('[2.1] root', () => {
       .attach();
     await bucket.connect();
     isHung = true;
-    expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketTimeoutError);
+    expect(await testTool.rejectionOf(bucket.ping())).toBeInstanceOf(BucketTimeoutError);
     await bucket.close();
   });
 
   it('[2.1.8] the checks leave only .leyyo-tmp and the bucket folders in the root', async () => {
-    const own = await mkdtemp(join(tmpdir(), 'leyyo-bucket-fs-own-'));
-    try {
-      const bucket = BucketFs.create('own')
-        .configure({ name: 'files', root: own, shouldCreate: true })
-        .attach();
-      await bucket.connect();
-      await bucket.ping();
-      expect((await readdir(own)).sort()).toEqual(['.leyyo-meta', '.leyyo-tmp', 'files']);
-      expect(await readdir(join(own, '.leyyo-tmp'))).toEqual([]);
-      await bucket.close();
-    } finally {
-      await rm(own, { recursive: true, force: true });
-    }
+    const own = vitestKit.tempFolder({}).path;
+    const bucket = BucketFs.create('own')
+      .configure({ name: 'files', root: own, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await bucket.ping();
+    expect((await readdir(own)).sort()).toEqual(['.leyyo-meta', '.leyyo-tmp', 'files']);
+    expect(await readdir(join(own, '.leyyo-tmp'))).toEqual([]);
+    await bucket.close();
   });
 });
 
@@ -256,7 +249,9 @@ describe('[2.2] layout', () => {
     await other.connect();
     await other.put('secret.txt', 'x');
     for (const prefix of ['../globex/', '../../tenants/globex/', '../']) {
-      expect(await rejectionOf(bucket.list({ prefix })), prefix).toBeInstanceOf(BucketInputError);
+      expect(await testTool.rejectionOf(bucket.list({ prefix })), prefix).toBeInstanceOf(
+        BucketInputError,
+      );
     }
     expect((await bucket.list()).items).toEqual([]);
     await other.delete('secret.txt');
@@ -340,7 +335,7 @@ describe('[2.4] links', () => {
 
   it('[2.4.4] a relative link.baseUrl stops the start', async () => {
     const bucket = linked('relative', 'relative', '/files');
-    const error = await rejectionOf(bucket.connect());
+    const error = await testTool.rejectionOf(bucket.connect());
     expect(error).toBeInstanceOf(DeveloperError);
     expect((error as DeveloperError).params).toMatchObject({ option: 'link.baseUrl' });
   });
@@ -397,7 +392,7 @@ describe('[2.5] request time', () => {
       () => bucket.copy('a.txt', 'c.txt'),
       () => bucket.delete('a.txt'),
     ]) {
-      expect(await rejectionOf(call())).toBeInstanceOf(BucketTimeoutError);
+      expect(await testTool.rejectionOf(call())).toBeInstanceOf(BucketTimeoutError);
     }
     isHung = false;
     await bucket.delete('a.txt');
@@ -412,7 +407,7 @@ describe('[2.5] request time', () => {
     const slow = Readable.from(
       (async function* () {
         for (let index = 0; index < 4; index++) {
-          await new Promise((resolve) => setTimeout(resolve, 40));
+          await testTool.settle(40);
           yield Buffer.from('x');
         }
       })(),

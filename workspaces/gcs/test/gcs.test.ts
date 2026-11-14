@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -89,17 +90,17 @@ describe('[2.2] errors', () => {
 // The suite runs when BUCKET_GCS_API_ENDPOINT is set, with _PROJECT_ID and _NAME (locally
 // fake-gcs-server, my-fake-gcs: http://localhost:4443, bucket leyyo-test); skipped otherwise.
 // Links need a service account key, so they run only with GOOGLE_APPLICATION_CREDENTIALS.
-const env = (key: string): string | undefined => process.env[`BUCKET_GCS_${key}`];
-const apiEndpoint = env('API_ENDPOINT');
+const env = testTool.envOf('BUCKET_GCS');
+const apiEndpoint = env['apiEndpoint'];
 describe.skipIf(apiEndpoint === undefined)('[3] suite', () => {
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketGcs.create(name)
         .configure({
-          name: env('NAME') ?? 'leyyo-test',
+          name: env['name'] ?? 'leyyo-test',
           prefix,
           shouldCreate: true,
-          projectId: env('PROJECT_ID') ?? 'leyyo-test',
+          projectId: env['projectId'] ?? 'leyyo-test',
           apiEndpoint,
         })
         .attach(),

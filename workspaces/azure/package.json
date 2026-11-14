@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-azure",
-  "version": "4.1.18",
+  "version": "4.1.19",
   "description": "The Azure Blob Storage driver of the Leyyo bucket base, on @azure/storage-blob",
   "keywords": [
     "leyyo",
@@ -61,8 +61,9 @@
     "@leyyo/bucket": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.188",
-    "@leyyo/bucket": "*"
+    "@leyyo/core": "^4.1.221",
+    "@leyyo/bucket": "*",
+    "@leyyo/test": "^0.1.10"
   },
   "dependencies": {
     "@azure/storage-blob": "^12.34.0",

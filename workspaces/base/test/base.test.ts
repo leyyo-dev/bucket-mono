@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DeveloperError, Injectable } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -20,24 +21,6 @@ import {
 import { BucketMemory } from '@leyyo/bucket/testing';
 import { FakeBucket, fakeLibraryError, OtherBucket } from './fake.ts';
 
-/** The key of a developer error, or `undefined` for anything else. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
-/** What a promise rejects with. */
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  return promise.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-}
-
 const OPTIONS = { name: 'files' };
 
 afterEach(() => {
@@ -45,52 +28,20 @@ afterEach(() => {
 });
 
 describe('[3.1] pool', () => {
-  it('[3.1.1] finds an attached bucket by its name, `main` without one', () => {
-    const avatars = FakeBucket.create('avatars').configure(OPTIONS).attach();
-    const unnamed = FakeBucket.create().configure(OPTIONS).attach();
-    expect(unnamed.name).toBe('main');
-    expect(buckets.get('avatars')).toBe(avatars);
-    expect(buckets.get()).toBe(unnamed);
-    expect(buckets.find('other')).toBeUndefined();
-    expect(buckets.list()).toEqual([avatars, unnamed]);
-  });
-
-  it('[3.1.2] get throws for a missing name', () => {
-    expect(codeOf(() => buckets.get('other'))).toBe('leyyo.bucket.not-found');
-  });
-
   it('[3.1.3] gets a bucket typed by its class, and checks the class', () => {
     const avatars = FakeBucket.create('avatars').configure(OPTIONS).attach();
     expect(buckets.get(FakeBucket, 'avatars')).toBe(avatars);
-    expect(codeOf(() => buckets.get(OtherBucket, 'avatars'))).toBe('leyyo.bucket.wrong-class');
-  });
-
-  it('[3.1.4] refuses a second bucket of the same name', () => {
-    FakeBucket.create('avatars').configure(OPTIONS).attach();
-    expect(codeOf(() => FakeBucket.create('avatars').configure(OPTIONS).attach())).toBe(
-      'leyyo.bucket.duplicate-name',
+    expect(testTool.codeOf(() => buckets.get(OtherBucket, 'avatars'))).toBe(
+      'leyyo.bucket.wrong-class',
     );
   });
 });
 
 describe('[3.2] setup', () => {
-  it('[3.2.1] a setup is attached once', () => {
-    const setup = FakeBucket.create('a').configure(OPTIONS);
-    setup.attach();
-    expect(codeOf(() => setup.attach())).toBe('leyyo.bucket.attached');
-  });
-
   it('[3.2.2] .configure() is called once', () => {
-    expect(codeOf(() => FakeBucket.create('a').configure(OPTIONS).configure(OPTIONS))).toBe(
-      'leyyo.bucket.repeated-option',
-    );
-    expect(codeOf(() => FakeBucket.create('b').attach())).toBe('leyyo.bucket.missing-options');
-  });
-
-  it('[3.2.3] a name is kebab-case', () => {
-    expect(codeOf(() => FakeBucket.create('Main').configure(OPTIONS).attach())).toBe(
-      'leyyo.bucket.invalid-name',
-    );
+    expect(
+      testTool.codeOf(() => FakeBucket.create('a').configure(OPTIONS).configure(OPTIONS)),
+    ).toBe('leyyo.bucket.repeated-option');
   });
 
   it('[3.2.4] wrong options stop the connection at bootstrap', async () => {
@@ -103,7 +54,7 @@ describe('[3.2] setup', () => {
       { name: 'files', requestTimeoutMs: -1 },
     ]) {
       const bucket = FakeBucket.create().configure(options).attach();
-      const error = await rejectionOf(bucket.connect());
+      const error = await testTool.rejectionOf(bucket.connect());
       expect(error instanceof DeveloperError ? error.code : undefined).toBe(
         'leyyo.bucket.invalid-options',
       );
@@ -120,25 +71,10 @@ describe('[3.2] setup', () => {
 });
 
 describe('[3.3] host', () => {
-  it('[3.3.1] opens every bucket at bootstrap and closes them at shutdown', async () => {
-    const one = FakeBucket.create('one').configure(OPTIONS).attach();
-    const two = FakeBucket.create('two').configure(OPTIONS).attach();
-    const host = new BucketHost();
-    await host.connect();
-    expect([one.isConnected, two.isConnected]).toEqual([true, true]);
-    await host.close();
-    expect([one.isConnected, two.isConnected]).toEqual([false, false]);
-  });
-
-  it('[3.3.2] a setup left without attach() and its options stops the bootstrap', async () => {
-    FakeBucket.create('lost');
-    await expect(new BucketHost().connect()).rejects.toThrow(DeveloperError);
-  });
-
   it('[3.3.3] a missing bucket stops the bootstrap with a mapped error', async () => {
     const bucket = FakeBucket.create('broken').configure(OPTIONS).attach();
     bucket.failCheck = fakeLibraryError('missing-bucket', 'NoSuchBucket');
-    const error = await rejectionOf(new BucketHost().connect());
+    const error = await testTool.rejectionOf(new BucketHost().connect());
     expect(error).toBeInstanceOf(BucketNotFoundError);
     expect((error as BucketNotFoundError).params).toMatchObject({
       bucket: 'broken',
@@ -166,7 +102,7 @@ describe('[3.4] operations and errors', () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await expect(bucket.put('a', 'x')).rejects.toThrow(BucketUnavailableError);
     await expect(bucket.ping()).rejects.toThrow(BucketUnavailableError);
-    expect(codeOf(() => bucket.native)).toBe('leyyo.bucket.not-open');
+    expect(testTool.codeOf(() => bucket.native)).toBe('leyyo.bucket.not-open');
   });
 
   it('[3.4.3] maps the errors of the library, the original as the cause', async () => {
@@ -174,7 +110,7 @@ describe('[3.4] operations and errors', () => {
     await bucket.connect();
     const original = fakeLibraryError('auth', 'SignatureDoesNotMatch');
     bucket.failWrite = original;
-    const error = await rejectionOf(bucket.put('a.txt', 'x'));
+    const error = await testTool.rejectionOf(bucket.put('a.txt', 'x'));
     expect(error).toBeInstanceOf(BucketAuthenticationError);
     expect((error as BucketAuthenticationError).params).toMatchObject({
       bucket: 'main',
@@ -209,7 +145,7 @@ describe('[3.4] operations and errors', () => {
       [bucket.put('k'.repeat(1025), 'x'), 'key'],
     ];
     for (const [promise, field] of cases) {
-      const error = await rejectionOf(promise);
+      const error = await testTool.rejectionOf(promise);
       expect(error, field).toBeInstanceOf(BucketInputError);
       expect((error as BucketInputError).params['field']).toBe(field);
     }
@@ -219,7 +155,7 @@ describe('[3.4] operations and errors', () => {
     const { Readable } = await import('node:stream');
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
-    const error = await rejectionOf(
+    const error = await testTool.rejectionOf(
       bucket.put('a.txt', Readable.from(['x']), { canOverwrite: false }),
     );
     expect((error as DeveloperError).code).toBe('leyyo.bucket.stream-create-only');
@@ -248,7 +184,7 @@ describe('[3.4] operations and errors', () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     for (const prefix of ['..', '../', 'a/../', 'a/..', './a', 'a/./b']) {
-      const error = await rejectionOf(bucket.list({ prefix }));
+      const error = await testTool.rejectionOf(bucket.list({ prefix }));
       expect(error, prefix).toBeInstanceOf(BucketInputError);
       expect((error as BucketInputError).params).toMatchObject({
         field: 'prefix',
@@ -264,12 +200,14 @@ describe('[3.4] operations and errors', () => {
     await bucket.connect();
     await bucket.put('a.txt', 'abcdef');
     expect(new TextDecoder().decode(await bucket.read('a.txt', { maxBytes: 6 }))).toBe('abcdef');
-    const error = await rejectionOf(bucket.read('a.txt', { maxBytes: 5 }));
+    const error = await testTool.rejectionOf(bucket.read('a.txt', { maxBytes: 5 }));
     expect(error).toBeInstanceOf(BucketObjectTooLargeError);
     expect((error as BucketObjectTooLargeError).params).toMatchObject({ maxBytes: 5 });
     await bucket.put('big.bin', new Uint8Array(64 * 1024 * 1024 + 1));
-    expect(await rejectionOf(bucket.read('big.bin'))).toBeInstanceOf(BucketObjectTooLargeError);
-    const wrong = await rejectionOf(bucket.read('a.txt', { maxBytes: 0 }));
+    expect(await testTool.rejectionOf(bucket.read('big.bin'))).toBeInstanceOf(
+      BucketObjectTooLargeError,
+    );
+    const wrong = await testTool.rejectionOf(bucket.read('a.txt', { maxBytes: 0 }));
     expect((wrong as BucketInputError).params['field']).toBe('maxBytes');
   });
 
@@ -317,7 +255,7 @@ describe('[3.5] injection', () => {
     expect(service.main).toBe(main);
     expect(service.avatars).toBe(avatars);
     expect(service.typed).toBe(avatars);
-    expect(codeOf(() => service.wrong)).toBe('leyyo.bucket.wrong-class');
+    expect(testTool.codeOf(() => service.wrong)).toBe('leyyo.bucket.wrong-class');
   });
 });
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, DeveloperError, envSource, registry, Sealed, type AnyClass } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
 import type { BucketS3, BucketS3Options } from '@leyyo/bucket-s3';
@@ -56,30 +57,27 @@ export function s3VendorSuite(target: S3VendorTarget): void {
       expect(bucket.tech).toBe(target.tech);
       expect(clientConfigOf(bucket)).toMatchObject({ ...target.preset, region: 'eu-1' });
       const none = driver.create('none').configure({ name: 'x' }).attach();
-      const error = await none.connect().then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      const error = await testTool.rejectionOf(none.connect());
       expect(error instanceof DeveloperError ? error.code : undefined).toBe(
         'leyyo.bucket.invalid-options',
       );
     });
   });
 
-  const env = (key: string): string | undefined => process.env[`${prefix}_${key}`];
-  describe.skipIf(env('ENDPOINT') === undefined)('[2.2] suite', () => {
+  const env = testTool.envOf(prefix);
+  describe.skipIf(env['endpoint'] === undefined)('[2.2] suite', () => {
     bucketSuite(22, {
       attach: (name, objectPrefix) =>
         driver
           .create(name)
           .configure({
-            name: env('NAME') ?? 'leyyo-test',
+            name: env['name'] ?? 'leyyo-test',
             prefix: objectPrefix,
             shouldCreate: true,
-            endpoint: env('ENDPOINT'),
-            region: env('REGION'),
-            accessKeyId: env('ACCESS_KEY_ID'),
-            secretAccessKey: env('SECRET_ACCESS_KEY'),
+            endpoint: env['endpoint'],
+            region: env['region'],
+            accessKeyId: env['accessKeyId'],
+            secretAccessKey: env['secretAccessKey'],
           })
           .attach(),
       fetchLink: fetch,

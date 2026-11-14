@@ -13,9 +13,6 @@ import { buckets, type BucketPoolImpl } from './pool.ts';
 // The pool with the methods the package uses itself.
 const bucketPool = buckets as BucketPoolImpl;
 
-// Names of the health checks registered so far; a check is registered once per process.
-const checked = new Set<string>();
-
 /**
  * Puts the buckets into the lifecycle: they open at bootstrap and close at shutdown.
  * When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
@@ -65,14 +62,14 @@ export class BucketHost {
     bucketMetrics.attach(infra.metrics);
     for (const connection of bucketPool.list()) {
       const name = `bucket-${connection.name}`;
-      if (!checked.has(name)) {
+      if (!bucketPool.checked.has(name)) {
         infra.health.register({
           name,
           critical: false,
           ...this._connectionOf(connection.name),
           check: () => connection.ping(),
         });
-        checked.add(name);
+        bucketPool.checked.add(name);
       }
     }
   }

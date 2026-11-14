@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config, ConfigLoadError, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -27,14 +28,6 @@ afterAll(() => {
   documents.$testReset();
 });
 
-/** The rejection of a promise, or `undefined` when it resolves. */
-async function rejectionOf(work: Promise<unknown>): Promise<unknown> {
-  return work.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-}
-
 /** An error of the MongoDB server with its code. */
 function serverError(code: number): Error {
   return new mongodb.MongoServerError({ code, errmsg: `code ${String(code)}` });
@@ -59,7 +52,7 @@ describe('[2.1] setup', () => {
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
     expect(bucket.hasLinks).toBe(false);
-    const error = await rejectionOf(bucket.signUrl('a.txt'));
+    const error = await testTool.rejectionOf(bucket.signUrl('a.txt'));
     expect(error).toBeInstanceOf(DeveloperError);
     expect(error).toMatchObject({ code: 'leyyo.bucket.no-links', params: { tech: 'gridfs' } });
   });
@@ -76,7 +69,7 @@ describe('[2.1] setup', () => {
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .native({ serverSelectionTimeoutMS: 300, connectTimeoutMS: 300 })
       .attach();
-    const error = await rejectionOf(bucket.connect());
+    const error = await testTool.rejectionOf(bucket.connect());
     expect(error).toBeInstanceOf(BucketUnavailableError);
     expect(error).toMatchObject({ params: { bucket: 'unreachable', op: 'connect' } });
     expect(bucket.isConnected).toBe(false);
@@ -114,10 +107,10 @@ describe('[2.2] errors', () => {
 
 // The suite runs when BUCKET_GRIDFS_URL is set, with _DATABASE (locally my-mongo:
 // mongodb://127.0.0.1:27017/?directConnection=true, database leyyo_test); skipped otherwise.
-const env = (key: string): string | undefined => process.env[`BUCKET_GRIDFS_${key}`];
-const url = env('URL');
-const database = env('DATABASE') ?? 'leyyo_test';
-const bucketName = env('NAME') ?? 'leyyo_test';
+const env = testTool.envOf('BUCKET_GRIDFS');
+const url = env['url'];
+const database = env['database'] ?? 'leyyo_test';
+const bucketName = env['name'] ?? 'leyyo_test';
 
 /** The options of a bucket on the test server. */
 function serverOf(extra: Partial<BucketGridfsOptions> = {}): BucketGridfsOptions {
@@ -253,7 +246,7 @@ describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
       .configure({ url: url ?? '', database })
       .attach();
     const bucket = BucketGridfs.create('ambiguous').configure(serverOf()).attach();
-    const error = await rejectionOf(bucket.connect());
+    const error = await testTool.rejectionOf(bucket.connect());
     expect(error).toBeInstanceOf(DeveloperError);
     expect(error).toMatchObject({
       code: 'leyyo.bucket.ambiguous-share',
@@ -368,7 +361,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
       const body = Readable.from(
         (async function* () {
           for (let index = 0; index < 3; index++) {
-            await new Promise((resolve) => setTimeout(resolve, 60));
+            await testTool.settle(60);
             yield Buffer.from(content.subarray(index * 51_200, (index + 1) * 51_200));
           }
         })(),
@@ -378,7 +371,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
       const chunks: Buffer[] = [];
       for await (const chunk of object.body as AsyncIterable<Buffer>) {
         if (chunks.length === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 200));
+          await testTool.settle(200);
         }
         chunks.push(chunk);
       }

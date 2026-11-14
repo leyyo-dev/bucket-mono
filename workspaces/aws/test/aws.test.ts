@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
 import { BUCKET_AWS_CONFIG, BucketAws, BucketAwsConfig } from '@leyyo/bucket-aws';
@@ -27,18 +28,18 @@ describe('[2.1] setup', () => {
 
 // The suite runs when BUCKET_AWS_NAME is set (a bucket the credentials of the environment may
 // create objects in), with _REGION and the access key of the SDK's chain; skipped otherwise.
-const env = (key: string): string | undefined => process.env[`BUCKET_AWS_${key}`];
-describe.skipIf(env('NAME') === undefined)('[2.2] suite', () => {
+const env = testTool.envOf('BUCKET_AWS');
+describe.skipIf(env['name'] === undefined)('[2.2] suite', () => {
   bucketSuite(22, {
     attach: (name, prefix) =>
       BucketAws.create(name)
         .configure({
-          name: env('NAME') ?? '',
+          name: env['name'] ?? '',
           prefix,
-          region: env('REGION'),
-          endpoint: env('ENDPOINT'),
-          accessKeyId: env('ACCESS_KEY_ID'),
-          secretAccessKey: env('SECRET_ACCESS_KEY'),
+          region: env['region'],
+          endpoint: env['endpoint'],
+          accessKeyId: env['accessKeyId'],
+          secretAccessKey: env['secretAccessKey'],
         })
         .attach(),
     fetchLink: fetch,

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -24,24 +25,6 @@ afterAll(() => {
   buckets.$testReset();
 });
 
-/** The key of a developer error, or `undefined` for anything else. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
-/** The error a promise rejects with, or `undefined`. */
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  return promise.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-}
-
 /** The pipeline options a bucket gives its client when it opens. */
 function pipelineOf(bucket: BucketAzure): BucketAzureNative {
   return (bucket as unknown as { _pipelineOf(): BucketAzureNative })._pipelineOf();
@@ -65,9 +48,11 @@ const URL_ONLY = { name: 'x', url: 'https://account.blob.core.windows.net' };
 
 describe('[2.1] setup', () => {
   it('[2.1.1] .configure() is required, and a connection string or a url at open', async () => {
-    expect(codeOf(() => BucketAzure.create('a').attach())).toBe('leyyo.bucket.missing-options');
+    expect(testTool.codeOf(() => BucketAzure.create('a').attach())).toBe(
+      'leyyo.bucket.missing-options',
+    );
     const bucket = BucketAzure.create('b').configure({ name: 'x' }).attach();
-    const error = await rejectionOf(bucket.connect());
+    const error = await testTool.rejectionOf(bucket.connect());
     expect(error instanceof DeveloperError ? error.code : undefined).toBe(
       'leyyo.bucket.azure.missing-account',
     );
@@ -143,14 +128,14 @@ describe('[2.2] errors', () => {
 
 // The suite runs when BUCKET_AZURE_CONNECTION_STRING is set, with _NAME (locally Azurite,
 // my-azurite: UseDevelopmentStorage=true, container leyyo-test); skipped otherwise.
-const env = (key: string): string | undefined => process.env[`BUCKET_AZURE_${key}`];
-const connectionString = env('CONNECTION_STRING');
+const env = testTool.envOf('BUCKET_AZURE');
+const connectionString = env['connectionString'];
 describe.skipIf(connectionString === undefined)('[3] suite', () => {
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketAzure.create(name)
         .configure({
-          name: env('NAME') ?? 'leyyo-test',
+          name: env['name'] ?? 'leyyo-test',
           prefix,
           shouldCreate: true,
           connectionString,
@@ -203,7 +188,7 @@ describe('[4.1] config', () => {
     vi.stubEnv('BUCKET_AZURE_EMPTY_NAME', 'files');
     const bucket = BucketAzure.create('empty').configure(BUCKET_AZURE_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    const error = await rejectionOf(bucket.connect());
+    const error = await testTool.rejectionOf(bucket.connect());
     expect(error instanceof DeveloperError ? error.code : undefined).toBe(
       'leyyo.bucket.azure.missing-account',
     );

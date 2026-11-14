@@ -12,6 +12,7 @@ import {
   sourceHookTool,
   type SourceOpened,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -39,12 +40,12 @@ import { FAKE_PASSWORD, FAKE_USER, startFakeSshServer, type FakeSshServer } from
 // leyyo-bucket, made once over SSH), with _PORT, _USER, _PASSWORD, _HOST_FINGERPRINT, _ROOT and
 // _NAME. The fallback suite runs when only LEGACY_SFTP_* and BUCKET_SFTP_PASSWORD are set: its
 // options come from BUCKET_SFTP_CONFIG, falling back to LEGACY_SFTP_*.
-const env = (key: string): string | undefined => process.env[`BUCKET_SFTP_${key}`];
-const host = env('HOST');
+const env = testTool.envOf('BUCKET_SFTP');
+const host = env['host'];
 const isFallback =
   host === undefined &&
   process.env['LEGACY_SFTP_HOST'] !== undefined &&
-  env('PASSWORD') !== undefined;
+  env['password'] !== undefined;
 const secret = 'a-test-secret-of-at-least-32-characters';
 const ROOT = 'root';
 
@@ -61,14 +62,6 @@ afterAll(async () => {
   legacies.$testReset();
   await server.stop();
 });
-
-/** The error a promise rejects with, or `undefined`. */
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  return promise.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-}
 
 /** The connection options of the fake server, with `root`. */
 function serverOf(root: string = ROOT): LegacySftpOptions & { root: string } {
@@ -136,12 +129,12 @@ describe.skipIf(host === undefined)('[3] SFTP server', () => {
     3,
     () => ({
       host: host ?? '127.0.0.1',
-      port: Number(env('PORT') ?? '22'),
-      user: env('USER') ?? 'yelmer',
-      password: env('PASSWORD'),
-      hostFingerprint: env('HOST_FINGERPRINT'),
-      root: env('ROOT') ?? 'leyyo-bucket',
-      name: env('NAME') ?? 'suite',
+      port: Number(env['port'] ?? '22'),
+      user: env['user'] ?? 'yelmer',
+      password: env['password'],
+      hostFingerprint: env['hostFingerprint'],
+      root: env['root'] ?? 'leyyo-bucket',
+      name: env['name'] ?? 'suite',
     }),
     'https://files.example.com/server',
   );
@@ -185,7 +178,7 @@ describe('[5.1] root', () => {
     const bucket = BucketSftp.create('missing')
       .configure({ ...serverOf('not-there'), name: 'files', shouldCreate: true })
       .attach();
-    expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
+    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
     expect(await stat(join(server.folder, 'not-there')).catch(() => undefined)).toBeUndefined();
   });
 
@@ -193,7 +186,7 @@ describe('[5.1] root', () => {
     const bucket = BucketSftp.create('file-root')
       .configure({ ...serverOf('a-file'), name: 'files', shouldCreate: true })
       .attach();
-    expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
+    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
   });
 
   it('[5.1.3] a root that is not writable fails the start', async () => {
@@ -204,7 +197,9 @@ describe('[5.1] root', () => {
       const bucket = BucketSftp.create('locked')
         .configure({ ...serverOf('locked'), name: 'files', shouldCreate: true })
         .attach();
-      expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketAuthenticationError);
+      expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(
+        BucketAuthenticationError,
+      );
     } finally {
       await chmod(locked, 0o755);
     }
@@ -214,7 +209,7 @@ describe('[5.1] root', () => {
     const bucket = BucketSftp.create('no-bucket')
       .configure({ ...serverOf(), name: 'nothing' })
       .attach();
-    expect(await rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
+    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
     expect(await stat(join(server.folder, ROOT, 'nothing')).catch(() => undefined)).toBeUndefined();
   });
 
@@ -240,13 +235,13 @@ describe('[5.1] root', () => {
     await bucket.connect();
     await chmod(join(folder, '.leyyo-tmp'), 0o555);
     try {
-      expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketAuthenticationError);
+      expect(await testTool.rejectionOf(bucket.ping())).toBeInstanceOf(BucketAuthenticationError);
     } finally {
       await chmod(join(folder, '.leyyo-tmp'), 0o755);
     }
     await bucket.ping();
     await rm(folder, { recursive: true });
-    expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketNotFoundError);
+    expect(await testTool.rejectionOf(bucket.ping())).toBeInstanceOf(BucketNotFoundError);
     expect(await stat(folder).catch(() => undefined)).toBeUndefined();
     await bucket.close();
   });
@@ -258,8 +253,8 @@ describe('[5.1] root', () => {
     await bucket.connect();
     server.hang(true);
     try {
-      expect(await rejectionOf(bucket.ping())).toBeInstanceOf(BucketTimeoutError);
-      expect(await rejectionOf(bucket.exists('a'))).toBeInstanceOf(BucketTimeoutError);
+      expect(await testTool.rejectionOf(bucket.ping())).toBeInstanceOf(BucketTimeoutError);
+      expect(await testTool.rejectionOf(bucket.exists('a'))).toBeInstanceOf(BucketTimeoutError);
     } finally {
       server.hang(false);
     }
@@ -290,7 +285,7 @@ describe('[5.1] root', () => {
         () => bucket.copy('a.txt', 'c.txt'),
         () => bucket.delete('a.txt'),
       ]) {
-        expect(await rejectionOf(call())).toBeInstanceOf(BucketTimeoutError);
+        expect(await testTool.rejectionOf(call())).toBeInstanceOf(BucketTimeoutError);
       }
     } finally {
       server.hang(false);
@@ -333,12 +328,12 @@ describe('[5.2] layout', () => {
     await bucket.put('a', 'one');
     await bucket.put('a', 'two');
     expect(new TextDecoder().decode(await bucket.read('a'))).toBe('two');
-    const refused = await rejectionOf(bucket.put('a', 'three', { canOverwrite: false }));
+    const refused = await testTool.rejectionOf(bucket.put('a', 'three', { canOverwrite: false }));
     expect(refused).toBeInstanceOf(BucketConflictError);
     await bucket.copy('a', 'b');
-    expect(await rejectionOf(bucket.copy('a', 'b', { canOverwrite: false }))).toBeInstanceOf(
-      BucketConflictError,
-    );
+    expect(
+      await testTool.rejectionOf(bucket.copy('a', 'b', { canOverwrite: false })),
+    ).toBeInstanceOf(BucketConflictError);
     expect(new TextDecoder().decode(await bucket.read('b'))).toBe('two');
     await bucket.deleteMany(['a', 'b']);
     await bucket.close();
@@ -522,7 +517,7 @@ describe('[5.4] sharing (dsr.5.5)', () => {
     const bucket = BucketSftp.create('ambiguous')
       .configure({ ...serverOf(), name: 'ambiguous', shouldCreate: true })
       .attach();
-    const error = await rejectionOf(bucket.connect());
+    const error = await testTool.rejectionOf(bucket.connect());
     expect(error).toBeInstanceOf(DeveloperError);
     expect(error).toMatchObject({
       code: 'leyyo.bucket.ambiguous-share',
@@ -577,12 +572,12 @@ describe('[5.5] connection', () => {
       .attach();
     await bucket.connect();
     await bucket.sftp.close();
-    expect(await rejectionOf(bucket.exists('a'))).toBeInstanceOf(BucketUnavailableError);
+    expect(await testTool.rejectionOf(bucket.exists('a'))).toBeInstanceOf(BucketUnavailableError);
     await bucket.close();
     const wrong = BucketSftp.create('wrong')
       .configure({ ...serverOf(), password: 'wrong', name: 'wrong' })
       .attach();
-    expect(await rejectionOf(wrong.connect())).toBeInstanceOf(BucketAuthenticationError);
+    expect(await testTool.rejectionOf(wrong.connect())).toBeInstanceOf(BucketAuthenticationError);
   });
 
   it('[5.5.3] maps the SFTP status codes', () => {
@@ -636,7 +631,7 @@ describe('[5.6] hooks', () => {
     await own.close();
     await shared.close();
     await root.close();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await testTool.settle(0);
     expect(opened[0]).toMatchObject({
       area: 'bucket',
       tech: 'sftp',

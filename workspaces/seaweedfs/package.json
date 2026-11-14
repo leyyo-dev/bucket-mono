@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-seaweedfs",
-  "version": "4.1.18",
+  "version": "4.1.19",
   "description": "The SeaweedFS driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -62,8 +62,9 @@
     "@leyyo/bucket-s3": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.188",
+    "@leyyo/core": "^4.1.221",
     "@leyyo/bucket": "*",
-    "@leyyo/bucket-s3": "*"
+    "@leyyo/bucket-s3": "*",
+    "@leyyo/test": "^0.1.10"
   }
 }

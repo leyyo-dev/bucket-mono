@@ -6,11 +6,10 @@
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { ssh2, type Ssh2 } from '@leyyo/legacy-ssh';
+import { testKit } from '@leyyo/test';
 
 // ssh2 comes with @leyyo/legacy-ssh, which re-exports it whole (it is CommonJS).
 const { Server, utils } = ssh2;
@@ -47,7 +46,8 @@ export interface FakeSshServer {
 
 /** Starts a fake server on a free port of localhost. */
 export async function startFakeSshServer(): Promise<FakeSshServer> {
-  const folder = await mkdtemp(path.join(tmpdir(), 'leyyo-ssh-'));
+  const temp = testKit.tempFolder({});
+  const folder = temp.path;
   const hostKey = utils.generateKeyPairSync('ed25519');
   const userKey = utils.generateKeyPairSync('ed25519');
   const userPublic = parse(userKey.public);
@@ -121,7 +121,7 @@ export async function startFakeSshServer(): Promise<FakeSshServer> {
           resolve();
         }),
       );
-      await rm(folder, { recursive: true, force: true });
+      temp.remove();
     },
   };
 }
