@@ -12,6 +12,7 @@ import {
   BucketRangeError,
   BucketReportedError,
   BucketSetup,
+  BucketStorageError,
   BucketTimeoutError,
   BucketUnavailableError,
   type BucketErrorClass,
@@ -61,9 +62,10 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   416: BucketRangeError,
   408: BucketTimeoutError,
   429: BucketQuotaError,
-  500: BucketUnavailableError,
-  502: BucketUnavailableError,
-  503: BucketUnavailableError,
+  // A server that answers is reached (dsr.10.1): its failures never take the connection down.
+  500: BucketStorageError,
+  502: BucketStorageError,
+  503: BucketQuotaError,
   504: BucketTimeoutError,
 };
 

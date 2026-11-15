@@ -90,8 +90,8 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   Throttling: BucketQuotaError,
   ThrottlingException: BucketQuotaError,
   TooManyRequestsException: BucketQuotaError,
-  ServiceUnavailable: BucketUnavailableError,
-  InternalError: BucketUnavailableError,
+  ServiceUnavailable: BucketQuotaError, // "reduce your request rate": busy, never down
+  InternalError: BucketStorageError,
   RequestTimeout: BucketTimeoutError,
   TimeoutError: BucketTimeoutError,
   XMinioServerNotInitialized: BucketUnavailableError,
@@ -106,9 +106,10 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   412: BucketConflictError,
   416: BucketRangeError,
   429: BucketQuotaError,
-  500: BucketUnavailableError,
-  502: BucketUnavailableError,
-  503: BucketUnavailableError,
+  // A server that answers is reached (dsr.10.1): its failures never take the connection down.
+  500: BucketStorageError,
+  502: BucketStorageError,
+  503: BucketQuotaError,
   504: BucketTimeoutError,
 };
 

@@ -121,7 +121,9 @@ describe('[2.2] errors', () => {
         BucketAuthenticationError,
       ],
       [restError('Unknown', 403), BucketAuthenticationError],
-      [restError(undefined, 500), BucketUnavailableError],
+      [restError(undefined, 500), BucketStorageError],
+      [restError('InternalError', 500), BucketStorageError],
+      [restError(undefined, 503), BucketQuotaError],
       [Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }), BucketUnavailableError],
       [restError('Weird'), BucketStorageError],
     ];

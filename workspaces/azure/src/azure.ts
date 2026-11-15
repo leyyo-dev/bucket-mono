@@ -79,7 +79,7 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   AuthenticationRequiredError: BucketAuthenticationError,
   ServerBusy: BucketQuotaError, // the throttling of the storage account: a 429 (2026-11-15)
   OperationTimedOut: BucketTimeoutError,
-  InternalError: BucketUnavailableError,
+  InternalError: BucketStorageError,
   REQUEST_SEND_ERROR: BucketUnavailableError,
 };
 
@@ -92,9 +92,10 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   412: BucketConflictError,
   416: BucketRangeError,
   429: BucketQuotaError,
-  500: BucketUnavailableError,
-  502: BucketUnavailableError,
-  503: BucketUnavailableError,
+  // A server that answers is reached (dsr.10.1): its failures never take the connection down.
+  500: BucketStorageError,
+  502: BucketStorageError,
+  503: BucketQuotaError,
   504: BucketTimeoutError,
 };
 
