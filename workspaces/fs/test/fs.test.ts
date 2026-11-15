@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,7 @@ import {
   bucketFsLocalFiles,
   type BucketFsOptions,
   BucketFsSetup,
+  BucketFsSweepConfig,
 } from '@leyyo/bucket-fs';
 
 const folder = testKit.tempFolder({});
@@ -197,11 +198,13 @@ describe('[2.2] layout', () => {
     await bucket.connect();
     await bucket.put('docs/a.txt', 'hello', { contentType: 'text/plain' });
     const hash = createHash('sha1').update('tenants/acme/docs/a.txt').digest('hex');
-    const path = join(root, 'layout', hash.slice(0, 3), hash.slice(3, 6), hash);
-    expect(await readFile(path, 'utf8')).toBe('hello');
     const metaPath = join(root, '.leyyo-meta', 'layout', 'tenants', 'acme', 'docs', 'a.txt.json');
     const meta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
     expect(meta).toMatchObject({ key: 'tenants/acme/docs/a.txt', hash, size: 5 });
+    // One data file per write: the hash of the key and a UUID.
+    expect(meta['file']).toMatch(new RegExp(`^${hash}-[0-9a-f-]{36}$`));
+    const path = join(root, 'layout', hash.slice(0, 3), hash.slice(3, 6), String(meta['file']));
+    expect(await readFile(path, 'utf8')).toBe('hello');
     await bucket.delete('docs/a.txt');
     expect(await stat(path).catch(() => undefined)).toBeUndefined();
     expect(await stat(metaPath).catch(() => undefined)).toBeUndefined();
@@ -436,5 +439,291 @@ describe('[2.7] sealed fields', () => {
       .map((e) => e.member)
       .sort();
     expect(sealed).toEqual(['baseUrl', 'secret']);
+  });
+});
+
+/** The data files of a key of a bucket under `root`: the versions in its hash folder. */
+async function dataFilesOf(bucketName: string, key: string): Promise<string[]> {
+  const hash = createHash('sha1').update(key).digest('hex');
+  const folder = join(root, bucketName, hash.slice(0, 3), hash.slice(3, 6));
+  const names = await readdir(folder).catch(() => [] as string[]);
+  return names.filter((n) => n.startsWith(hash)).sort();
+}
+
+/** The path of a data file of a key. */
+function dataPathOf(bucketName: string, key: string, file: string): string {
+  const hash = createHash('sha1').update(key).digest('hex');
+  return join(root, bucketName, hash.slice(0, 3), hash.slice(3, 6), file);
+}
+
+/** The intents of a bucket under `root`. */
+async function intentsOf(bucketName: string): Promise<string[]> {
+  return readdir(join(root, '.leyyo-intents', bucketName)).catch(() => [] as string[]);
+}
+
+/** Waits until `isDone` holds, at most a second. */
+async function until(isDone: () => Promise<boolean>): Promise<void> {
+  for (let index = 0; index < 50 && !(await isDone()); index++) {
+    await testTool.settle(20);
+  }
+}
+
+/** Sets the time of a file two days back, older than the default sweep age. */
+async function age(path: string): Promise<void> {
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  await utimes(path, old, old);
+}
+
+describe('[2.8] sweep', () => {
+  afterEach(() => {
+    buckets.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[2.8.1] connect deletes temporary files older than maxAgeMs and keeps newer ones', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    await mkdir(join(own, '.leyyo-tmp'));
+    const stale = join(own, '.leyyo-tmp', 'stale-upload');
+    const fresh = join(own, '.leyyo-tmp', 'fresh-upload');
+    await writeFile(stale, 'half');
+    await writeFile(fresh, 'half');
+    await age(stale);
+    const bucket = BucketFs.create('sweep-connect')
+      .configure({ name: 'files', root: own, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    // The sweep of connect runs in the background; the start does not wait for it.
+    await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 1);
+    expect(await readdir(join(own, '.leyyo-tmp'))).toEqual(['fresh-upload']);
+    await bucket.close();
+  });
+
+  it('[2.8.2] a sweep looks at most at limit entries and says when more are left', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    await mkdir(join(own, '.leyyo-tmp'));
+    for (const name of ['a', 'b', 'c']) {
+      await writeFile(join(own, '.leyyo-tmp', name), 'x');
+      await age(join(own, '.leyyo-tmp', name));
+    }
+    const bucket = BucketFs.create('sweep-limit')
+      .configure({ name: 'files', root: own, shouldCreate: true, sweep: { limit: 2 } })
+      .attach();
+    await bucket.connect();
+    await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length < 3);
+    await testTool.settle(20);
+    expect(await readdir(join(own, '.leyyo-tmp'))).toHaveLength(1);
+    expect(await bucket.sweep()).toEqual({
+      temporaryFiles: 1,
+      intents: 0,
+      dataFiles: 0,
+      hasMore: false,
+    });
+    await bucket.close();
+  });
+
+  it('[2.8.3] the sweep runs again every intervalMs', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    const bucket = BucketFs.create('sweep-interval')
+      .configure({ name: 'files', root: own, shouldCreate: true, sweep: { intervalMs: 20 } })
+      .attach();
+    await bucket.connect();
+    const stale = join(own, '.leyyo-tmp', 'stale-upload');
+    await writeFile(stale, 'half');
+    await age(stale);
+    await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 0);
+    expect(await readdir(join(own, '.leyyo-tmp'))).toEqual([]);
+    await bucket.close();
+  });
+
+  it('[2.8.4] a wrong sweep option stops the start', async () => {
+    for (const sweep of [{ maxAgeMs: 0 }, { intervalMs: -1 }, { limit: 0 }, { limit: 1.5 }]) {
+      const bucket = BucketFs.create('sweep-wrong')
+        .configure({ name: 'files', root, shouldCreate: true, sweep })
+        .attach();
+      expect(await testTool.rejectionOf(bucket.connect()), JSON.stringify(sweep)).toBeInstanceOf(
+        DeveloperError,
+      );
+      buckets.$testReset();
+    }
+  });
+
+  it('[2.8.5] the sweep reads BUCKET_FS_SWEEP_*; its fields are tuning, not sealed', () => {
+    vi.stubEnv('BUCKET_FS_NAME', 'files');
+    vi.stubEnv('BUCKET_FS_ROOT', '/var/data');
+    vi.stubEnv('BUCKET_FS_SWEEP_MAX_AGE_MS', '3600000');
+    vi.stubEnv('BUCKET_FS_SWEEP_INTERVAL_MS', '0');
+    vi.stubEnv('BUCKET_FS_SWEEP_LIMIT', '50');
+    const files = BucketFs.create().configure(BUCKET_FS_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(files.$leyyo.options()).toMatchObject({
+      sweep: { maxAgeMs: 3_600_000, intervalMs: 0, limit: 50 },
+    });
+    const sealed = registry.decoratorsOf(BucketFsSweepConfig, { def: registry.get(Sealed) });
+    expect(sealed).toEqual([]);
+  });
+});
+
+describe('[2.9] metadata and data', () => {
+  afterEach(() => {
+    buckets.$testReset();
+  });
+
+  /** The local file operations, failing or hanging the rename of metadata on demand. */
+  function metaFailing(state: { mode: 'ok' | 'fail' | 'hang' }): BucketFsFiles {
+    return Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      rename: (from: string, to: string, canOverwrite: boolean) => {
+        if (to.includes('.leyyo-meta') && state.mode === 'fail') {
+          return Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }));
+        }
+        if (to.includes('.leyyo-meta') && state.mode === 'hang') {
+          return new Promise(() => undefined);
+        }
+        return bucketFsLocalFiles.rename(from, to, canOverwrite);
+      },
+    });
+  }
+
+  it('[2.9.1] a failed metadata write leaves the old object whole and no new data file', async () => {
+    const state: { mode: 'ok' | 'fail' | 'hang' } = { mode: 'ok' };
+    const bucket = FilesFs.over('meta-fail', metaFailing(state))
+      .configure({ name: 'meta-fail', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    const first = await bucket.put('a.txt', 'old');
+    state.mode = 'fail';
+    expect(await testTool.rejectionOf(bucket.put('a.txt', 'a longer new body'))).toBeDefined();
+    state.mode = 'ok';
+    const info = await bucket.stat('a.txt');
+    expect(info).toMatchObject({ size: 3, etag: first.etag });
+    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('old');
+    expect(await dataFilesOf('meta-fail', 'a.txt')).toHaveLength(1);
+    expect(await intentsOf('meta-fail')).toEqual([]);
+    await bucket.close();
+  });
+
+  it('[2.9.2] a timed-out metadata write leaves its intent; the sweep removes the new data file', async () => {
+    const state: { mode: 'ok' | 'fail' | 'hang' } = { mode: 'ok' };
+    const bucket = FilesFs.over('meta-hang', metaFailing(state))
+      .configure({ name: 'meta-hang', root, shouldCreate: true, requestTimeoutMs: 50 })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'old');
+    state.mode = 'hang';
+    expect(await testTool.rejectionOf(bucket.put('a.txt', 'new'))).toBeInstanceOf(
+      BucketTimeoutError,
+    );
+    state.mode = 'ok';
+    expect(await dataFilesOf('meta-hang', 'a.txt')).toHaveLength(2);
+    const intents = await intentsOf('meta-hang');
+    expect(intents).toHaveLength(1);
+    // A young intent is left alone: its operation may still be under way.
+    expect((await bucket.sweep()).intents).toBe(0);
+    await age(join(root, '.leyyo-intents', 'meta-hang', intents[0] ?? ''));
+    expect(await bucket.sweep()).toMatchObject({ intents: 1, dataFiles: 1 });
+    expect(await dataFilesOf('meta-hang', 'a.txt')).toHaveLength(1);
+    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('old');
+    expect(await intentsOf('meta-hang')).toEqual([]);
+    await bucket.close();
+  });
+
+  it('[2.9.3] a delete whose data file fails to go hides the object and the sweep removes the file later', async () => {
+    let isFailing = false;
+    const files = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      unlink: (path: string) =>
+        isFailing && path.includes(join(root, 'data-fail'))
+          ? Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }))
+          : bucketFsLocalFiles.unlink(path),
+    });
+    const bucket = FilesFs.over('data-fail', files)
+      .configure({ name: 'data-fail', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'x');
+    isFailing = true;
+    await bucket.delete('a.txt');
+    isFailing = false;
+    expect(await bucket.exists('a.txt')).toBe(false);
+    expect(await dataFilesOf('data-fail', 'a.txt')).toHaveLength(1);
+    const intents = await intentsOf('data-fail');
+    expect(intents).toHaveLength(1);
+    await age(join(root, '.leyyo-intents', 'data-fail', intents[0] ?? ''));
+    expect(await bucket.sweep()).toMatchObject({ intents: 1, dataFiles: 1 });
+    expect(await dataFilesOf('data-fail', 'a.txt')).toEqual([]);
+    await bucket.close();
+  });
+
+  it('[2.9.4] an overwrite, a copy and a delete leave one data file per object and no intent', async () => {
+    const bucket = BucketFs.create('versions')
+      .configure({ name: 'versions', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', '1');
+    await bucket.put('a.txt', '22');
+    await bucket.copy('a.txt', 'b.txt');
+    await bucket.copy('a.txt', 'b.txt');
+    expect(await dataFilesOf('versions', 'a.txt')).toHaveLength(1);
+    expect(await dataFilesOf('versions', 'b.txt')).toHaveLength(1);
+    expect(new TextDecoder().decode(await bucket.read('b.txt'))).toBe('22');
+    await bucket.deleteMany(['a.txt', 'b.txt']);
+    expect(await dataFilesOf('versions', 'a.txt')).toEqual([]);
+    expect(await dataFilesOf('versions', 'b.txt')).toEqual([]);
+    expect(await intentsOf('versions')).toEqual([]);
+    await bucket.close();
+  });
+
+  it('[2.9.5] a version no intent names (a writer that lost a race) goes once old; a young one is kept for the sweep', async () => {
+    const bucket = BucketFs.create('strangers')
+      .configure({ name: 'strangers', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', '1');
+    const hash = createHash('sha1').update('a.txt').digest('hex');
+    const old = `${hash}-00000000-0000-4000-8000-000000000001`;
+    const young = `${hash}-00000000-0000-4000-8000-000000000002`;
+    await writeFile(dataPathOf('strangers', 'a.txt', old), 'lost');
+    await age(dataPathOf('strangers', 'a.txt', old));
+    await writeFile(dataPathOf('strangers', 'a.txt', young), 'under way');
+    await bucket.put('a.txt', '2');
+    const left = await dataFilesOf('strangers', 'a.txt');
+    expect(left).toHaveLength(2);
+    expect(left).toContain(young);
+    expect(left).not.toContain(old);
+    const intents = await intentsOf('strangers');
+    expect(intents).toHaveLength(1);
+    await age(dataPathOf('strangers', 'a.txt', young));
+    await age(join(root, '.leyyo-intents', 'strangers', intents[0] ?? ''));
+    expect(await bucket.sweep()).toMatchObject({ intents: 1, dataFiles: 1 });
+    expect(await dataFilesOf('strangers', 'a.txt')).toHaveLength(1);
+    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('2');
+    await bucket.close();
+  });
+
+  it('[2.9.6] an object of the old layout (data at the hash) is read, replaced and deleted', async () => {
+    const bucket = BucketFs.create('legacy')
+      .configure({ name: 'legacy', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    const hash = createHash('sha1').update('a.txt').digest('hex');
+    await mkdir(join(root, 'legacy', hash.slice(0, 3), hash.slice(3, 6)), { recursive: true });
+    await writeFile(dataPathOf('legacy', 'a.txt', hash), 'old');
+    await writeFile(
+      join(root, '.leyyo-meta', 'legacy', 'a.txt.json'),
+      JSON.stringify({
+        key: 'a.txt',
+        hash,
+        size: 3,
+        lastModified: new Date().toISOString(),
+        etag: 'e',
+        contentType: 'text/plain',
+        metadata: {},
+      }),
+    );
+    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('old');
+    await bucket.put('a.txt', 'new');
+    expect(await dataFilesOf('legacy', 'a.txt')).not.toContain(hash);
+    await bucket.delete('a.txt');
+    expect(await dataFilesOf('legacy', 'a.txt')).toEqual([]);
+    await bucket.close();
   });
 });

@@ -2,6 +2,7 @@ import type { HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketNotFoundError,
+  BucketQuotaError,
   BucketTimeoutError,
   BucketUnavailableError,
   type BucketErrorClass,
@@ -14,7 +15,7 @@ import {
 import { BucketMemory, type MemoryObjects } from '@leyyo/bucket/testing';
 
 /** The kinds of error the fake library throws; the fake bucket maps them. */
-export type FakeKind = 'auth' | 'missing-bucket' | 'network' | 'timeout' | 'other';
+export type FakeKind = 'auth' | 'missing-bucket' | 'network' | 'timeout' | 'quota' | 'other';
 
 /** An error of the fake library, with the kind the fake maps it by: a native error, like a library's. */
 export type FakeLibraryError = Error & {
@@ -37,6 +38,7 @@ const CLASSES: Readonly<Record<FakeKind, BucketErrorClass | undefined>> = {
   'missing-bucket': BucketNotFoundError,
   network: BucketUnavailableError,
   timeout: BucketTimeoutError,
+  quota: BucketQuotaError,
   other: undefined,
 };
 

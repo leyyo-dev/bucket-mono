@@ -61,22 +61,23 @@ BucketSftp.create('files')
   .attach();
 ```
 
-| Option                          | Key                                             | Falls back to                  | Meaning                                                                           |
-| ------------------------------- | ----------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------- |
-| `host`                          | `BUCKET_SFTP_HOST`                              | `LEGACY_SFTP_HOST`             | the SFTP server (required)                                                        |
-| `port`                          | `BUCKET_SFTP_PORT`                              | `LEGACY_SFTP_PORT`             | its port; `22` by default                                                         |
-| `user`                          | `BUCKET_SFTP_USER`                              | `LEGACY_SFTP_USER`             | the user to log in as (required)                                                  |
-| `password`                      | `BUCKET_SFTP_PASSWORD`                          | none (secret)                  | the password of the user                                                          |
-| `privateKey`                    | `BUCKET_SFTP_PRIVATE_KEY`                       | none (secret)                  | the private key of the user, its text                                             |
-| `passphrase`                    | `BUCKET_SFTP_PASSPHRASE`                        | none (secret)                  | the passphrase of an encrypted key                                                |
-| `hostFingerprint`               | `BUCKET_SFTP_HOST_FINGERPRINT`                  | `LEGACY_SFTP_HOST_FINGERPRINT` | the server's host key (`SHA256:...`); not verified without it                     |
-| `connectTimeoutMs`, `timeoutMs` | `BUCKET_SFTP_CONNECT_TIMEOUT_MS`, `_TIMEOUT_MS` | `LEGACY_SFTP_...`              | the timeouts of the SSH connection                                                |
-| `root`                          | `BUCKET_SFTP_ROOT`                              | `LEGACY_SFTP_ROOT`             | the folder on the server that holds the buckets (required)                        |
-| `name`                          | `BUCKET_SFTP_NAME`                              |                                | the bucket folder under the root (required)                                       |
-| `requestTimeoutMs`              | `BUCKET_SFTP_REQUEST_TIMEOUT_MS`                |                                | how long one SFTP request (and the open of a file) may take; 5 seconds by default |
-| `link.baseUrl`                  | `BUCKET_SFTP_LINK_BASE_URL`                     |                                | the application's route for links; no links without it                            |
-| `link.secret`                   | `BUCKET_SFTP_LINK_SECRET`                       | none (secret)                  | the HMAC secret of the links, at least 32 characters                              |
-| `prefix`, ...                   | `BUCKET_SFTP_PREFIX`, ...                       |                                | the options every bucket has (`_SHOULD_CREATE`, ...)                              |
+| Option                                    | Key                                                                  | Falls back to                  | Meaning                                                                           |
+| ----------------------------------------- | -------------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------- |
+| `host`                                    | `BUCKET_SFTP_HOST`                                                   | `LEGACY_SFTP_HOST`             | the SFTP server (required)                                                        |
+| `port`                                    | `BUCKET_SFTP_PORT`                                                   | `LEGACY_SFTP_PORT`             | its port; `22` by default                                                         |
+| `user`                                    | `BUCKET_SFTP_USER`                                                   | `LEGACY_SFTP_USER`             | the user to log in as (required)                                                  |
+| `password`                                | `BUCKET_SFTP_PASSWORD`                                               | none (secret)                  | the password of the user                                                          |
+| `privateKey`                              | `BUCKET_SFTP_PRIVATE_KEY`                                            | none (secret)                  | the private key of the user, its text                                             |
+| `passphrase`                              | `BUCKET_SFTP_PASSPHRASE`                                             | none (secret)                  | the passphrase of an encrypted key                                                |
+| `hostFingerprint`                         | `BUCKET_SFTP_HOST_FINGERPRINT`                                       | `LEGACY_SFTP_HOST_FINGERPRINT` | the server's host key (`SHA256:...`); not verified without it                     |
+| `connectTimeoutMs`, `timeoutMs`           | `BUCKET_SFTP_CONNECT_TIMEOUT_MS`, `_TIMEOUT_MS`                      | `LEGACY_SFTP_...`              | the timeouts of the SSH connection                                                |
+| `root`                                    | `BUCKET_SFTP_ROOT`                                                   | `LEGACY_SFTP_ROOT`             | the folder on the server that holds the buckets (required)                        |
+| `name`                                    | `BUCKET_SFTP_NAME`                                                   |                                | the bucket folder under the root (required)                                       |
+| `requestTimeoutMs`                        | `BUCKET_SFTP_REQUEST_TIMEOUT_MS`                                     |                                | how long one SFTP request (and the open of a file) may take; 5 seconds by default |
+| `link.baseUrl`                            | `BUCKET_SFTP_LINK_BASE_URL`                                          |                                | the application's route for links; no links without it                            |
+| `link.secret`                             | `BUCKET_SFTP_LINK_SECRET`                                            | none (secret)                  | the HMAC secret of the links, at least 32 characters                              |
+| `sweep.maxAgeMs`, `.intervalMs`, `.limit` | `BUCKET_SFTP_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT` |                                | the sweep of leftovers: 24 h old, every hour, 1000 a run (see `@leyyo/bucket-fs`) |
+| `prefix`, ...                             | `BUCKET_SFTP_PREFIX`, ...                                            |                                | the options every bucket has (`_SHOULD_CREATE`, ...)                              |
 
 The config is a fork of `LegacySftpConfig` (`dsr.5`): a key that is not set falls back to the
 `LEGACY_SFTP_*` key of the same field, so one set of keys serves an SFTP connection and the
@@ -108,12 +109,17 @@ The layout of `@leyyo/bucket-fs`, unchanged:
 
 ```text
 <root>/
-├── .leyyo-tmp/                       files being written, renamed into place
-├── .leyyo-meta/<bucket>/<key>.json   { key, hash, size, lastModified, etag, contentType, ... }
-└── <bucket>/<h[0..3]>/<h[3..6]>/<h>  the object; h = SHA-1 hex of the full key
+├── .leyyo-tmp/                              files being written, renamed into place
+├── .leyyo-intents/<bucket>/<uuid>.json      writes and deletes under way, settled at their end
+├── .leyyo-meta/<bucket>/<key>.json          { key, hash, file, size, lastModified, etag, ... }
+└── <bucket>/<h[0..3]>/<h[3..6]>/<h>-<uuid>  the object; h = SHA-1 hex of the full key
 ```
 
-Every write goes into `.leyyo-tmp` and is renamed into place, so a reader never sees half a file.
+Every write goes into `.leyyo-tmp` and is renamed into place under a name of its own, so a reader
+never sees half a file; the rename of the metadata commits it, so a connection that drops halfway
+leaves the old object whole. What a dropped connection leaves behind (a half-written file, a data
+file no metadata points to) is removed by the sweep of `@leyyo/bucket-fs` once it is 24 hours old:
+at connect, then hourly (`BUCKET_SFTP_SWEEP_*`).
 A write that may replace an object uses `posix-rename@openssh.com` (OpenSSH; atomic). A server
 without the extension gets the old file removed first and then the plain rename, which is not
 atomic. `canOverwrite: false` uses the plain SFTP rename, which never replaces a file: OpenSSH

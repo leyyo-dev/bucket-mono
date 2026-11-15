@@ -75,7 +75,7 @@ media type of the upload (`contentType`, `application/octet-stream` when none is
 another (`inline` only for a type that is safe to render, never a user's HTML or SVG).
 
 Errors: `BucketUnavailableError` (503), `BucketTimeoutError` (504: a request that did not
-finish in time, or throttled), `BucketAuthenticationError` and `BucketNotFoundError` (500: refused
+finish in time), `BucketQuotaError` (429: the storage throttled it), `BucketAuthenticationError` and `BucketNotFoundError` (500: refused
 credentials or rights, the bucket itself missing; problems of the setup),
 `BucketObjectNotFoundError` (404), `BucketConflictError` (409),
 `BucketRangeError` (416), `BucketInputError` (400, `field` names the value),
@@ -148,7 +148,9 @@ operations on the metrics endpoint:
 
 `op` is `connect`, `put`, `get`, `stat`, `list`, `copy`, `delete`, `sign` or `ping` (`read`
 counts as `get`, `exists` as `stat`); `result` is `ok`, `not-found`, `conflict` or `error`. They
-are measured in the base, so every driver has them. The labels never hold a key, a prefix or
+are measured in the base, so every driver has them. A `get` is measured, and reported to the
+health of the connection, when its body ends or fails (2026-11-15): a download that breaks halfway
+counts as an `error`, a body the caller stops reading early as `ok`. The labels never hold a key, a prefix or
 metadata. Without `@leyyo/app-infra` nothing is measured.
 
 ## Testing
@@ -178,18 +180,19 @@ None: the package reads no environment variable.
 
 The error classes the package defines.
 
-| Error                       | Extends                    | Message                                                         |
-| --------------------------- | -------------------------- | --------------------------------------------------------------- |
-| `BucketAuthenticationError` | `BaseError`                | Bucket {{bucket}} refused the credentials or a right ({{op}})   |
-| `BucketConflictError`       | `ConflictError`            | Bucket {{bucket}} already has an object of this key ({{op}})    |
-| `BucketInputError`          | `BadRequestError`          | Bucket {{bucket}} refused the {{field}} of the call ({{op}})    |
-| `BucketNotFoundError`       | `BaseError`                | Bucket {{bucket}} does not exist in the storage ({{op}})        |
-| `BucketObjectNotFoundError` | `NotFoundError`            | Bucket {{bucket}} has no object of this key ({{op}})            |
-| `BucketRangeError`          | `RangeNotSatisfiableError` | Bucket {{bucket}} cannot give this range of the object ({{op}}) |
-| `BucketReportedError`       | `BaseError`                | A bucket driver reported {{kind}}                               |
-| `BucketStorageError`        | `BaseError`                | Bucket {{bucket}} failed ({{op}})                               |
-| `BucketTimeoutError`        | `GatewayTimeoutError`      | Bucket {{bucket}} did not finish the request in time ({{op}})   |
-| `BucketUnavailableError`    | `ServiceUnavailableError`  | Bucket {{bucket}} is unavailable ({{op}})                       |
+| Error                       | Extends                    | Message                                                             |
+| --------------------------- | -------------------------- | ------------------------------------------------------------------- |
+| `BucketAuthenticationError` | `BaseError`                | Bucket {{bucket}} refused the credentials or a right ({{op}})       |
+| `BucketConflictError`       | `ConflictError`            | Bucket {{bucket}} already has an object of this key ({{op}})        |
+| `BucketInputError`          | `BadRequestError`          | Bucket {{bucket}} refused the {{field}} of the call ({{op}})        |
+| `BucketNotFoundError`       | `BaseError`                | Bucket {{bucket}} does not exist in the storage ({{op}})            |
+| `BucketObjectNotFoundError` | `NotFoundError`            | Bucket {{bucket}} has no object of this key ({{op}})                |
+| `BucketQuotaError`          | `TooManyRequestsError`     | Bucket {{bucket}} refused the request: a limit was reached ({{op}}) |
+| `BucketRangeError`          | `RangeNotSatisfiableError` | Bucket {{bucket}} cannot give this range of the object ({{op}})     |
+| `BucketReportedError`       | `BaseError`                | A bucket driver reported {{kind}}                                   |
+| `BucketStorageError`        | `BaseError`                | Bucket {{bucket}} failed ({{op}})                                   |
+| `BucketTimeoutError`        | `GatewayTimeoutError`      | Bucket {{bucket}} did not finish the request in time ({{op}})       |
+| `BucketUnavailableError`    | `ServiceUnavailableError`  | Bucket {{bucket}} is unavailable ({{op}})                           |
 
 ## Developer error codes
 

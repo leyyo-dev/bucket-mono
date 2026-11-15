@@ -20,6 +20,7 @@ import {
   BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
+  BucketQuotaError,
   BucketRangeError,
   BucketReportedError,
   BucketSetup,
@@ -82,7 +83,13 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   ExpiredToken: BucketAuthenticationError,
   InvalidToken: BucketAuthenticationError,
   CredentialsProviderError: BucketAuthenticationError,
-  SlowDown: BucketTimeoutError,
+  // Throttling (S3, MinIO, Ceph and the other S3 storages): a 429 (2026-11-15).
+  SlowDown: BucketQuotaError,
+  SlowDownRead: BucketQuotaError,
+  SlowDownWrite: BucketQuotaError,
+  Throttling: BucketQuotaError,
+  ThrottlingException: BucketQuotaError,
+  TooManyRequestsException: BucketQuotaError,
   ServiceUnavailable: BucketUnavailableError,
   InternalError: BucketUnavailableError,
   RequestTimeout: BucketTimeoutError,
@@ -98,7 +105,7 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   409: BucketConflictError,
   412: BucketConflictError,
   416: BucketRangeError,
-  429: BucketTimeoutError,
+  429: BucketQuotaError,
   500: BucketUnavailableError,
   502: BucketUnavailableError,
   503: BucketUnavailableError,
@@ -112,7 +119,7 @@ const DELETE_BATCH = 1000;
  * that has no driver of its own, `BucketS3.create().configure(BUCKET_S3_CONFIG).attach()` reads
  * `BUCKET_S3_*`, `.configure({ name, endpoint, accessKeyId, secretAccessKey })` takes the options.
  * Every vendor driver extends it (`BucketAws`, `BucketMinio`, `BucketR2`, ...) and sets what its
- * storage needs: `preset`, `hasConditionalPut`, `needsEndpoint`.
+ * storage needs: `preset`, `hasConditionalPut`, `isEndpointRequired`.
  *
  * A stream is uploaded in parts (`Upload` of `@aws-sdk/lib-storage`); bytes in one request.
  * `copy` with `canOverwrite: false` checks the target first, so two copies at the same moment may
@@ -164,7 +171,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
 
   /** Whether the options need `endpoint`; only AWS has a default one. */
   // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- BucketAws overrides it with a getter
-  protected get needsEndpoint(): boolean {
+  protected get isEndpointRequired(): boolean {
     return true;
   }
 
@@ -397,7 +404,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   private _configOf(): S3ClientConfig {
     const { endpoint, region, accessKeyId, secretAccessKey, forcePathStyle, requestTimeoutMs } =
       this.resolved();
-    if (this.needsEndpoint && (endpoint === undefined || endpoint === '')) {
+    if (this.isEndpointRequired && (endpoint === undefined || endpoint === '')) {
       throw new DeveloperError(
         'leyyo.bucket.invalid-options',
         'An S3-compatible storage needs its endpoint',

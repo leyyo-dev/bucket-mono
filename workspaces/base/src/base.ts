@@ -11,18 +11,34 @@ import {
   type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
-import {
-  BucketConflictError,
-  BucketInputError,
-  BucketObjectNotFoundError,
-  BucketObjectTooLargeError,
-  BucketReportedError,
-  BucketStorageError,
-  BucketUnavailableError,
-  type BucketErrorClass,
-} from './errors.ts';
+import { BucketConflictError } from './bucket-conflict.error.ts';
+import { BucketInputError } from './bucket-input.error.ts';
+import { BucketObjectNotFoundError } from './bucket-object-not-found.error.ts';
+import { BucketObjectTooLargeError } from './bucket-object-too-large.error.ts';
+import { BucketReportedError } from './bucket-reported.error.ts';
+import { BucketStorageError } from './bucket-storage.error.ts';
+import { BucketUnavailableError } from './bucket-unavailable.error.ts';
 import { bucketHooks, type BucketHook } from './hooks.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
+import type { BucketAuthenticationError } from './bucket-authentication.error.ts';
+import type { BucketNotFoundError } from './bucket-not-found.error.ts';
+import type { BucketTimeoutError } from './bucket-timeout.error.ts';
+import type { BucketQuotaError } from './bucket-quota.error.ts';
+import type { BucketRangeError } from './bucket-range.error.ts';
+
+/** One of the error classes of the package; a driver maps the errors of its library to them. */
+export type BucketErrorClass =
+  | typeof BucketUnavailableError
+  | typeof BucketAuthenticationError
+  | typeof BucketTimeoutError
+  | typeof BucketQuotaError
+  | typeof BucketNotFoundError
+  | typeof BucketObjectNotFoundError
+  | typeof BucketConflictError
+  | typeof BucketRangeError
+  | typeof BucketInputError
+  | typeof BucketObjectTooLargeError
+  | typeof BucketStorageError;
 
 /** Error codes of Node.js sockets that could not connect or broke. */
 const NETWORK_CODES: ReadonlySet<string> = new Set([
@@ -619,12 +635,46 @@ export abstract class BucketBase<
   }
 
   /**
-   * Reads an object as a stream; an error of the stream is one of the error classes too.
+   * Reads an object as a stream; an error of the stream is one of the error classes too. The call
+   * is measured, and reported to the health of the connection, when the body ends or fails, so a
+   * download that breaks halfway counts as a failed `get`; a body the caller stops reading early
+   * counts as done.
    * @throws {BucketObjectNotFoundError} when there is no object of the key, {BucketRangeError}
    * when the range starts after its end, and the other error classes.
    */
-  get(key: string, options: BucketGetOptions = {}): Promise<BucketObject> {
-    return this._measure('get', () => this._open(key, options));
+  async get(key: string, options: BucketGetOptions = {}): Promise<BucketObject> {
+    const outcome = this._begin('get');
+    let object: BucketObject;
+    try {
+      object = await this._open(key, options);
+    } catch (e) {
+      outcome.failed(e);
+      throw e;
+    }
+    const { body } = object;
+    let isSettled = false;
+    const settle = (e?: unknown): void => {
+      if (isSettled) {
+        return;
+      }
+      isSettled = true;
+      if (e === undefined) {
+        outcome.done();
+      } else {
+        outcome.failed(e);
+      }
+    };
+    body.once('end', () => {
+      settle();
+    });
+    body.once('error', (e: unknown) => {
+      settle(e);
+    });
+    body.once('close', () => {
+      // Closed after an error, the error was first; without one the caller stopped reading.
+      settle();
+    });
+    return object;
   }
 
   /**
@@ -1167,28 +1217,44 @@ export abstract class BucketBase<
    * The labels are the connection and the operation, never a key, a prefix or metadata.
    */
   private async _measure<T>(op: BucketOperation, work: () => Promise<T>): Promise<T> {
-    // The state of an optional connection: down, its operations fail at once (not the ping, which
-    // tells whether it is back, nor the open of the host).
+    const outcome = this._begin(op);
+    try {
+      const result = await work();
+      outcome.done();
+      return result;
+    } catch (e) {
+      outcome.failed(e);
+      throw e;
+    }
+  }
+
+  /**
+   * Starts the measure of an operation; its `done` or `failed` records the count, the duration
+   * and the report to the health of the connection. An optional connection that is down fails
+   * the operation at once (not the ping, which tells whether it is back, nor the open of the host).
+   */
+  private _begin(op: BucketOperation): { done(): void; failed(e: unknown): void } {
     const connection = op === 'connect' ? undefined : connections.find('bucket', this.name);
     if (op !== 'ping') {
       connection?.assertUp();
     }
     const startedAt = performance.now();
-    try {
-      const result = await work();
-      bucketMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);
-      connection?.report();
-      return result;
-    } catch (e) {
-      connection?.report(e);
-      const result =
-        e instanceof BucketObjectNotFoundError
-          ? 'not-found'
-          : e instanceof BucketConflictError
-            ? 'conflict'
-            : 'error';
-      bucketMetrics.measured(this.name, op, result, (performance.now() - startedAt) / 1000);
-      throw e;
-    }
+    const seconds = (): number => (performance.now() - startedAt) / 1000;
+    return {
+      done: () => {
+        bucketMetrics.measured(this.name, op, 'ok', seconds());
+        connection?.report();
+      },
+      failed: (e) => {
+        connection?.report(e);
+        const result =
+          e instanceof BucketObjectNotFoundError
+            ? 'not-found'
+            : e instanceof BucketConflictError
+              ? 'conflict'
+              : 'error';
+        bucketMetrics.measured(this.name, op, result, seconds());
+      },
+    };
   }
 }

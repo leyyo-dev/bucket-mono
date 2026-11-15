@@ -6,7 +6,7 @@ import {
   OnShutdown,
   packageGuard,
 } from '@leyyo/core';
-import { BucketUnavailableError } from './errors.ts';
+import { BucketUnavailableError } from './bucket-unavailable.error.ts';
 import { bucketMetrics } from './metrics.ts';
 import { buckets, type BucketPoolImpl } from './pool.ts';
 

@@ -71,6 +71,9 @@ A stream is uploaded as a resumable upload. `canOverwrite: false` is atomic
 (`ifGenerationMatch: 0`) for `put` and `copy`. Links are V4 signed URLs; they need credentials with
 a private key (a service account key, or the IAM `signBlob` permission), not the metadata server's
 token alone. `requestTimeoutMs` replaces the `timeout` of `.native(...)`.
+`get` reads the bytes of the generation its metadata was read from, so an overwrite in between
+never pairs the old size and etag with the new bytes; that read fails with
+`BucketObjectNotFoundError` instead (the old generation is gone), and a retry reads the new one.
 
 <!-- lists:start -->
 

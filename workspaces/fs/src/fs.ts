@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable, Transform, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DeveloperError, type HookSet } from '@leyyo/core';
+import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketBase,
@@ -46,6 +46,23 @@ export interface BucketFsNative {
   readonly metadata: string;
   /** The files being written, renamed into place when complete. */
   readonly temporary: string;
+  /**
+   * The intents of the bucket: a file per write or delete under way that names the data files
+   * it may leave behind; settled when the operation ends, else by the sweep.
+   */
+  readonly intents: string;
+}
+
+/** What one sweep removed. */
+export interface BucketFsSweepResult {
+  /** Files in `<root>/.leyyo-tmp` older than `maxAgeMs` that were deleted. */
+  readonly temporaryFiles: number;
+  /** Intents older than `maxAgeMs` that were settled. */
+  readonly intents: number;
+  /** Data files no metadata points to that were deleted. */
+  readonly dataFiles: number;
+  /** Whether the sweep stopped at `limit` with more left for the next one. */
+  readonly hasMore: boolean;
 }
 
 /** A signed link that `checkLink` accepted. */
@@ -76,6 +93,15 @@ interface FsMeta {
   readonly contentDisposition?: string;
   readonly cacheControl?: string;
   readonly metadata: BucketMetadata;
+  /** The data file, `<hash>-<uuid>`; written before 2026-11-15 the data file was `<hash>`. */
+  readonly file?: string;
+}
+
+/** A write or a delete under way: the data files it may leave behind. */
+interface FsIntent {
+  readonly path: string;
+  readonly key: string;
+  readonly files: readonly string[];
 }
 
 /** The link settings of a bucket that has links. */
@@ -87,6 +113,7 @@ interface FsLink {
 const BUCKET_NAME = /^[a-z0-9][a-z0-9._-]*$/;
 const META = '.leyyo-meta';
 const TMP = '.leyyo-tmp';
+const INTENTS = '.leyyo-intents';
 const META_SUFFIX = '.json';
 // A folder of the metadata tree never ends with `.json`, so it never meets the metadata file of a
 // key (`a.json/b` and `a`): a key segment ending with `.json` and `~`s gets one `~` more.
@@ -94,6 +121,12 @@ const FOLDER_TO_ESCAPE = /\.json~*$/;
 const ESCAPED_FOLDER = /\.json~+$/;
 const DEFAULT_REQUEST_MS = 5000;
 const DEFAULT_DISPOSITION = 'attachment';
+const DEFAULT_SWEEP_AGE_MS = 86_400_000;
+const DEFAULT_SWEEP_INTERVAL_MS = 3_600_000;
+const DEFAULT_SWEEP_LIMIT = 1000;
+// A data file: the SHA-1 hex of its key, then a UUID per write (only the hash before 2026-11-15).
+const DATA_FILE = /^[0-9a-f]{40}(-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/;
+const log = logger.named('leyyo.bucket.fs');
 
 /**
  * A folder of a disk or of a network file system (NFS, SMB, a Kubernetes volume) as a bucket:
@@ -103,18 +136,27 @@ const DEFAULT_DISPOSITION = 'attachment';
  * when it is missing, not a directory or not writable, and with `requireMount` when it is not a
  * mount point.
  *
- * An object lives at `<root>/<bucket>/<h[0..3]>/<h[3..6]>/<h>`, `h` the SHA-1 hex of its full key,
- * written into `<root>/.leyyo-tmp` and renamed into place, so a reader never sees half a file.
- * Its key, size, media type, headers and metadata are `<root>/.leyyo-meta/<bucket>/<key>.json`,
- * written after the object; the metadata file makes the object, so `list` walks that tree and a
- * file put into the bucket folder by other means is not an object. Links need `link` in the
- * options and a route of the application that checks them with `checkLink`.
+ * An object lives at `<root>/<bucket>/<h[0..3]>/<h[3..6]>/<h>-<uuid>`, `h` the SHA-1 hex of its
+ * full key and a new UUID per write, written into `<root>/.leyyo-tmp` and renamed into place, so a
+ * reader never sees half a file. Its key, size, media type, headers, metadata and data file are
+ * `<root>/.leyyo-meta/<bucket>/<key>.json`, renamed into place after the data: the metadata file
+ * makes the object, so a write that fails before it leaves the old object as it was, `list` walks
+ * that tree and a file put into the bucket folder by other means is not an object. A write or a
+ * delete first records an intent (`<root>/.leyyo-intents/<bucket>/<uuid>.json`) naming the data
+ * files it may leave behind (the new one, the one it replaces) and settles it at the end; the sweep
+ * (at connect, then hourly) settles the intents and deletes the files of `.leyyo-tmp` that are
+ * older than `sweep.maxAgeMs` (24 hours). Links need `link` in the options and a route of the
+ * application that checks them with `checkLink`.
  */
 export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends BucketBase<
   BucketFsNative,
   O
 > {
   private _files: BucketFsFiles | undefined;
+  private _hasIntentFolder = false;
+  private _sweepTimer: NodeJS.Timeout | undefined;
+  private _sweeping: Promise<unknown> | undefined;
+  private _isClosing = false;
 
   /** The setup of a file system bucket. */
   static create(name?: string): BucketFsSetup {
@@ -135,6 +177,54 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     hooks?: HookSet<BucketHook>,
   ) {
     super(tech, name, settings, library, hooks);
+  }
+
+  /**
+   * Opens the bucket, then sweeps the leftovers in the background (the start never waits for it)
+   * and every `sweep.intervalMs` after.
+   */
+  override async connect(): Promise<void> {
+    const wasConnected = this.isConnected;
+    await super.connect();
+    if (wasConnected) {
+      return;
+    }
+    this._isClosing = false;
+    this._sweepInBackground();
+    const intervalMs = this._sweepOf().intervalMs;
+    if (intervalMs > 0) {
+      this._sweepTimer = setInterval(() => {
+        this._sweepInBackground();
+      }, intervalMs);
+      this._sweepTimer.unref();
+    }
+  }
+
+  /** Stops the sweep, waits for a running one, then closes the bucket. */
+  override async close(): Promise<void> {
+    clearInterval(this._sweepTimer);
+    this._sweepTimer = undefined;
+    this._isClosing = true;
+    await this._sweeping;
+    await super.close();
+  }
+
+  /**
+   * Removes what failed writes and deletes left behind, at most `sweep.limit` entries: the files of
+   * `<root>/.leyyo-tmp` older than `sweep.maxAgeMs` (shared by the buckets of the root), and the
+   * data files the intents of this bucket name that no metadata points to, once the intent is
+   * older than `sweep.maxAgeMs`. A file being written is newer, so it is never removed. The bucket
+   * runs it at connect and every `sweep.intervalMs`; call it for a sweep now.
+   * @throws {DeveloperError} `leyyo.bucket.not-open` before `connect`, and the error classes of the
+   * package when the file system fails.
+   */
+  async sweep(): Promise<BucketFsSweepResult> {
+    const native = this.native;
+    try {
+      return await this._sweep(native);
+    } catch (e) {
+      throw this.mapError(e, 'sweep');
+    }
   }
 
   /** Whether the options have `link.baseUrl`. */
@@ -273,14 +363,38 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         },
       );
     }
+    const sweep = this.options.sweep;
+    const wrongSweep =
+      sweep?.maxAgeMs !== undefined && !(Number.isSafeInteger(sweep.maxAgeMs) && sweep.maxAgeMs > 0)
+        ? 'sweep.maxAgeMs'
+        : sweep?.intervalMs !== undefined &&
+            !(Number.isSafeInteger(sweep.intervalMs) && sweep.intervalMs >= 0)
+          ? 'sweep.intervalMs'
+          : sweep?.limit !== undefined && !(Number.isSafeInteger(sweep.limit) && sweep.limit > 0)
+            ? 'sweep.limit'
+            : undefined;
+    if (wrongSweep !== undefined) {
+      throw new DeveloperError(
+        'leyyo.bucket.invalid-options',
+        'A sweep option of a file system bucket is wrong',
+        {
+          bucket: this.name,
+          option: wrongSweep,
+          hint: 'The sweep removes what failed writes leave behind; its age and its limit must be above 0, its interval 0 (no repeat) or above.',
+          fix: 'Set BUCKET_FS_SWEEP_MAX_AGE_MS (86400000 by default), BUCKET_FS_SWEEP_INTERVAL_MS (3600000, 0 for none) and BUCKET_FS_SWEEP_LIMIT (1000) to whole numbers, or leave them unset.',
+        },
+      );
+    }
     const files = this._timedFiles(await this.openFiles());
     this._files = files;
+    this._hasIntentFolder = false;
     return {
       files,
       root,
       objects: files.join(root, this.bucketName),
       metadata: files.join(root, META, this.bucketName),
       temporary: files.join(root, TMP),
+      intents: files.join(root, INTENTS, this.bucketName),
     };
   }
 
@@ -318,46 +432,62 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   ): Promise<string> {
     const { files } = native;
     const hash = this._hashOf(key);
-    const target = this._objectPathOf(native, hash);
+    const file = `${hash}-${randomUUID()}`;
+    const target = this._objectPathOf(native, file);
     const temporary = files.join(native.temporary, randomUUID());
     const md5 = createHash('md5');
     let size = 0;
     const source = write.body instanceof Readable ? write.body : Readable.from([write.body]);
+    let intent: FsIntent;
+    let output: Writable;
     try {
-      let output: Writable;
-      try {
-        output = await this._ready(files.createWriteStream(temporary));
-      } catch (e) {
-        source.destroy();
-        throw e;
-      }
-      const counting = new Transform({
-        transform(chunk: Buffer, _encoding, done): void {
-          md5.update(chunk);
-          size += chunk.length;
-          done(null, chunk);
-        },
-      });
-      await pipeline(source, counting, output);
-      await files.mkdir(files.dirname(target), true);
-      await files.rename(temporary, target, write.canOverwrite);
-    } finally {
-      await files.unlink(temporary).catch(() => undefined);
+      intent = await this._intentOf(native, key, file);
+      output = await this._ready(files.createWriteStream(temporary));
+    } catch (e) {
+      source.destroy();
+      throw e;
     }
-    const etag = md5.digest('hex');
-    await this._writeMeta(native, {
-      key,
-      hash,
-      size,
-      lastModified: new Date().toISOString(),
-      etag,
-      contentType: write.contentType,
-      ...(write.contentDisposition === undefined
-        ? {}
-        : { contentDisposition: write.contentDisposition }),
-      ...(write.cacheControl === undefined ? {} : { cacheControl: write.cacheControl }),
-      metadata: write.metadata,
-    });
+    let etag: string;
+    try {
+      try {
+        const counting = new Transform({
+          transform(chunk: Buffer, _encoding, done): void {
+            md5.update(chunk);
+            size += chunk.length;
+            done(null, chunk);
+          },
+        });
+        await pipeline(source, counting, output);
+        await files.mkdir(files.dirname(target), true);
+        await files.rename(temporary, target, false);
+      } finally {
+        await files.unlink(temporary).catch(() => undefined);
+      }
+      etag = md5.digest('hex');
+      // The metadata is the commit: until it is in place the old object stays as it was.
+      await this._writeMeta(
+        native,
+        {
+          key,
+          hash,
+          file,
+          size,
+          lastModified: new Date().toISOString(),
+          etag,
+          contentType: write.contentType,
+          ...(write.contentDisposition === undefined
+            ? {}
+            : { contentDisposition: write.contentDisposition }),
+          ...(write.cacheControl === undefined ? {} : { cacheControl: write.cacheControl }),
+          metadata: write.metadata,
+        },
+        write.canOverwrite,
+      );
+    } catch (e) {
+      await this._settleAfter(native, intent, e);
+      throw e;
+    }
+    await this._settle(native, intent);
     return etag;
   }
 
@@ -375,7 +505,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
     const body = await this._ready(
       native.files.createReadStream(
-        this._objectPathOf(native, meta.hash),
+        this._objectPathOf(native, this._fileOf(meta)),
         range === undefined
           ? undefined
           : { start: range.start, ...(range.end === undefined ? {} : { end: range.end }) },
@@ -416,32 +546,52 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       throw new BucketReportedError(BucketObjectNotFoundError, 'No metadata of the key');
     }
     const hash = this._hashOf(to);
-    const target = this._objectPathOf(native, hash);
+    const file = `${hash}-${randomUUID()}`;
+    const target = this._objectPathOf(native, file);
     const temporary = files.join(native.temporary, randomUUID());
+    const intent = await this._intentOf(native, to, file);
     try {
-      await files.copyFile(this._objectPathOf(native, meta.hash), temporary);
-      await files.mkdir(files.dirname(target), true);
-      await files.rename(temporary, target, canOverwrite);
-    } finally {
-      await files.unlink(temporary).catch(() => undefined);
+      try {
+        await files.copyFile(this._objectPathOf(native, this._fileOf(meta)), temporary);
+        await files.mkdir(files.dirname(target), true);
+        await files.rename(temporary, target, false);
+      } finally {
+        await files.unlink(temporary).catch(() => undefined);
+      }
+      await this._writeMeta(
+        native,
+        { ...meta, key: to, hash, file, lastModified: new Date().toISOString() },
+        canOverwrite,
+      );
+    } catch (e) {
+      await this._settleAfter(native, intent, e);
+      throw e;
     }
-    await this._writeMeta(native, {
-      ...meta,
-      key: to,
-      hash,
-      lastModified: new Date().toISOString(),
-    });
+    await this._settle(native, intent);
     return meta.etag;
   }
 
   protected async deleteObjects(native: BucketFsNative, keys: readonly string[]): Promise<void> {
     for (const key of keys) {
-      // The metadata first: an object without it is no longer an object.
-      const metaPath = this._metaPathOf(native, key);
-      if (await native.files.unlink(metaPath)) {
-        await this._prune(native, metaPath);
+      const meta = await this._readMeta(native, key);
+      if (meta === undefined) {
+        // No object; a data file of the old layout (`<hash>`) without metadata goes too.
+        await native.files.unlink(this._objectPathOf(native, this._hashOf(key)));
+        continue;
       }
-      await native.files.unlink(this._objectPathOf(native, this._hashOf(key)));
+      // The intent first, then the metadata: an object without it is no longer an object, and a
+      // data file that fails to go is settled later instead of staying on the disk for good.
+      const intent = await this._intentOf(native, key);
+      const metaPath = this._metaPathOf(native, key);
+      try {
+        if (await native.files.unlink(metaPath)) {
+          await this._prune(native, metaPath);
+        }
+      } catch (e) {
+        await this._settleAfter(native, intent, e);
+        throw e;
+      }
+      await this._settle(native, intent);
     }
   }
 
@@ -640,9 +790,221 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     return createHash('sha1').update(key).digest('hex');
   }
 
-  /** The path of an object: `<bucket>/<h[0..3]>/<h[3..6]>/<h>`. */
-  private _objectPathOf(native: BucketFsNative, hash: string): string {
-    return native.files.join(native.objects, hash.slice(0, 3), hash.slice(3, 6), hash);
+  /** The path of a data file: `<bucket>/<h[0..3]>/<h[3..6]>/<file>`, the file starting with `h`. */
+  private _objectPathOf(native: BucketFsNative, file: string): string {
+    return native.files.join(native.objects, file.slice(0, 3), file.slice(3, 6), file);
+  }
+
+  /** The data file of an object: its own, or `<hash>` for one written before 2026-11-15. */
+  private _fileOf(meta: FsMeta): string {
+    return meta.file ?? meta.hash;
+  }
+
+  /** Whether a data file holds a version of the key of `hash`. */
+  private _isVersionOf(name: string, hash: string): boolean {
+    return DATA_FILE.test(name) && (name === hash || name.startsWith(`${hash}-`));
+  }
+
+  /** The sweep options with their defaults. */
+  private _sweepOf(): { maxAgeMs: number; intervalMs: number; limit: number } {
+    const sweep = this.options.sweep;
+    return {
+      maxAgeMs: sweep?.maxAgeMs ?? DEFAULT_SWEEP_AGE_MS,
+      intervalMs: sweep?.intervalMs ?? DEFAULT_SWEEP_INTERVAL_MS,
+      limit: sweep?.limit ?? DEFAULT_SWEEP_LIMIT,
+    };
+  }
+
+  /**
+   * Records the intent of a write (`file`, the new data file) or a delete of a key, before any
+   * data file moves: it names the new data file and the one the key has now, so whatever of them
+   * no metadata points to in the end is deleted, by `_settle` or by the sweep.
+   */
+  private async _intentOf(native: BucketFsNative, key: string, file?: string): Promise<FsIntent> {
+    const { files } = native;
+    const current = await this._readMeta(native, key);
+    const intent: FsIntent = {
+      path: files.join(native.intents, `${randomUUID()}${META_SUFFIX}`),
+      key,
+      files: [
+        ...(file === undefined ? [] : [file]),
+        ...(current === undefined ? [] : [this._fileOf(current)]),
+      ],
+    };
+    if (!this._hasIntentFolder) {
+      await files.mkdir(native.intents, true);
+      this._hasIntentFolder = true;
+    }
+    await files.writeFile(intent.path, JSON.stringify({ key, files: intent.files }));
+    return intent;
+  }
+
+  /**
+   * Settles an intent after its operation failed. A timeout may still finish on the file system
+   * (a rename that lands later), so its intent is left to the sweep, which runs once it is older
+   * than `sweep.maxAgeMs`; any other failure is settled now.
+   */
+  private async _settleAfter(native: BucketFsNative, intent: FsIntent, e: unknown): Promise<void> {
+    if (e instanceof BucketReportedError && e.kind === BucketTimeoutError) {
+      log.warn('a timed-out operation leaves its intent to the sweep', {
+        bucket: this.name,
+        intent: intent.path,
+      });
+      return;
+    }
+    await this._settle(native, intent);
+  }
+
+  /**
+   * Settles an intent: deletes each data file of it that the metadata of its key does not point
+   * to, then the intent. Versions of the key the intent does not name (a writer that lost a race)
+   * are deleted when older than `sweep.maxAgeMs`, else the intent is kept for them, so a write
+   * still under way is never touched. Never throws: what fails stays for the sweep.
+   * @returns the number of data files deleted.
+   */
+  private async _settle(native: BucketFsNative, intent: FsIntent): Promise<number> {
+    const { files } = native;
+    try {
+      const meta = await this._readMeta(native, intent.key);
+      const live = meta === undefined ? undefined : this._fileOf(meta);
+      let deleted = 0;
+      for (const file of intent.files) {
+        if (file !== live && (await files.unlink(this._objectPathOf(native, file)))) {
+          deleted++;
+        }
+      }
+      const hash = this._hashOf(intent.key);
+      const folder = files.dirname(this._objectPathOf(native, hash));
+      const strangers = ((await files.readdir(folder)) ?? []).filter(
+        (e) =>
+          e.isFile &&
+          e.name !== live &&
+          !intent.files.includes(e.name) &&
+          this._isVersionOf(e.name, hash),
+      );
+      const maxAgeMs = this._sweepOf().maxAgeMs;
+      const kept: string[] = [];
+      for (const stranger of strangers) {
+        const path = files.join(folder, stranger.name);
+        const found = await files.stat(path);
+        if (found !== undefined && Date.now() - found.mtime.getTime() < maxAgeMs) {
+          kept.push(stranger.name);
+        } else if (await files.unlink(path)) {
+          deleted++;
+        }
+      }
+      if (kept.length > 0) {
+        // Written again, so the sweep looks at them once they are old enough.
+        await files.writeFile(intent.path, JSON.stringify({ key: intent.key, files: kept }));
+      } else {
+        await files.unlink(intent.path);
+      }
+      return deleted;
+    } catch (e) {
+      log.warn('an intent is left to the sweep', e, { bucket: this.name, intent: intent.path });
+      return 0;
+    }
+  }
+
+  /** Starts a sweep unless one runs; its failure is logged, never thrown. */
+  private _sweepInBackground(): void {
+    if (!this.isConnected || this._sweeping !== undefined) {
+      return;
+    }
+    this._sweeping = this._sweep(this.native)
+      .catch((e: unknown) => {
+        log.warn('the sweep of a file system bucket failed; the next one tries again', e, {
+          bucket: this.name,
+        });
+      })
+      .finally(() => {
+        this._sweeping = undefined;
+      });
+  }
+
+  /** The work of `sweep`. */
+  private async _sweep(native: BucketFsNative): Promise<BucketFsSweepResult> {
+    const { files } = native;
+    const { maxAgeMs, limit } = this._sweepOf();
+    let left = limit;
+    let hasMore = false;
+    let temporaryFiles = 0;
+    let intents = 0;
+    let dataFiles = 0;
+    const isOld = async (path: string): Promise<boolean> => {
+      const found = await files.stat(path);
+      return found?.isFile === true && Date.now() - found.mtime.getTime() >= maxAgeMs;
+    };
+    for (const entry of (await files.readdir(native.temporary)) ?? []) {
+      if (!entry.isFile) {
+        continue;
+      }
+      if (this._isClosing) {
+        break;
+      }
+      if (left-- <= 0) {
+        hasMore = true;
+        break;
+      }
+      const path = files.join(native.temporary, entry.name);
+      if ((await isOld(path)) && (await files.unlink(path))) {
+        temporaryFiles++;
+      }
+    }
+    const pending = hasMore || this._isClosing ? [] : ((await files.readdir(native.intents)) ?? []);
+    for (const entry of pending) {
+      if (!entry.isFile) {
+        continue;
+      }
+      if (this._isClosing) {
+        break;
+      }
+      if (left-- <= 0) {
+        hasMore = true;
+        break;
+      }
+      const path = files.join(native.intents, entry.name);
+      if (!(await isOld(path))) {
+        continue;
+      }
+      const intent = this._parseIntent(path, await files.readFile(path));
+      if (intent === undefined) {
+        await files.unlink(path);
+      } else {
+        dataFiles += await this._settle(native, intent);
+      }
+      intents++;
+    }
+    const result = { temporaryFiles, intents, dataFiles, hasMore };
+    if (temporaryFiles + intents + dataFiles > 0 || hasMore) {
+      log.info('the sweep of a file system bucket removed leftovers', {
+        bucket: this.name,
+        ...result,
+        limit,
+        maxAgeMs,
+      });
+    }
+    return result;
+  }
+
+  /** An intent read from its file, or `undefined` when it is not one (cut by a crash). */
+  private _parseIntent(path: string, text: string | undefined): FsIntent | undefined {
+    if (text === undefined) {
+      return undefined;
+    }
+    try {
+      const { key, files } = JSON.parse(text) as { key?: unknown; files?: unknown };
+      if (typeof key !== 'string' || !Array.isArray(files)) {
+        return undefined;
+      }
+      const hash = this._hashOf(key);
+      const valid = files.filter(
+        (f): f is string => typeof f === 'string' && this._isVersionOf(f, hash),
+      );
+      return { path, key, files: valid };
+    } catch {
+      return undefined;
+    }
   }
 
   /** The metadata folder of key segments, each escaped as a folder. */
@@ -702,15 +1064,22 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
   }
 
-  /** Writes the metadata of an object: into a temporary file, then renamed into place. */
-  private async _writeMeta(native: BucketFsNative, meta: FsMeta): Promise<void> {
+  /**
+   * Writes the metadata of an object: into a temporary file, then renamed into place, which
+   * commits the write; without `canOverwrite` it fails when the key is an object.
+   */
+  private async _writeMeta(
+    native: BucketFsNative,
+    meta: FsMeta,
+    canOverwrite: boolean,
+  ): Promise<void> {
     const { files } = native;
     const target = this._metaPathOf(native, meta.key);
     const temporary = files.join(native.temporary, randomUUID());
     try {
       await files.mkdir(files.dirname(target), true);
       await files.writeFile(temporary, JSON.stringify(meta));
-      await files.rename(temporary, target, true);
+      await files.rename(temporary, target, canOverwrite);
     } finally {
       await files.unlink(temporary).catch(() => undefined);
     }
@@ -724,7 +1093,15 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
     try {
       const meta = JSON.parse(text) as Partial<FsMeta>;
-      return meta.key === key && typeof meta.hash === 'string' && typeof meta.size === 'number'
+      const isFile =
+        meta.file === undefined ||
+        (typeof meta.file === 'string' &&
+          DATA_FILE.test(meta.file) &&
+          meta.file.startsWith(String(meta.hash)));
+      return meta.key === key &&
+        typeof meta.hash === 'string' &&
+        typeof meta.size === 'number' &&
+        isFile
         ? (meta as FsMeta)
         : undefined;
     } catch {

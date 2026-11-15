@@ -1,5 +1,5 @@
 import { Field, Sealed } from '@leyyo/core';
-import { BucketFsLinkConfig } from '@leyyo/bucket-fs';
+import { BucketFsLinkConfig, BucketFsSweepConfig } from '@leyyo/bucket-fs';
 import { LegacySftpConfig } from '@leyyo/legacy-sftp';
 import type { BucketSftpOptions } from './sftp.config.ts';
 
@@ -27,4 +27,6 @@ export class BucketSftpFields extends LegacySftpConfig implements BucketSftpOpti
   @Field('integer | undefined') requestTimeoutMs: number | undefined;
   /** Signed links, served by the application's route. */
   @Field(BucketFsLinkConfig) link!: BucketFsLinkConfig;
+  /** The sweep of leftovers (`_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT`). */
+  @Field(BucketFsSweepConfig) sweep!: BucketFsSweepConfig;
 }

@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
@@ -5,6 +6,7 @@ import {
   BucketAuthenticationError,
   BucketConflictError,
   BucketObjectNotFoundError,
+  BucketQuotaError,
   BucketRangeError,
   buckets,
   BucketStorageError,
@@ -74,7 +76,11 @@ describe('[2.2] errors', () => {
       [apiError(416), BucketRangeError],
       [apiError(401), BucketAuthenticationError],
       [apiError(403), BucketAuthenticationError],
-      [apiError(429), BucketTimeoutError],
+      [apiError(429), BucketQuotaError],
+      [
+        Object.assign(apiError(403), { errors: [{ reason: 'rateLimitExceeded' }] }),
+        BucketQuotaError,
+      ],
       [apiError(408), BucketTimeoutError],
       [apiError(503), BucketUnavailableError],
       [Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }), BucketUnavailableError],
@@ -162,5 +168,43 @@ describe('[4.2] sealed fields', () => {
       .map((e) => e.member)
       .sort();
     expect(sealed).toEqual(['apiEndpoint', 'name', 'prefix', 'projectId', 'shouldCreate']);
+  });
+});
+
+describe('[4.3] reads', () => {
+  it('[4.3.1] the bytes are read from the generation of the metadata, so an overwrite in between never mixes them', async () => {
+    // Generation 7 was current at getMetadata; generation 8 replaced it before the body was read.
+    const asked: unknown[] = [];
+    const fake = {
+      bucket: () => ({
+        file: (_key: string, options?: { generation?: number | string }) => {
+          asked.push(options?.generation);
+          return {
+            getMetadata: () =>
+              Promise.resolve([
+                { generation: '7', size: '2', etag: 'e7', contentType: 'text/plain' },
+              ]),
+            createReadStream: () =>
+              Readable.from([Buffer.from(options?.generation === '7' ? 'v7' : 'v8-longer')]),
+          };
+        },
+      }),
+    } as unknown as Storage;
+    const bucket = BucketGcs.create('generation').configure({ name: 'x' }).attach();
+    const object = await (
+      bucket as unknown as {
+        readObject(
+          native: Storage,
+          key: string,
+        ): Promise<{ info: { size: number }; body: Readable }>;
+      }
+    ).readObject(fake, 'a.txt');
+    const chunks: Buffer[] = [];
+    for await (const chunk of object.body as AsyncIterable<Buffer>) {
+      chunks.push(chunk);
+    }
+    expect(asked.at(-1)).toBe('7');
+    expect(object.info.size).toBe(2);
+    expect(Buffer.concat(chunks).toString()).toBe('v7');
   });
 });

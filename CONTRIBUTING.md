@@ -24,7 +24,7 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
   driver reads its options when it opens, never in its constructor.
 - `@leyyo/bucket-s3` is the generic S3 driver; every S3 vendor has a package of its own built on it
   (`BucketAws`, `BucketMinio`, ...), with its own config and keys and no fallback (`dsr.5.7`). A
-  vendor overrides `preset`, `hasConditionalPut` and `needsEndpoint`.
+  vendor overrides `preset`, `hasConditionalPut` and `isEndpointRequired`.
 - No package reads environment variables itself: a driver's config is read only when an
   application configures a bucket with it.
 - The fields of a config class that say where and as whom a bucket connects (the bucket's name and

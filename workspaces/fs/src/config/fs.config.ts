@@ -19,6 +19,21 @@ export interface BucketFsLinkOptions {
   readonly secret?: string | undefined;
 }
 
+/**
+ * The sweep of a file system bucket: what a write or a delete leaves behind when the process dies
+ * or the file system fails in the middle (half-written files in `<root>/.leyyo-tmp`, data files no
+ * metadata points to) is removed once it is older than `maxAgeMs`; at connect, then every
+ * `intervalMs`, at most `limit` entries a run.
+ */
+export interface BucketFsSweepOptions {
+  /** How old a leftover must be before it is removed; 24 hours (86400000) by default. */
+  readonly maxAgeMs?: number | undefined;
+  /** The time between two sweeps; 1 hour (3600000) by default, `0` for a sweep at connect only. */
+  readonly intervalMs?: number | undefined;
+  /** How many leftovers one sweep looks at, at most; 1000 by default. */
+  readonly limit?: number | undefined;
+}
+
 /** The options of a file system bucket. */
 export interface BucketFsOptions extends BucketOptions {
   /** The folder of the bucket under the root. */
@@ -35,6 +50,8 @@ export interface BucketFsOptions extends BucketOptions {
   readonly requireMount?: boolean | undefined;
   /** Signed links, served by the application's route; without them `signUrl` is refused. */
   readonly link?: BucketFsLinkOptions | undefined;
+  /** The sweep of leftovers: 24 hours old, every hour, 1000 a run by default. */
+  readonly sweep?: BucketFsSweepOptions | undefined;
 }
 
 /** The link part of the config (`<PREFIX>_LINK_BASE_URL`, `_LINK_SECRET`). */
@@ -45,9 +62,19 @@ export class BucketFsLinkConfig implements BucketFsLinkOptions {
   @Field('text | undefined') @Secret() @Sealed() secret: string | undefined;
 }
 
+/** The sweep part of the config (`<PREFIX>_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT`). */
+export class BucketFsSweepConfig implements BucketFsSweepOptions {
+  /** How old a leftover must be before it is removed; 86400000 (24 hours) when missing. */
+  @Field('integer | undefined') maxAgeMs: number | undefined;
+  /** The time between two sweeps; 3600000 (1 hour) when missing, `0` for none after connect. */
+  @Field('integer | undefined') intervalMs: number | undefined;
+  /** How many leftovers one sweep looks at, at most; 1000 when missing. */
+  @Field('integer | undefined') limit: number | undefined;
+}
+
 /**
  * The config of a file system bucket, `BUCKET_FS_*` (`_NAME`, `_ROOT`, `_REQUIRE_MOUNT`,
- * `_LINK_BASE_URL`, `_LINK_SECRET` and those every bucket shares: `_PREFIX`, `_SHOULD_CREATE`,
+ * `_LINK_BASE_URL`, `_LINK_SECRET`, `_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT` and those every bucket shares: `_PREFIX`, `_SHOULD_CREATE`,
  * `_LINK_TTL_SECONDS`, `_REQUEST_TIMEOUT_MS`), read only when a bucket uses it
  * (`.configure(BUCKET_FS_CONFIG)`).
  */
@@ -59,4 +86,6 @@ export class BucketFsConfig extends BucketCommonConfig implements BucketFsOption
   @Field('boolean | undefined') @Sealed() requireMount: boolean | undefined;
   /** Signed links. */
   @Field(BucketFsLinkConfig) link!: BucketFsLinkConfig;
+  /** The sweep of leftovers. */
+  @Field(BucketFsSweepConfig) sweep!: BucketFsSweepConfig;
 }

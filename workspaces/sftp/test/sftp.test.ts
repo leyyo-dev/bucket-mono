@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -308,11 +308,13 @@ describe('[5.2] layout', () => {
     await bucket.put('docs/a.txt', 'hello', { contentType: 'text/plain' });
     const hash = createHash('sha1').update('tenants/acme/docs/a.txt').digest('hex');
     const root = join(server.folder, ROOT);
-    const path = join(root, 'layout', hash.slice(0, 3), hash.slice(3, 6), hash);
-    expect(await readFile(path, 'utf8')).toBe('hello');
     const metaPath = join(root, '.leyyo-meta', 'layout', 'tenants', 'acme', 'docs', 'a.txt.json');
     const meta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
     expect(meta).toMatchObject({ key: 'tenants/acme/docs/a.txt', hash, size: 5 });
+    // One data file per write: the hash of the key and a UUID.
+    expect(meta['file']).toMatch(new RegExp(`^${hash}-[0-9a-f-]{36}$`));
+    const path = join(root, 'layout', hash.slice(0, 3), hash.slice(3, 6), String(meta['file']));
+    expect(await readFile(path, 'utf8')).toBe('hello');
     expect(await readdir(join(root, '.leyyo-tmp'))).toEqual([]);
     await bucket.delete('docs/a.txt');
     expect(await stat(path).catch(() => undefined)).toBeUndefined();
@@ -485,7 +487,10 @@ describe('[5.4] sharing (dsr.5.5)', () => {
     // The shared connection stays its own host's.
     expect(root.isConnected).toBe(true);
     const hash = hashOf('a');
-    const path = `shared/${hash.slice(0, 3)}/${hash.slice(3, 6)}/${hash}`;
+    const meta = JSON.parse(
+      new TextDecoder().decode(await root.read('.leyyo-meta/shared/a.json')),
+    ) as { file: string };
+    const path = `shared/${hash.slice(0, 3)}/${hash.slice(3, 6)}/${meta.file}`;
     expect(new TextDecoder().decode(await root.read(path))).toBe('shared');
     await root.close();
   });
@@ -661,5 +666,36 @@ describe('[5.7] sealed fields', () => {
     expect(sealed.filter((f) => ['linkTtlSeconds', 'requestTimeoutMs'].includes(f ?? ''))).toEqual(
       [],
     );
+  });
+});
+
+describe('[5.8] sweep', () => {
+  afterEach(() => {
+    buckets.$testReset();
+  });
+
+  it('[5.8.1] connect sweeps temporary files older than maxAgeMs over SFTP and keeps newer ones', async () => {
+    const temporary = join(server.folder, ROOT, '.leyyo-tmp');
+    await mkdir(temporary, { recursive: true });
+    await writeFile(join(temporary, 'stale-upload'), 'half');
+    await writeFile(join(temporary, 'fresh-upload'), 'half');
+    const old = new Date(Date.now() - 2 * 86_400_000);
+    await utimes(join(temporary, 'stale-upload'), old, old);
+    const bucket = BucketSftp.create('sweep')
+      .configure({ ...serverOf(), name: 'sweep', shouldCreate: true, sweep: { intervalMs: 0 } })
+      .attach();
+    await bucket.connect();
+    // The sweep of connect runs in the background.
+    for (let index = 0; index < 50 && (await readdir(temporary)).length > 1; index++) {
+      await testTool.settle(20);
+    }
+    expect(await readdir(temporary)).toEqual(['fresh-upload']);
+    expect(await bucket.sweep()).toEqual({
+      temporaryFiles: 0,
+      intents: 0,
+      dataFiles: 0,
+      hasMore: false,
+    });
+    await bucket.close();
   });
 });

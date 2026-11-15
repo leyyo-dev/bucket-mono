@@ -44,14 +44,17 @@ BucketFs.create('files')
   .attach();
 ```
 
-| Option         | Key                       | Meaning                                                       |
-| -------------- | ------------------------- | ------------------------------------------------------------- |
-| `name`         | `BUCKET_FS_NAME`          | the bucket folder under the root (required)                   |
-| `root`         | `BUCKET_FS_ROOT`          | the mounted folder that holds the buckets (required)          |
-| `requireMount` | `BUCKET_FS_REQUIRE_MOUNT` | the root must be a mount point; `false` by default            |
-| `link.baseUrl` | `BUCKET_FS_LINK_BASE_URL` | the application's route for links; no links without it        |
-| `link.secret`  | `BUCKET_FS_LINK_SECRET`   | the HMAC secret of the links, at least 32 characters (secret) |
-| `prefix`, ...  | `BUCKET_FS_PREFIX`, ...   | the options every bucket has (`_SHOULD_CREATE`, ...)          |
+| Option             | Key                           | Meaning                                                                 |
+| ------------------ | ----------------------------- | ----------------------------------------------------------------------- |
+| `name`             | `BUCKET_FS_NAME`              | the bucket folder under the root (required)                             |
+| `root`             | `BUCKET_FS_ROOT`              | the mounted folder that holds the buckets (required)                    |
+| `requireMount`     | `BUCKET_FS_REQUIRE_MOUNT`     | the root must be a mount point; `false` by default                      |
+| `link.baseUrl`     | `BUCKET_FS_LINK_BASE_URL`     | the application's route for links; no links without it                  |
+| `link.secret`      | `BUCKET_FS_LINK_SECRET`       | the HMAC secret of the links, at least 32 characters (secret)           |
+| `sweep.maxAgeMs`   | `BUCKET_FS_SWEEP_MAX_AGE_MS`  | how old a leftover must be before the sweep removes it; 86400000 (24 h) |
+| `sweep.intervalMs` | `BUCKET_FS_SWEEP_INTERVAL_MS` | the time between two sweeps; 3600000 (1 h), `0` for connect only        |
+| `sweep.limit`      | `BUCKET_FS_SWEEP_LIMIT`       | how many leftovers one sweep looks at, at most; 1000                    |
+| `prefix`, ...      | `BUCKET_FS_PREFIX`, ...       | the options every bucket has (`_SHOULD_CREATE`, ...)                    |
 
 `requestTimeoutMs` (`BUCKET_FS_REQUEST_TIMEOUT_MS`) limits the check of the root and the bucket
 at the start and in `ping`, and every request of `put`, `get`, `list`, `copy` and `delete` (each
@@ -73,25 +76,53 @@ without it a missing bucket folder is `BucketNotFoundError`.
 ```text
 <root>/
 ├── .leyyo-tmp/                       files being written, renamed into place
+├── .leyyo-intents/uploads/           one file per write or delete under way (below)
 ├── .leyyo-meta/
 │   └── uploads/                      the bucket's metadata, one file per key, by the key's path
 │       └── tenants/acme/docs/
-│           └── a.txt.json            { key, hash, size, lastModified, etag, contentType, ... }
+│           └── a.txt.json            { key, hash, file, size, lastModified, etag, contentType, ... }
 └── uploads/                          the bucket's objects, by the SHA-1 of the full key
     └── 7c2/
         └── 593/
-            └── 7c2593bd2ce4b949c773c7acbe317e71eb811963
+            └── 7c2593bd2ce4b949c773c7acbe317e71eb811963-<uuid>
 ```
 
-An object lives at `<root>/<bucket>/<h[0..3]>/<h[3..6]>/<h>`, `h` the SHA-1 hex of its full key
-(the prefix included), so no folder grows past 4096 entries and key names never reach the file
-system. It is written into `.leyyo-tmp` and renamed into place (one file system, so the rename is
-atomic and a reader never sees half a file); `canOverwrite: false` links it into place instead,
-which fails when it exists. The metadata file is written after the object, the same way, and
-makes the object: `stat`, `exists` and `list` read the metadata tree, `get` and `copy` follow its
-hash. A file put into the bucket folder by other means is not an object. A key can be an object
+An object lives at `<root>/<bucket>/<h[0..3]>/<h[3..6]>/<h>-<uuid>`, `h` the SHA-1 hex of its full
+key (the prefix included) and a new UUID per write, so no folder grows past 4096 entries and key
+names never reach the file system. It is written into `.leyyo-tmp` and renamed into place under
+its own name (one file system, so the rename is atomic and a reader never sees half a file). The
+metadata file names that data file; it is written after the data the same way and its rename
+commits the write (`canOverwrite: false` links it into place instead, which fails when the key is
+an object). So a write that fails before the commit leaves the old object whole: never new bytes
+with an old size or etag. `stat`, `exists` and `list` read the metadata tree, `get` and `copy`
+follow its data file. Objects written before 2026-11-15 keep their data at `<h>` and are read,
+replaced and deleted as they are. A file put into the bucket folder by other means is not an
+object. A key can be an object
 and a folder at once (`a` and `a/b`); in the metadata tree a folder segment ending with `.json`
 (and `~`s) gets one `~` more, so `a.json/b` never meets the metadata of `a`.
+
+## Leftovers and the sweep
+
+A process killed in the middle of a write, or a file system that fails halfway (an SFTP or NFS
+drop), can leave a half-written file in `.leyyo-tmp` or a data file no metadata points to. Before
+it moves any data, a write, a copy or a delete records an intent,
+`<root>/.leyyo-intents/<bucket>/<uuid>.json`, naming the data files it may leave behind: the new
+one and the one the key has now. When the operation ends the intent is settled: every file of it
+that the metadata of its key does not point to is deleted (the replaced data after an overwrite,
+the new data after a failed write, the data of a deleted key), then the intent. A delete removes
+the metadata first, so the object is gone at once even when its data file fails to go.
+
+What is left is removed by the sweep: at connect (in the background; the start never waits for
+it), then every `sweep.intervalMs` (1 hour) on an unref'd timer, at most `sweep.limit` (1000)
+entries a run, it deletes the files of `.leyyo-tmp` older than `sweep.maxAgeMs` (24 hours; shared
+by the buckets of the root) and settles the intents of the bucket older than that. A timed-out
+operation leaves its intent to the sweep, since the file system may still finish it. Every sweep
+that removes something logs the counts at `info` (`leyyo.bucket.fs`); a failed one logs a
+warning and the next one tries again. `bucket.sweep()` runs one now and gives
+`{ temporaryFiles, intents, dataFiles, hasMore }`. `close()` stops the timer and waits for a
+running sweep, which stops early. A file being written keeps a fresh time, so it is never swept;
+keep `sweep.maxAgeMs` well above the longest upload. Data files without metadata written before
+2026-11-15 (the `<h>` layout) have no intent and are not swept.
 
 ## Giving the root
 
@@ -170,6 +201,9 @@ temporary }`.
 | `BUCKET_FS_REQUIRE_MOUNT`      | boolean \| undefined | (optional) |        |         |
 | `BUCKET_FS_LINK_BASE_URL`      | text \| undefined    | (optional) |        |         |
 | `BUCKET_FS_LINK_SECRET`        | text \| undefined    | (optional) |        |         |
+| `BUCKET_FS_SWEEP_MAX_AGE_MS`   | integer \| undefined | (optional) |        |         |
+| `BUCKET_FS_SWEEP_INTERVAL_MS`  | integer \| undefined | (optional) |        |         |
+| `BUCKET_FS_SWEEP_LIMIT`        | integer \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

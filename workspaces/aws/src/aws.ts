@@ -52,7 +52,7 @@ export class BucketAws extends BucketS3 {
   }
 
   /** AWS has its own endpoint; `endpoint` is optional. */
-  protected override get needsEndpoint(): boolean {
+  protected override get isEndpointRequired(): boolean {
     return false;
   }
 }

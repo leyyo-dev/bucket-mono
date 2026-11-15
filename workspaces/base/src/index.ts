@@ -26,20 +26,19 @@ export {
   type BucketSignOptions,
   type BucketWrite,
 } from './base.ts';
-export {
-  BucketAuthenticationError,
-  BucketConflictError,
-  BucketInputError,
-  BucketNotFoundError,
-  BucketObjectNotFoundError,
-  BucketObjectTooLargeError,
-  BucketRangeError,
-  BucketReportedError,
-  BucketStorageError,
-  BucketTimeoutError,
-  BucketUnavailableError,
-  type BucketErrorClass,
-} from './errors.ts';
+export { BucketAuthenticationError } from './bucket-authentication.error.ts';
+export { BucketConflictError } from './bucket-conflict.error.ts';
+export { BucketInputError } from './bucket-input.error.ts';
+export { BucketNotFoundError } from './bucket-not-found.error.ts';
+export { BucketObjectNotFoundError } from './bucket-object-not-found.error.ts';
+export { BucketObjectTooLargeError } from './bucket-object-too-large.error.ts';
+export { BucketQuotaError } from './bucket-quota.error.ts';
+export { BucketRangeError } from './bucket-range.error.ts';
+export { BucketReportedError } from './bucket-reported.error.ts';
+export { BucketStorageError } from './bucket-storage.error.ts';
+export { BucketTimeoutError } from './bucket-timeout.error.ts';
+export { BucketUnavailableError } from './bucket-unavailable.error.ts';
+export type { BucketErrorClass } from './base.ts';
 export { BucketHost } from './host.ts';
 export type { BucketHook } from './hooks.ts';
 export { InjectBucket } from './inject.ts';

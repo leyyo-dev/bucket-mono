@@ -73,7 +73,7 @@ ignores the header, the others are not known to keep it) it checks the target fi
 another media type is refused.
 
 A driver of its own (a subclass) overrides three protected getters: `preset` (the client options
-the storage needs), `hasConditionalPut` and `needsEndpoint`.
+the storage needs), `hasConditionalPut` and `isEndpointRequired`.
 
 What the storages do differently, and the driver cannot change:
 

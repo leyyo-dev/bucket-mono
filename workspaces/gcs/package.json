@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-gcs",
-  "version": "4.1.19",
+  "version": "4.1.20",
   "description": "The Google Cloud Storage driver of the Leyyo bucket base, on @google-cloud/storage",
   "keywords": [
     "leyyo",

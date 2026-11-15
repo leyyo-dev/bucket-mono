@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { config, connections } from '@leyyo/core';
+import { config, connections, TooManyRequestsError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
@@ -7,6 +7,8 @@ import {
   BucketAuthenticationError,
   BucketHost,
   BucketNotFoundError,
+  BucketQuotaError,
+  BucketReportedError,
   buckets,
   BucketTimeoutError,
   BucketUnavailableError,
@@ -42,5 +44,27 @@ describe('[5.1] health checks', () => {
       expect(connections.find('bucket', 'cache')?.isUp, error.message).toBe(true);
     }
     await cache.put('a.txt', 'x');
+  });
+
+  it('[5.1.6] throttling is BucketQuotaError (429, 2026-11-15); it fails that call only', async () => {
+    config.load({ sources: [testTool.source()] });
+    const cache = FakeBucket.create('cache').configure({}).optional().attach();
+    const host = new BucketHost();
+    await host.connect();
+    onTestFinished(() => host.close());
+    cache.failWrite = fakeLibraryError('quota', 'SlowDown');
+    const failure = await cache.put('a.txt', 'x').catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(BucketQuotaError);
+    expect(failure).toBeInstanceOf(TooManyRequestsError);
+    expect(failure).not.toBeInstanceOf(BucketUnavailableError);
+    expect((failure as BucketQuotaError).params['$status']).toBe(429);
+    expect(connections.find('bucket', 'cache')?.isUp).toBe(true);
+    await cache.put('a.txt', 'x');
+  });
+
+  it('[5.1.7] a driver may report throttling as BucketQuotaError', () => {
+    const bucket = FakeBucket.create('reported').configure({}).attach();
+    const reported = BucketReportedError.of(BucketQuotaError, 'throttled', new Error('SlowDown'));
+    expect(bucket.mapError(reported, 'put', 'a.txt')).toBeInstanceOf(BucketQuotaError);
   });
 });

@@ -8,6 +8,7 @@ import {
   BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
+  BucketQuotaError,
   BucketRangeError,
   BucketReportedError,
   BucketSetup,
@@ -47,6 +48,9 @@ const OWN_KEYS = ['projectId', 'apiEndpoint'] as const;
 /** A scheme at the start of an endpoint. */
 const SCHEME = /^\w+:\/\//;
 
+/** The reasons of a GCS error for a rate limit. */
+const RATE_LIMITS: ReadonlySet<string> = new Set(['rateLimitExceeded', 'userRateLimitExceeded']);
+
 /** HTTP statuses of a GCS answer. */
 const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   401: BucketAuthenticationError,
@@ -56,7 +60,7 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   412: BucketConflictError,
   416: BucketRangeError,
   408: BucketTimeoutError,
-  429: BucketTimeoutError,
+  429: BucketQuotaError,
   500: BucketUnavailableError,
   502: BucketUnavailableError,
   503: BucketUnavailableError,
@@ -163,13 +167,14 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     key: string,
     range?: BucketRange,
   ): Promise<BucketObject> {
-    const file = this._fileOf(native, key);
-    const [metadata] = await file.getMetadata();
+    const [metadata] = await this._fileOf(native, key).getMetadata();
     const info = this._infoOf(key, metadata);
     if (range !== undefined && range.start >= info.size) {
       throw new BucketReportedError(BucketRangeError);
     }
-    const body = file.createReadStream({
+    // The bytes of the generation the info is of: an overwrite in between never pairs the old
+    // size and etag with the new bytes (that read fails as not found instead).
+    const body = this._fileOf(native, key, metadata.generation).createReadStream({
       // A part has no checksum of its own.
       ...(range === undefined ? {} : { start: range.start, validation: false as const }),
       ...(range?.end === undefined ? {} : { end: range.end }),
@@ -260,9 +265,24 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     // GCS gives the HTTP status in `code`, a socket its error code.
     const code = this.fieldOf(e, 'code');
     if (typeof code === 'number') {
-      return STATUSES[code];
+      return this._isRateLimit(e) ? BucketQuotaError : STATUSES[code];
     }
     return this.isNetworkCode(code) ? BucketUnavailableError : undefined;
+  }
+
+  /**
+   * Whether the API refused the request for a rate limit by the reason of its error, which it may
+   * answer with 403 as well as 429.
+   */
+  private _isRateLimit(e: unknown): boolean {
+    const errors = this.fieldOf(e, 'errors');
+    return (
+      Array.isArray(errors) &&
+      errors.some((i: unknown) => {
+        const reason = this.fieldOf(i, 'reason');
+        return typeof reason === 'string' && RATE_LIMITS.has(reason);
+      })
+    );
   }
 
   /** The options of the client: `.native(...)`, the options over it. */
@@ -295,9 +315,11 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     return SCHEME.test(endpoint) ? endpoint : `http://${endpoint}`;
   }
 
-  /** The file of a full key. */
-  private _fileOf(native: Storage, key: string): File {
-    return native.bucket(this.bucketName).file(key);
+  /** The file of a full key; of one generation when it is given. */
+  private _fileOf(native: Storage, key: string, generation?: number | string): File {
+    return native
+      .bucket(this.bucketName)
+      .file(key, generation === undefined ? undefined : { generation });
   }
 
   /** What the storage knows of an object, from its metadata. */

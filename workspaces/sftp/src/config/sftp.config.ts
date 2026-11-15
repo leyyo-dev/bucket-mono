@@ -28,7 +28,8 @@ export interface BucketSftpOptions
  * The config of an SFTP bucket, `BUCKET_SFTP_*`, read only when a bucket uses it
  * (`.configure(BUCKET_SFTP_CONFIG)`). It is a fork of `LegacySftpConfig` under its own prefix
  * (`dsr.5.2`) with the bucket's fields (`_NAME`, `_PREFIX`, `_SHOULD_CREATE`, `_LINK_TTL_SECONDS`,
- * `_REQUEST_TIMEOUT_MS`, `_LINK_BASE_URL`, `_LINK_SECRET`). A key that is not set falls back to
+ * `_REQUEST_TIMEOUT_MS`, `_LINK_BASE_URL`, `_LINK_SECRET`, `_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`,
+ * `_SWEEP_LIMIT`). A key that is not set falls back to
  * `LEGACY_SFTP_*` (`dsr.5.6`), so one set of keys serves both and the connection is shared; the
  * secrets do not (`BUCKET_SFTP_PASSWORD`, `_PRIVATE_KEY`, `_PASSPHRASE`, `_LINK_SECRET` are set
  * on their own). A bucket named other than `main` reads `BUCKET_SFTP_<NAME>_*`, without fallback.

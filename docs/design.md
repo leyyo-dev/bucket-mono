@@ -85,7 +85,8 @@ one) `key` in the params and the original as the cause:
 | Class                       | Status | When                                                                                  |
 | --------------------------- | ------ | ------------------------------------------------------------------------------------- |
 | `BucketUnavailableError`    | 503    | unreachable, or the connection is closed; the only class that marks a connection down |
-| `BucketTimeoutError`        | 504    | one request did not finish in time, or the storage throttled it                       |
+| `BucketTimeoutError`        | 504    | one request did not finish in time                                                    |
+| `BucketQuotaError`          | 429    | the storage throttled the request (`SlowDown`, `ServerBusy`, a 429)                   |
 | `BucketAuthenticationError` | 500    | credentials, signature or permission refused                                          |
 | `BucketNotFoundError`       | 500    | the bucket (container, folder) itself is missing                                      |
 | `BucketObjectNotFoundError` | 404    | no object of the key                                                                  |
@@ -96,7 +97,12 @@ one) `key` in the params and the original as the cause:
 | `BucketStorageError`        | 500    | anything else                                                                         |
 
 A missing bucket is the setup's fault, not the caller's, so it is 500 and not 404; like refused
-credentials it never marks the connection down (2026-11-14), only `BucketUnavailableError` does. Mistakes in
+credentials it never marks the connection down (2026-11-14), only `BucketUnavailableError` does.
+Throttling is `BucketQuotaError`, a 429, never a 504 or a 503 (the user's decision of 2026-11-15,
+for every leyyo package; before, it was `BucketTimeoutError`): S3's `SlowDown` (and MinIO's
+`SlowDownRead` / `SlowDownWrite`, `Throttling`, `ThrottlingException`,
+`TooManyRequestsException`), Azure's `ServerBusy`, GCS's `rateLimitExceeded` and
+`userRateLimitExceeded` and a 429 of any of them. Like a timeout, it fails that call only. Mistakes in
 the code (an unknown option, a stream with `canOverwrite: false`, links without the `link` option of the file system driver)
 are developer errors.
 
@@ -142,10 +148,19 @@ and the health check instead of filling the node's disk.
 
 ```text
 <root>/
-├── <bucket>/<h[0..3]>/<h[3..6]>/<h>   the object; h = SHA-1 hex of the full key
-├── .leyyo-meta/<bucket>/<key>.json    key, hash, size, time, etag, headers, metadata
-└── .leyyo-tmp/                        writes, renamed into place (same file system: atomic)
+├── <bucket>/<h[0..3]>/<h[3..6]>/<h>-<uuid>  the object; h = SHA-1 hex of the full key
+├── .leyyo-meta/<bucket>/<key>.json          key, hash, data file, size, time, etag, headers, metadata
+├── .leyyo-intents/<bucket>/<uuid>.json      writes and deletes under way
+└── .leyyo-tmp/                              writes, renamed into place (same file system: atomic)
 ```
+
+Bounded leftovers (2026-11-15): every write puts its data under a name of its own and the rename
+of the metadata commits it, so a failed or timed-out metadata write never pairs new bytes with an
+old size or etag; a delete removes the metadata first. Each write, copy and delete records an
+intent naming the data files it may leave behind and settles it at its end; the sweep (at connect,
+then hourly, 1000 entries a run) settles intents and deletes `.leyyo-tmp` files older than 24 hours
+(`sweep.maxAgeMs`, `.intervalMs`, `.limit`; `BUCKET_FS_SWEEP_*`), logging the counts. Objects of
+the old layout (`<h>`) are read and replaced as they are.
 
 Objects spread over at most 4096 × 4096 folders whatever the keys look like; the metadata keeps
 the key's own path, so `list` walks it in key order by prefix. A file put into the bucket folder by

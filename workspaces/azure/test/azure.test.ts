@@ -6,6 +6,7 @@ import {
   BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
+  BucketQuotaError,
   BucketRangeError,
   buckets,
   BucketStorageError,
@@ -108,7 +109,8 @@ describe('[2.2] errors', () => {
       [restError('ConditionNotMet', 412), BucketConflictError],
       [restError('InvalidRange', 416), BucketRangeError],
       [restError('AuthorizationPermissionMismatch', 403), BucketAuthenticationError],
-      [restError('ServerBusy', 503), BucketTimeoutError],
+      [restError('ServerBusy', 503), BucketQuotaError],
+      [restError(undefined, 429), BucketQuotaError],
       [restError(undefined, 504), BucketTimeoutError],
       [restError('REQUEST_SEND_ERROR'), BucketUnavailableError],
       [
