@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-sftp",
-  "version": "4.1.21",
+  "version": "2.0.0",
   "description": "The SFTP driver of the Leyyo bucket base, built on @leyyo/bucket-fs and @leyyo/legacy-sftp: a folder of an SFTP server as a bucket",
   "keywords": [
     "leyyo",
@@ -58,20 +58,20 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.188",
-    "@leyyo/bucket": "^4.1.0",
-    "@leyyo/bucket-fs": "^4.1.0",
-    "@leyyo/legacy": "^0.1.12",
-    "@leyyo/legacy-ssh": "^0.1.12",
-    "@leyyo/legacy-sftp": "^0.1.12"
+    "@leyyo/core": "^2.0.0",
+    "@leyyo/bucket": "^2.0.0",
+    "@leyyo/bucket-fs": "^2.0.0",
+    "@leyyo/legacy": "^2.0.0",
+    "@leyyo/legacy-ssh": "^2.0.0",
+    "@leyyo/legacy-sftp": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.223",
+    "@leyyo/core": "^2.0.0",
     "@leyyo/bucket": "*",
     "@leyyo/bucket-fs": "*",
-    "@leyyo/legacy": "^0.1.12",
-    "@leyyo/legacy-ssh": "^0.1.12",
-    "@leyyo/legacy-sftp": "^0.1.12",
-    "@leyyo/test": "^0.1.10"
+    "@leyyo/legacy": "^2.0.0",
+    "@leyyo/legacy-ssh": "^2.0.0",
+    "@leyyo/legacy-sftp": "^2.0.0",
+    "@leyyo/test": "^2.0.0"
   }
 }
