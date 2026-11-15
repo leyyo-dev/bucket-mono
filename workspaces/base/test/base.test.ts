@@ -1,5 +1,7 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { DeveloperError, Injectable } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -14,6 +16,7 @@ import {
   BucketReportedError,
   buckets,
   BucketStorageError,
+  BucketTimeoutError,
   BucketUnavailableError,
   InjectBucket,
   type BucketBase,
@@ -308,5 +311,113 @@ describe('[3.6] pager', () => {
       ['p/c'],
     );
     assert.equal(second.cursor, undefined);
+  });
+});
+
+describe('[3.7] time limits (dsr.10.3)', () => {
+  /** The time-limit helpers a driver gets from the base. */
+  interface Limits {
+    requestTimeoutOf(fallback?: number): number;
+    idleRead(source: Readable, ms: number): Readable;
+    idleWrite<T>(body: Readable, ms: number, write: (body: Readable) => Promise<T>): Promise<T>;
+  }
+
+  let count = 0;
+
+  /** The helpers of a fake bucket with `options`. */
+  function limitsOf(options: object = OPTIONS): Limits {
+    count++;
+    return FakeBucket.create(`limits-${String(count)}`)
+      .configure(options)
+      .attach() as unknown as Limits;
+  }
+
+  /** Waits `ms`. */
+  function delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /** A source of `count` chunks, one every `gapMs`, that never ends with `isOpen`. */
+  function source(count: number, gapMs: number, isOpen = false): Readable {
+    return Readable.from(
+      (async function* () {
+        for (let index = 0; index < count; index++) {
+          await delay(gapMs);
+          yield Buffer.from('x');
+        }
+        if (isOpen) {
+          await new Promise(() => undefined);
+        }
+      })(),
+    );
+  }
+
+  /** All the bytes of a stream as text, read with `gapMs` between chunks. */
+  async function textOf(body: Readable, gapMs = 0): Promise<string> {
+    let text = '';
+    for await (const chunk of body as AsyncIterable<Buffer>) {
+      text += chunk.toString();
+      await delay(gapMs);
+    }
+    return text;
+  }
+
+  test('[3.7.1] requestTimeoutMs is 5 minutes by default, a driver may give another; 0 is accepted', async () => {
+    assert.equal(limitsOf().requestTimeoutOf(), 300_000);
+    assert.equal(limitsOf().requestTimeoutOf(5000), 5000);
+    assert.equal(limitsOf({ ...OPTIONS, requestTimeoutMs: 0 }).requestTimeoutOf(), 0);
+    const bucket = FakeBucket.create('limits-off')
+      .configure({ ...OPTIONS, requestTimeoutMs: 0 })
+      .attach();
+    await bucket.connect();
+    assert.ok(bucket.isConnected);
+  });
+
+  test('[3.7.2] a download fails when the storage stalls, never when the reader is slow', async () => {
+    const limits = limitsOf();
+    const stalled = await testTool.rejectionOf(textOf(limits.idleRead(source(1, 0, true), 100)));
+    assert.ok(stalled instanceof BucketReportedError && stalled.kind === BucketTimeoutError);
+    assert.equal(await textOf(limits.idleRead(source(4, 60), 100)), 'xxxx');
+    const big = Readable.from(Array.from({ length: 8 }, () => Buffer.alloc(65_536, 'y')));
+    assert.equal((await textOf(limits.idleRead(big, 100), 60)).length, 8 * 65_536);
+    assert.equal(await textOf(limits.idleRead(source(2, 0), 0)), 'xx');
+  });
+
+  test('[3.7.3] an upload fails when the storage stops taking bytes or never answers, never when the source or a working storage is slow', async () => {
+    const limits = limitsOf();
+    const stuck = new Writable({ write: () => undefined });
+    const silent = new Writable({
+      write: (_chunk, _encoding, callback) => {
+        callback();
+      },
+      final: () => undefined,
+    });
+    for (const sink of [stuck, silent]) {
+      const body = Readable.from(Array.from({ length: 64 }, () => Buffer.alloc(65_536)));
+      const error = await testTool.rejectionOf(
+        limits.idleWrite(body, 100, (guarded) => pipeline(guarded, sink)),
+      );
+      assert.ok(error instanceof BucketReportedError && error.kind === BucketTimeoutError);
+    }
+    let size = 0;
+    const slow = new Writable({
+      highWaterMark: 1,
+      write: (chunk: Buffer, _encoding, callback) => {
+        size += chunk.length;
+        setTimeout(callback, 60);
+      },
+    });
+    const body = Readable.from(Array.from({ length: 6 }, () => Buffer.alloc(1024)));
+    await limits.idleWrite(body, 100, (guarded) => pipeline(guarded, slow));
+    assert.equal(size, 6 * 1024);
+    const taken: Buffer[] = [];
+    const sink = new Writable({
+      write: (chunk: Buffer, _encoding, callback) => {
+        taken.push(chunk);
+        callback();
+      },
+    });
+    await limits.idleWrite(source(4, 60), 100, (guarded) => pipeline(guarded, sink));
+    assert.equal(Buffer.concat(taken).toString(), 'xxxx');
   });
 });

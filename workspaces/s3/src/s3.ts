@@ -405,6 +405,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   private _configOf(): S3ClientConfig {
     const { endpoint, region, accessKeyId, secretAccessKey, forcePathStyle, requestTimeoutMs } =
       this.resolved();
+    const ms = this.requestTimeoutOf();
     if (this.isEndpointRequired && (endpoint === undefined || endpoint === '')) {
       throw new DeveloperError(
         'leyyo.bucket.invalid-options',
@@ -433,9 +434,11 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       ...(region === undefined ? {} : { region }),
       ...(forcePathStyle === undefined ? {} : { forcePathStyle }),
       ...(hasKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
-      ...(requestTimeoutMs === undefined
+      // The handler's requestTimeout only logs unless told to throw, and it would limit a whole
+      // upload; the limit is on a socket that stays idle (a stalled storage) and on the connect.
+      ...(requestTimeoutMs === undefined && this._library.requestHandler !== undefined
         ? {}
-        : { requestHandler: { requestTimeout: requestTimeoutMs } }),
+        : { requestHandler: { connectionTimeout: ms, socketTimeout: ms } }),
     };
   }
 

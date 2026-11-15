@@ -1,4 +1,6 @@
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -211,5 +213,60 @@ describe('[4.3] sealed fields', () => {
       'secretAccessKey',
       'shouldCreate',
     ]);
+  });
+});
+
+describe('[4.4] time limits (dsr.10.3)', () => {
+  /** A server that takes every request and never answers it. */
+  async function silentServer(): Promise<{ endpoint: string; close(): Promise<void> }> {
+    const server = createServer(() => undefined);
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      endpoint: `http://127.0.0.1:${String(port)}`,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  test('[4.4.1] without requestTimeoutMs the socket and the connect have a 5-minute limit; 0 turns it off', () => {
+    const plain = BucketS3.create('limit-default').configure(OPTIONS).attach();
+    testMatch.like(clientConfigOf(plain), {
+      requestHandler: { connectionTimeout: 300_000, socketTimeout: 300_000 },
+    });
+    const off = BucketS3.create('limit-off')
+      .configure({ ...OPTIONS, requestTimeoutMs: 0 })
+      .attach();
+    testMatch.like(clientConfigOf(off), {
+      requestHandler: { connectionTimeout: 0, socketTimeout: 0 },
+    });
+  });
+
+  test('[4.4.2] a storage that never answers fails the call with BucketTimeoutError', async () => {
+    const server = await silentServer();
+    try {
+      const bucket = BucketS3.create('limit-silent')
+        .configure({
+          ...OPTIONS,
+          endpoint: server.endpoint,
+          forcePathStyle: true,
+          accessKeyId: 'id',
+          secretAccessKey: 'secret',
+          requestTimeoutMs: 200,
+        })
+        .native({ maxAttempts: 1 })
+        .attach();
+      const error = await testTool.rejectionOf(bucket.connect());
+      assert.ok(error instanceof BucketTimeoutError);
+    } finally {
+      await server.close();
+    }
   });
 });

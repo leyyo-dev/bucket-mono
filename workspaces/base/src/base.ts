@@ -17,12 +17,13 @@ import { BucketObjectNotFoundError } from './bucket-object-not-found.error.ts';
 import { BucketObjectTooLargeError } from './bucket-object-too-large.error.ts';
 import { BucketReportedError } from './bucket-reported.error.ts';
 import { BucketStorageError } from './bucket-storage.error.ts';
+import { BucketTimeoutError } from './bucket-timeout.error.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
 import { bucketHooks, type BucketHook } from './hooks.ts';
+import { IdleGuard } from './idle-guard.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
 import type { BucketAuthenticationError } from './bucket-authentication.error.ts';
 import type { BucketNotFoundError } from './bucket-not-found.error.ts';
-import type { BucketTimeoutError } from './bucket-timeout.error.ts';
 import type { BucketQuotaError } from './bucket-quota.error.ts';
 import type { BucketRangeError } from './bucket-range.error.ts';
 
@@ -267,7 +268,10 @@ export interface BucketOptions {
   readonly shouldCreate?: boolean | undefined;
   /** How long a signed link stays valid when `signUrl` is given no time; 3600 by default. */
   readonly linkTtlSeconds?: number | undefined;
-  /** How long one request to the storage may take; the library's default when missing. */
+  /**
+   * How long one request to the storage may take, or a stream may stall: 5 minutes by default (5
+   * seconds for the file system and SFTP drivers); `0` turns the limit off.
+   */
   readonly requestTimeoutMs?: number | undefined;
 }
 
@@ -334,6 +338,11 @@ const MAX_LINK_SECONDS = 604_800;
 const MAX_LIST = 1000;
 const DEFAULT_TYPE = 'application/octet-stream';
 const DEFAULT_LINK_SECONDS = 3600;
+/**
+ * The time limit of one request without `requestTimeoutMs` (`dsr.10.3`): a ceiling that only stops
+ * a stalled storage, never a slow but working one.
+ */
+const DEFAULT_REQUEST_MS = 300_000;
 const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_READ_BYTES = 64 * 1024 * 1024;
 
@@ -929,6 +938,72 @@ export abstract class BucketBase<
     }
   }
 
+  /**
+   * The time limit of one request: `requestTimeoutMs` of the options, `fallback` without it (5
+   * minutes by default); `0` is none.
+   */
+  protected requestTimeoutOf(fallback = DEFAULT_REQUEST_MS): number {
+    return this.resolved().requestTimeoutMs ?? fallback;
+  }
+
+  /**
+   * The body of a download that fails with `BucketTimeoutError` when the storage sends nothing for
+   * `ms` while it is read; a slow reader never trips it, so a large download is never cut. `0`
+   * gives the body as it is.
+   */
+  protected idleRead(source: Readable, ms: number): Readable {
+    if (ms <= 0) {
+      return source;
+    }
+    const guard: IdleGuard = new IdleGuard(ms, 'read', () => {
+      guard.destroy(this._idleError(ms, 'download'));
+    });
+    source.on('error', (e: unknown) => {
+      guard.destroy(this._streamError(e));
+    });
+    guard.on('close', () => {
+      source.destroy();
+    });
+    return source.pipe(guard);
+  }
+
+  /**
+   * Runs an upload of `body` (`write` gets the stream to upload) and fails it with
+   * `BucketTimeoutError` when the storage takes no bytes for `ms`, or does not answer within `ms`
+   * of the last byte; a slow source never trips it, so a large upload is never cut. `0` runs the
+   * upload without a limit.
+   */
+  protected async idleWrite<T>(
+    body: Readable,
+    ms: number,
+    write: (body: Readable) => Promise<T>,
+  ): Promise<T> {
+    if (ms <= 0) {
+      return write(body);
+    }
+    let onIdle: (e: Error) => void = () => undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      onIdle = reject;
+    });
+    const guard: IdleGuard = new IdleGuard(ms, 'write', () => {
+      const e = this._idleError(ms, 'upload');
+      onIdle(e);
+      // Still uploading, the error stops the pipeline of the driver and the storage's stream.
+      guard.destroy(e);
+    });
+    body.on('error', (e: unknown) => {
+      guard.destroy(this._streamError(e));
+    });
+    const work = write(body.pipe(guard));
+    // The work of a stalled storage may settle later; its error then has nobody to go to.
+    work.catch(() => undefined);
+    try {
+      return await Promise.race([work, expired]);
+    } finally {
+      guard.stop();
+    }
+  }
+
   /** An entity tag without its quotes, as the package gives it. */
   protected etagOf(etag: string | undefined): string {
     return (etag ?? '').replaceAll('"', '');
@@ -1009,6 +1084,19 @@ export abstract class BucketBase<
     });
     source.pipe(body);
     return body;
+  }
+
+  /** An error of a stream as it is, for `mapError` later; a thrown value that is no error, wrapped. */
+  private _streamError(e: unknown): Error {
+    return e instanceof Error ? e : new BucketReportedError(BucketStorageError, String(e));
+  }
+
+  /** The failure of a stalled transfer. */
+  private _idleError(ms: number, what: string): BucketReportedError {
+    return new BucketReportedError(
+      BucketTimeoutError,
+      `The ${what} stalled for more than ${String(ms)} ms`,
+    );
   }
 
   /** The native client, or `BucketUnavailableError` when the connection is not open. */
@@ -1213,15 +1301,15 @@ export abstract class BucketBase<
         ? 'name'
         : linkTtlSeconds !== undefined && !this._isLinkTime(linkTtlSeconds)
           ? 'linkTtlSeconds'
-          : requestTimeoutMs !== undefined && !(requestTimeoutMs > 0)
+          : requestTimeoutMs !== undefined && !(requestTimeoutMs >= 0)
             ? 'requestTimeoutMs'
             : undefined;
     if (wrong !== undefined) {
       throw new DeveloperError('leyyo.bucket.invalid-options', 'An option of the bucket is wrong', {
         bucket: this.name,
         option: wrong,
-        hint: 'name is the bucket of the storage, linkTtlSeconds the lifetime of a signed link and requestTimeoutMs the limit of a call; each has a range the drivers rely on.',
-        fix: `Correct ${wrong} of the "${this.name}" bucket: name a non-empty text, linkTtlSeconds a whole number of seconds from 1 to 604800 (7 days; 3600 by default), requestTimeoutMs a number above 0; or leave the optional ones out.`,
+        hint: 'name is the bucket of the storage, linkTtlSeconds the lifetime of a signed link and requestTimeoutMs the limit of a call (0 for none); each has a range the drivers rely on.',
+        fix: `Correct ${wrong} of the "${this.name}" bucket: name a non-empty text, linkTtlSeconds a whole number of seconds from 1 to 604800 (7 days; 3600 by default), requestTimeoutMs a number of 0 (no limit) or more; or leave the optional ones out.`,
       });
     }
   }

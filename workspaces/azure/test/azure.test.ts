@@ -1,4 +1,6 @@
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -210,5 +212,114 @@ describe('[4.2] sealed fields', () => {
       .map((e) => e.member)
       .sort();
     testMatch.same(sealed, ['connectionString', 'name', 'prefix', 'shouldCreate', 'url']);
+  });
+});
+
+describe('[4.3] time limits (dsr.10.3)', () => {
+  /** The key of Azurite's well-known development account. */
+  const DEV_KEY =
+    'Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==';
+
+  /**
+   * A storage on a local port: it answers the check of the container, starts the answer of a
+   * download and then stops sending, and never answers anything else.
+   */
+  async function stallingServer(): Promise<{ connectionString: string; close(): Promise<void> }> {
+    const server = createServer((request, response) => {
+      const url = request.url ?? '';
+      if (url.includes('restype=container')) {
+        response.writeHead(200, { 'x-ms-version': '2025-01-05' });
+        response.end();
+      } else if (request.method === 'GET' && url.includes('/x/a.txt')) {
+        response.writeHead(200, {
+          'content-length': '10',
+          'content-type': 'text/plain',
+          etag: '"e"',
+          'last-modified': new Date(0).toUTCString(),
+        });
+        response.write('ab');
+      }
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      connectionString: `DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=${DEV_KEY};BlobEndpoint=http://127.0.0.1:${String(port)}/devstoreaccount1;`,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  /** The policies a client was given on top of the defaults. */
+  function factoriesOf(client: azure.BlobServiceClient): readonly unknown[] {
+    return (client as unknown as { pipeline: { factories: readonly unknown[] } }).pipeline
+      .factories;
+  }
+
+  test('[4.3.1] every request gets a limit, 5 minutes without requestTimeoutMs; 0 turns it off', async () => {
+    const plain = await clientOf(BucketAzure.create('limit-default').configure(URL_ONLY).attach());
+    const [limit] = factoriesOf(plain) as azure.RequestPolicyFactory[];
+    let seen: number | undefined;
+    const next = {
+      sendRequest: (request: azure.WebResource): Promise<azure.HttpOperationResponse> => {
+        seen = request.timeout;
+        return Promise.resolve({} as azure.HttpOperationResponse);
+      },
+    };
+    await limit?.create(next, {} as azure.RequestPolicyOptions).sendRequest({
+      timeout: 0,
+    } as azure.WebResource);
+    assert.equal(seen, 300_000);
+    const off = await clientOf(
+      BucketAzure.create('limit-off')
+        .configure({ ...URL_ONLY, requestTimeoutMs: 0 })
+        .attach(),
+    );
+    assert.equal(factoriesOf(off).length, 0);
+  });
+
+  test('[4.3.2] a storage that never answers fails the call with BucketTimeoutError', async () => {
+    const server = await stallingServer();
+    try {
+      const bucket = BucketAzure.create('limit-silent')
+        .configure({ name: 'x', connectionString: server.connectionString, requestTimeoutMs: 200 })
+        .native({ retryOptions: { maxTries: 1 } })
+        .attach();
+      await bucket.connect();
+      const error = await testTool.rejectionOf(bucket.stat('b.txt'));
+      assert.ok(error instanceof BucketTimeoutError);
+      await bucket.close();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('[4.3.3] a download whose body stalls fails with BucketTimeoutError', async () => {
+    const server = await stallingServer();
+    try {
+      const bucket = BucketAzure.create('limit-body')
+        .configure({ name: 'x', connectionString: server.connectionString, requestTimeoutMs: 200 })
+        .native({ retryOptions: { maxTries: 1 } })
+        .attach();
+      await bucket.connect();
+      const { body } = await bucket.get('a.txt');
+      const error = await testTool.rejectionOf(
+        (async () => {
+          for await (const chunk of body) {
+            assert.ok(chunk !== undefined);
+          }
+        })(),
+      );
+      assert.ok(error instanceof BucketTimeoutError);
+      await bucket.close();
+    } finally {
+      await server.close();
+    }
   });
 });

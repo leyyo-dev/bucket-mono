@@ -400,3 +400,23 @@ describe('[5.3] sealed fields', () => {
     );
   });
 });
+
+describe('[5.4] time limits (dsr.10.3)', () => {
+  afterEach(() => {
+    buckets.$testReset();
+  });
+
+  /** The `timeoutMS` a bucket gives every call to MongoDB. */
+  function callOptionsOf(name: string, options: Partial<BucketGridfsOptions>): object {
+    const bucket = BucketGridfs.create(name)
+      .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files', ...options })
+      .attach();
+    return (bucket as unknown as { _timeoutOf(): object })._timeoutOf();
+  }
+
+  test("[5.4.1] every call has a 5-minute limit without requestTimeoutMs; 0 is MongoDB's none", () => {
+    testMatch.same(callOptionsOf('limit-default', {}), { timeoutMS: 300_000 });
+    testMatch.same(callOptionsOf('limit-given', { requestTimeoutMs: 1500 }), { timeoutMS: 1500 });
+    testMatch.same(callOptionsOf('limit-off', { requestTimeoutMs: 0 }), { timeoutMS: 0 });
+  });
+});

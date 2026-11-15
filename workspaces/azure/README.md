@@ -65,6 +65,8 @@ object for the `url` (an account key, a token credential of `@azure/identity`, a
 only in the options; without it a `url` with a SAS is used as it is, any other with
 `DefaultAzureCredential` (environment, workload identity, managed identity). `.native(...)` takes
 the client's pipeline options; `requestTimeoutMs` replaces their try timeout, with a warning.
+Every request has a client-side limit of `requestTimeoutMs` (5 minutes by default, `0` none) until
+its answer begins; the body of a download fails only when it stalls that long.
 
 Objects are block blobs; a stream is uploaded in 8 MB blocks. `canOverwrite: false` is atomic
 (`If-None-Match: *`) for `put` and `copy`. Links are SAS URLs: signed with the account key when

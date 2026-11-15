@@ -157,7 +157,11 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       ...(write.canOverwrite ? {} : CREATE_ONLY),
     };
     if (write.body instanceof Readable) {
-      await pipeline(write.body, file.createWriteStream(options));
+      // A resumable upload goes through gaxios, whose timeout would limit the whole upload; the
+      // stream is limited where the storage stalls instead.
+      await this.idleWrite(write.body, this.requestTimeoutOf(), (body) =>
+        pipeline(body, file.createWriteStream(options)),
+      );
     } else {
       await file.save(Buffer.from(write.body), { ...options, resumable: false });
     }
@@ -302,7 +306,11 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       ...this._library,
       ...(projectId === undefined ? {} : { projectId }),
       ...(endpoint === undefined ? {} : { apiEndpoint: endpoint }),
-      ...(requestTimeoutMs === undefined ? {} : { timeout: requestTimeoutMs }),
+      // The library's timeout is an idle one (its timer restarts with every chunk), so a long
+      // download is never cut; a resumable upload is limited by idleWrite instead.
+      ...(requestTimeoutMs === undefined && this._library.timeout !== undefined
+        ? {}
+        : { timeout: this.requestTimeoutOf() }),
     };
   }
 

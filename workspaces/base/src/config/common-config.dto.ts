@@ -15,6 +15,9 @@ export class BucketCommonConfig implements BucketOptions {
   @Field('boolean | undefined') @Sealed() shouldCreate: boolean | undefined;
   /** How long a signed link stays valid when `signUrl` is given no time; 3600 when missing. */
   @Field('integer | undefined') linkTtlSeconds: number | undefined;
-  /** How long one request to the storage may take; the library's default when missing. */
+  /**
+   * How long one request to the storage may take, or a stream may stall; 5 minutes when missing (5
+   * seconds for the file system and SFTP drivers), `0` for no limit.
+   */
   @Field('integer | undefined') requestTimeoutMs: number | undefined;
 }

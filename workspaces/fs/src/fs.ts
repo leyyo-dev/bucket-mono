@@ -668,14 +668,17 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     return this._within(check(), 'check');
   }
 
-  /** The time one request may take: `requestTimeoutMs`, 5 seconds by default. */
+  /** The time one request may take: `requestTimeoutMs`, 5 seconds by default; `0` is none. */
   private _requestMs(): number {
-    return this.options.requestTimeoutMs ?? DEFAULT_REQUEST_MS;
+    return this.requestTimeoutOf(DEFAULT_REQUEST_MS);
   }
 
   /** A request within `requestTimeoutMs`, else `BucketTimeoutError`. */
   private async _within<T>(work: Promise<T>, what: string): Promise<T> {
     const ms = this._requestMs();
+    if (ms === 0) {
+      return work;
+    }
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {

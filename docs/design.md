@@ -204,5 +204,7 @@ is the one `@leyyo/document-mongodb` re-exports, never a second copy.
   documents of the prefix by `filename` with the cursor of `bucketPager` (the last key or group).
 - `copy` reads and writes the content again; `delete` removes the file documents first, then the
   chunks, so a reader never finds a file without its content.
-- `requestTimeoutMs` is `timeoutMS` of every call (the driver's client-side operation timeout),
-  never of a whole upload or download stream, so a large transfer is not cut.
+- `requestTimeoutMs` is `timeoutMS` of every call (the driver's client-side operation timeout,
+  5 minutes by default, `0` none), never of a whole upload or download stream, so a large transfer
+  is not cut; a stream fails only where MongoDB stalls for that long (`idleRead`, `idleWrite` of
+  the base).

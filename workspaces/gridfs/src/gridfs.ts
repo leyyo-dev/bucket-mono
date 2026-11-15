@@ -175,7 +175,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     const { name, chunkSizeBytes } = this.options;
     const db = store.connected.db;
     // No timeoutMS on the GridFS bucket: it would limit a whole upload or download stream, so a
-    // transfer longer than requestTimeoutMs would fail; the calls around the streams carry it.
+    // transfer longer than requestTimeoutMs would fail; the calls around the streams carry it, and
+    // the streams fail only where MongoDB stalls (idleRead, idleWrite).
     return {
       gridfs: new mongodb.GridFSBucket(db, {
         bucketName: name,
@@ -260,7 +261,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
         ? {}
         : { start: range.start, end: Math.min((range.end ?? file.length) + 1, file.length) }),
     });
-    return { info: this._infoOf(file), body };
+    return { info: this._infoOf(file), body: this.idleRead(body, this.requestTimeoutOf()) };
   }
 
   protected async statObject(
@@ -345,7 +346,10 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     if (!canOverwrite && (await this._newestOf(native, to)) !== undefined) {
       throw new BucketReportedError(BucketConflictError);
     }
-    const body = native.gridfs.openDownloadStream(source._id);
+    const body = this.idleRead(
+      native.gridfs.openDownloadStream(source._id),
+      this.requestTimeoutOf(),
+    );
     return this._upload(native, to, source.metadata ?? {}, body, canOverwrite);
   }
 
@@ -411,10 +415,14 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   ): Promise<string> {
     const upload = native.gridfs.openUploadStream(key, { metadata });
     try {
-      await pipeline(body, upload);
+      await this.idleWrite(body, this.requestTimeoutOf(), (guarded) => pipeline(guarded, upload));
     } catch (e) {
-      // The chunks written so far; the file document is written only at the end.
-      await upload.abort().catch(() => undefined);
+      // The chunks written so far; the file document is written only at the end. After a stall
+      // the server may not answer the abort either, so it is not waited for then.
+      const aborting = upload.abort().catch(() => undefined);
+      if (!(e instanceof BucketReportedError && e.kind === BucketTimeoutError)) {
+        await aborting;
+      }
       throw e;
     }
     const id = upload.id;
@@ -508,10 +516,9 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  /** `timeoutMS` of a call when the options give `requestTimeoutMs`. */
-  private _timeoutOf(): { timeoutMS?: number } {
-    const timeout = this.options.requestTimeoutMs;
-    return timeout === undefined ? {} : { timeoutMS: timeout };
+  /** `timeoutMS` of a call: `requestTimeoutMs`, 5 minutes by default; `0` (MongoDB's none) is none. */
+  private _timeoutOf(): { timeoutMS: number } {
+    return { timeoutMS: this.requestTimeoutOf() };
   }
 
   /** The options of the store: the fields of `DocumentMongodbOptions`. */

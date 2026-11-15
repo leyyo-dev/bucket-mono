@@ -5,6 +5,7 @@ import {
   BlobSASPermissions,
   BlobServiceClient,
   generateBlobSASQueryParameters,
+  newPipeline,
   StorageSharedKeyCredential,
   type BlobClient,
   type BlobGenerateSasUrlOptions,
@@ -12,6 +13,8 @@ import {
   type BlockBlobUploadOptions,
   type ListBlobsFlatSegmentResponse,
   type ListBlobsHierarchySegmentResponse,
+  type RequestPolicy,
+  type RequestPolicyFactory,
   type StoragePipelineOptions,
 } from '@azure/storage-blob';
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
@@ -79,6 +82,8 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   AuthenticationRequiredError: BucketAuthenticationError,
   ServerBusy: BucketQuotaError, // the throttling of the storage account: a 429 (2026-11-15)
   OperationTimedOut: BucketTimeoutError,
+  // The client passes no abort signal of its own: an abort is the time limit of a request.
+  AbortError: BucketTimeoutError,
   InternalError: BucketStorageError,
   REQUEST_SEND_ERROR: BucketUnavailableError,
 };
@@ -151,20 +156,26 @@ export class BucketAzure extends BucketBase<
   protected open(): Promise<BlobServiceClient> {
     const pipeline = this._pipelineOf();
     const account = this._account();
+    let client: BlobServiceClient;
     if (account.connectionString !== undefined) {
-      return Promise.resolve(
-        BlobServiceClient.fromConnectionString(account.connectionString, pipeline),
-      );
-    }
-    const { url, credential } = account;
-    return Promise.resolve(
-      new BlobServiceClient(
+      client = BlobServiceClient.fromConnectionString(account.connectionString, pipeline);
+    } else {
+      const { url, credential } = account;
+      client = new BlobServiceClient(
         url,
         credential ??
           (this._hasSas(url) ? new AnonymousCredential() : new DefaultAzureCredential()),
         pipeline,
-      ),
-    );
+      );
+    }
+    const ms = this.requestTimeoutOf();
+    if (ms === 0) {
+      return Promise.resolve(client);
+    }
+    // The same account and credential, with a policy that gives every request a time limit.
+    const limited = newPipeline(client.credential, pipeline);
+    limited.factories.push(this._limitOf(ms));
+    return Promise.resolve(new BlobServiceClient(client.url, limited));
   }
 
   protected shut(): Promise<void> {
@@ -214,10 +225,12 @@ export class BucketAzure extends BucketBase<
       range?.start ?? 0,
       range?.end === undefined ? undefined : range.end - range.start + 1,
     );
-    const body = answer.readableStreamBody;
-    if (!(body instanceof Readable)) {
+    const stream = answer.readableStreamBody;
+    if (!(stream instanceof Readable)) {
       throw new BucketReportedError(BucketStorageError);
     }
+    // The time limit of a request ends with the headers; the body is limited where it stalls.
+    const body = this.idleRead(stream, this.requestTimeoutOf());
     const total = /\/(\d+)$/.exec(answer.contentRange ?? '')?.[1];
     return {
       info: this._infoOf(key, {
@@ -353,6 +366,23 @@ export class BucketAzure extends BucketBase<
       return STATUSES[status];
     }
     return this.isNetworkCode(code) ? BucketUnavailableError : undefined;
+  }
+
+  /**
+   * A policy that gives a request without a time limit `ms`: the HTTP client aborts it when its
+   * answer has not begun by then (the body of a download is not limited by it).
+   */
+  private _limitOf(ms: number): RequestPolicyFactory {
+    return {
+      create: (next: RequestPolicy): RequestPolicy => ({
+        sendRequest: (request) => {
+          if (!(request.timeout > 0)) {
+            request.timeout = ms;
+          }
+          return next.sendRequest(request);
+        },
+      }),
+    };
   }
 
   /** The pipeline options: `.native(...)`, with `requestTimeoutMs` as the try timeout. */

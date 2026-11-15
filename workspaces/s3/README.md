@@ -47,7 +47,9 @@ BucketS3.create('avatars')
 (`us-east-1` when missing), `accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every
 bucket has; without an access key the SDK's default chain gives the credentials. `.native(...)`
 takes the rest of the `S3Client` config; the options win over it, with a warning.
-`requestTimeoutMs` replaces a `requestHandler` of `.native(...)`.
+`requestTimeoutMs` replaces a `requestHandler` of `.native(...)`: it limits the connect and a socket
+that stays idle (5 minutes by default, `0` none), so a stalled storage fails with
+`BucketTimeoutError` and a long transfer that keeps moving is never cut.
 
 Each vendor has its own package, class and keys, built on `BucketS3` (`dsr.5.7`: its config is its
 own, with no fallback). A vendor sets what its storage needs, and may get more of its own later:

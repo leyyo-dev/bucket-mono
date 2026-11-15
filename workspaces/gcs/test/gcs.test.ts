@@ -1,4 +1,4 @@
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
@@ -209,5 +209,85 @@ describe('[4.3] reads', () => {
     assert.equal(asked.at(-1), '7');
     assert.equal(object.info.size, 2);
     assert.equal(Buffer.concat(chunks).toString(), 'v7');
+  });
+});
+
+describe('[4.4] time limits (dsr.10.3)', () => {
+  /** Writes `body` through `writeObject` with a fake storage whose upload stream is `sink`. */
+  async function writeTo(bucket: BucketGcs, sink: Writable, body: Readable): Promise<string> {
+    const fake = {
+      bucket: () => ({
+        file: () => ({ createWriteStream: () => sink, metadata: { etag: 'e' } }),
+      }),
+    } as unknown as Storage;
+    return (
+      bucket as unknown as {
+        writeObject(native: Storage, key: string, write: object): Promise<string>;
+      }
+    ).writeObject(fake, 'a.txt', {
+      body,
+      contentType: 'text/plain',
+      metadata: {},
+      canOverwrite: true,
+    });
+  }
+
+  /** A source that gives `count` chunks, one every `gapMs`. */
+  function slowSource(count: number, gapMs: number): Readable {
+    return Readable.from(
+      (async function* () {
+        for (let index = 0; index < count; index++) {
+          await new Promise((resolve) => setTimeout(resolve, gapMs));
+          yield Buffer.from('x');
+        }
+      })(),
+    );
+  }
+
+  test('[4.4.1] without requestTimeoutMs the client has a 5-minute limit; 0 turns it off', () => {
+    const plain = BucketGcs.create('limit-default').configure({ name: 'x' }).attach();
+    testMatch.like(clientOptionsOf(plain), { timeout: 300_000 });
+    const off = BucketGcs.create('limit-off')
+      .configure({ name: 'x', requestTimeoutMs: 0 })
+      .attach();
+    testMatch.like(clientOptionsOf(off), { timeout: 0 });
+  });
+
+  test('[4.4.2] an upload the storage stops taking, or never answers at its end, fails with BucketTimeoutError', async () => {
+    const bucket = BucketGcs.create('limit-upload')
+      .configure({ name: 'x', requestTimeoutMs: 100 })
+      .attach();
+    const stuck = new Writable({ write: () => undefined });
+    const silent = new Writable({
+      write: (_chunk, _encoding, callback) => {
+        callback();
+      },
+      final: () => undefined,
+    });
+    for (const sink of [stuck, silent]) {
+      const error = await testTool.rejectionOf(
+        writeTo(
+          bucket,
+          sink,
+          Readable.from(Array.from({ length: 64 }, () => Buffer.alloc(65_536))),
+        ),
+      );
+      assert.ok(bucket.mapError(error, 'put') instanceof BucketTimeoutError);
+    }
+  });
+
+  test('[4.4.3] a source slower than the limit is not cut', async () => {
+    const bucket = BucketGcs.create('limit-slow')
+      .configure({ name: 'x', requestTimeoutMs: 100 })
+      .attach();
+    const taken: Buffer[] = [];
+    const sink = new Writable({
+      write: (chunk: Buffer, _encoding, callback) => {
+        taken.push(chunk);
+        callback();
+      },
+    });
+    assert.equal(await writeTo(bucket, sink, slowSource(4, 60)), 'e');
+    assert.equal(Buffer.concat(taken).toString(), 'xxxx');
   });
 });

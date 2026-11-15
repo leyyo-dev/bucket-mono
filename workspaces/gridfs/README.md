@@ -89,8 +89,9 @@ The config is a fork of `DocumentMongodbConfig`: a key that is not set falls bac
 - `get` with a range reads only the chunks of the range. `list` reads the file documents of the
   prefix in key order, the newest revision of each, grouped under the delimiter.
 - `copy` reads the object and writes it again: GridFS has no copy on the server.
-- `requestTimeoutMs` is the `timeoutMS` of every call, not of the upload and download streams
-  (a transfer may take longer); the client's own timeouts go to `.native(...)`.
+- `requestTimeoutMs` is the `timeoutMS` of every call (5 minutes by default, `0` none), not of the
+  upload and download streams (a transfer may take longer; it fails only when MongoDB stalls for
+  that long); the client's own timeouts go to `.native(...)`.
 
 ## What it refuses
 

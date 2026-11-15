@@ -14,7 +14,10 @@ export class BucketGridfsFields extends DocumentMongodbConfig implements BucketG
   @Field('text | undefined') @Sealed() prefix: string | undefined;
   /** Whether the bucket is created at bootstrap when it does not exist; `false` when missing. */
   @Field('boolean | undefined') @Sealed() shouldCreate: boolean | undefined;
-  /** How long one request to MongoDB may take; the driver's default when missing. */
+  /**
+   * How long one request to MongoDB may take, or a stream may stall; 5 minutes when missing, `0`
+   * for no limit.
+   */
   @Field('integer | undefined') requestTimeoutMs: number | undefined;
   /** The size of a chunk of a new object; 255 KB (GridFS's) when missing. */
   @Field('integer | undefined') chunkSizeBytes: number | undefined;

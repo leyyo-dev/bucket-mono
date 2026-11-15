@@ -116,12 +116,9 @@ export class BucketSftp extends BucketFsBase {
       throw BucketSftpFiles.fromConnection(e);
     }
     // Every request and the open of every stream (the copies' too) within the time of a request,
-    // 5 seconds by default as in BucketFs.
-    const files = new BucketSftpFiles(
-      connection,
-      shared === undefined,
-      this.options.requestTimeoutMs ?? DEFAULT_REQUEST_MS,
-    );
+    // 5 seconds by default as in BucketFs; 0 is none.
+    const ms = this.requestTimeoutOf(DEFAULT_REQUEST_MS);
+    const files = new BucketSftpFiles(connection, shared === undefined, ms === 0 ? undefined : ms);
     this._sftpFiles = files;
     return files;
   }

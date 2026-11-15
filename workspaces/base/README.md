@@ -65,7 +65,10 @@ class AvatarService {
 
 Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
-connections share a bucket), `shouldCreate`, `linkTtlSeconds` (3600) and `requestTimeoutMs`.
+connections share a bucket), `shouldCreate`, `linkTtlSeconds` (3600) and `requestTimeoutMs` (`dsr.10.3`: 5 minutes by default,
+5 seconds for the file system and SFTP drivers, `0` for no limit). A request that runs out of it,
+or a transfer whose storage stalls that long, fails with `BucketTimeoutError`; a long transfer that
+keeps moving is never cut.
 Keys are paths without a leading or trailing `/`, `.` or `..`; a list `prefix` has no `.` or `..`
 segment either; metadata names are lowercase letters, digits and `_`. `canOverwrite: false` makes `put` and `copy` refuse an existing key.
 
