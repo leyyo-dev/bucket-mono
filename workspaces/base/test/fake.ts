@@ -48,6 +48,14 @@ export class FakeBucket extends BucketMemory {
   failWrite: Error | undefined;
   /** When set, every bucket check (connect, ping) fails with it. */
   failCheck: Error | undefined;
+  /** When set, `open` waits for it. */
+  openGate: Promise<void> | undefined;
+  /** How many times `open` ran. */
+  opens = 0;
+  /** How many times `shut` ran. */
+  shuts = 0;
+  /** When set, `shut` fails with it. */
+  failClose: Error | undefined;
 
   static override create(name?: string): BucketSetup<FakeBucket, BucketOptions> {
     return new BucketSetup<FakeBucket, BucketOptions>(
@@ -63,6 +71,17 @@ export class FakeBucket extends BucketMemory {
     hooks: HookSet<BucketHook> | undefined,
   ) {
     super(name, settings, hooks);
+  }
+
+  protected override async open(): Promise<MemoryObjects> {
+    this.opens += 1;
+    await this.openGate;
+    return super.open();
+  }
+
+  protected override shut(): Promise<void> {
+    this.shuts += 1;
+    return this.failClose === undefined ? super.shut() : Promise.reject(this.failClose);
   }
 
   protected override checkBucket(): Promise<void> {

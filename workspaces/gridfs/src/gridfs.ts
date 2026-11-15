@@ -10,6 +10,7 @@ import {
   BucketRangeError,
   BucketReportedError,
   BucketSetup,
+  BucketStorageError,
   BucketTimeoutError,
   BucketUnavailableError,
   bucketPager,
@@ -83,6 +84,8 @@ const UNAVAILABLE: readonly (abstract new (...args: never[]) => Error)[] = [
 const NEWEST = { uploadDate: -1, _id: -1 } as const;
 /** How many keys one delete query takes. */
 const DELETE_BATCH = 1000;
+/** The most file documents one `list` page reads without `maxListScan`. */
+const DEFAULT_MAX_LIST_SCAN = 100_000;
 
 /**
  * A bucket in MongoDB through GridFS (`GridFSBucket` of the driver), over a store of
@@ -152,9 +155,11 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   /**
    * Shares an attached `DocumentMongodb` with the same connection parameters, or builds one of its
    * own, connects it (nothing when it is open) and makes the GridFS bucket on its database.
-   * @throws {DeveloperError} `leyyo.bucket.ambiguous-share` when several attached stores match.
+   * @throws {DeveloperError} `leyyo.bucket.ambiguous-share` when several attached stores match,
+   * `leyyo.bucket.invalid-max-list-scan` when `maxListScan` is negative or not an integer.
    */
   protected async open(): Promise<BucketGridfsClient> {
+    this._checkMaxListScan();
     const library = this.$leyyo.library as BucketGridfsNative | undefined;
     const setup = DocumentMongodb.create(this.name).configure(this._storeOptionsOf());
     const own = (library === undefined ? setup : setup.native(library)).$leyyo.build();
@@ -275,7 +280,11 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   /**
    * A page in key order: the file documents of the prefix by `filename`, the newest revision of
    * each, grouped under the delimiter. The cursor is the last key or group of the page, as with
-   * `bucketPager`, so a group is never split between pages.
+   * `bucketPager`, so a group is never split between pages. A group is never read through: once it
+   * is on the page, the next query starts past every key under it. At most `maxListScan` file
+   * documents are read for a page; when they run out, the page ends early at its last complete
+   * entry, with a cursor.
+   * @throws {BucketStorageError} when one key alone has more than `maxListScan` revisions.
    */
   protected async listObjects(
     native: BucketGridfsClient,
@@ -285,42 +294,85 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
       request.cursor === undefined
         ? undefined
         : Buffer.from(request.cursor, 'base64url').toString();
-    const filter: mongodb.Filter<mongodb.GridFSFile> = {
-      filename: {
-        ...(request.prefix === '' ? {} : { $regex: `^${this._escape(request.prefix)}` }),
-        ...(after === undefined ? {} : { $gt: after }),
-      },
-    };
-    const cursor = native.files.find(filter, {
-      sort: { filename: 1, uploadDate: 1, _id: 1 },
-      projection: { _id: 1, filename: 1, length: 1, uploadDate: 1 },
-      ...this._timeoutOf(),
-    });
+    const maxScan = this._maxListScanOf();
+    let bound: Readonly<{ $gt: string } | { $gte: string }> | undefined;
+    if (after !== undefined) {
+      const past = bucketPager.groupOf(after, request) === after ? this._pastOf(after) : undefined;
+      bound = past === undefined ? { $gt: after } : { $gte: past };
+    }
     const entries: { token: string; item?: BucketListItem }[] = [];
     let isMore = false;
-    try {
-      for await (const file of cursor) {
-        const last = entries.at(-1);
-        const group = bucketPager.groupOf(file.filename, request);
-        const token = group ?? file.filename;
-        if (after !== undefined && token <= after) {
-          continue;
-        }
-        if (last?.token === token) {
-          // A later revision of the same key, or another key of the same group.
-          if (last.item !== undefined) {
-            last.item = this._itemOf(file);
+    let scanned = 0;
+    // The token of the document that ran past `maxScan`, when the scan stopped there.
+    let cutAt: string | undefined;
+    for (;;) {
+      const cursor = native.files.find(
+        {
+          filename: {
+            ...(request.prefix === '' ? {} : { $regex: `^${this._escape(request.prefix)}` }),
+            ...bound,
+          },
+        },
+        {
+          sort: { filename: 1, uploadDate: 1, _id: 1 },
+          projection: { _id: 1, filename: 1, length: 1, uploadDate: 1 },
+          ...this._timeoutOf(),
+        },
+      );
+      let restart: string | undefined;
+      try {
+        for await (const file of cursor) {
+          const last = entries.at(-1);
+          const group = bucketPager.groupOf(file.filename, request);
+          const token = group ?? file.filename;
+          scanned += 1;
+          if (maxScan > 0 && scanned > maxScan) {
+            cutAt = token;
+            break;
           }
-          continue;
+          if (after !== undefined && token <= after) {
+            continue;
+          }
+          if (last?.token === token) {
+            // A later revision of the same key, or another key of the same group.
+            if (last.item !== undefined) {
+              last.item = this._itemOf(file);
+            }
+            continue;
+          }
+          if (entries.length === request.limit) {
+            isMore = true;
+            break;
+          }
+          entries.push(group === undefined ? { token, item: this._itemOf(file) } : { token });
+          restart = group === undefined ? undefined : this._pastOf(group);
+          if (restart !== undefined) {
+            // The rest of the group is never read: the next query starts past it.
+            break;
+          }
         }
-        if (entries.length === request.limit) {
-          isMore = true;
-          break;
-        }
-        entries.push(group === undefined ? { token, item: this._itemOf(file) } : { token });
+      } finally {
+        await cursor.close();
       }
-    } finally {
-      await cursor.close();
+      if (restart === undefined || isMore || cutAt !== undefined) {
+        break;
+      }
+      bound = { $gte: restart };
+    }
+    if (cutAt !== undefined) {
+      // A key whose revisions were still being read may have a newer one; it waits for the next page.
+      if (entries.at(-1)?.token === cutAt && entries.at(-1)?.item !== undefined) {
+        entries.pop();
+      }
+      if (entries.length === 0) {
+        throw new BucketStorageError({
+          bucket: this.name,
+          op: 'list',
+          key: cutAt,
+          maxListScan: maxScan,
+        });
+      }
+      isMore = true;
     }
     const last = entries.at(-1);
     return {
@@ -514,6 +566,44 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   /** A text as a regular expression that matches only itself. */
   private _escape(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  /** The most file documents one `list` page reads: `maxListScan`, 100000 by default, `0` for none. */
+  private _maxListScanOf(): number {
+    return this.options.maxListScan ?? DEFAULT_MAX_LIST_SCAN;
+  }
+
+  /**
+   * Refuses a `maxListScan` that is negative or not an integer when the bucket opens, so a wrong
+   * setting stops the start instead of turning the bound off.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-max-list-scan`.
+   */
+  private _checkMaxListScan(): void {
+    const given = this.options.maxListScan;
+    if (given !== undefined && (!Number.isSafeInteger(given) || given < 0)) {
+      throw new DeveloperError(
+        'leyyo.bucket.invalid-max-list-scan',
+        'maxListScan of a GridFS bucket is an integer of at least 0',
+        {
+          bucket: this.name,
+          maxListScan: given,
+          hint: 'maxListScan is the most file documents one list page reads; 0 turns the bound off, a negative or fractional value means nothing.',
+          fix: `Set maxListScan of the "${this.name}" bucket (BUCKET_GRIDFS_MAX_LIST_SCAN) to a whole number of at least 0, or leave it out for 100000.`,
+        },
+      );
+    }
+  }
+
+  /**
+   * The smallest name after every name that starts with `group` (its last character raised by
+   * one), so a query from there skips the group; `undefined` when that character is not ASCII,
+   * where JavaScript's and MongoDB's orders of names could differ.
+   */
+  private _pastOf(group: string): string | undefined {
+    const code = group.charCodeAt(group.length - 1);
+    return group.length === 0 || !(code < 0x7f)
+      ? undefined
+      : `${group.slice(0, -1)}${String.fromCharCode(code + 1)}`;
   }
 
   /** `timeoutMS` of a call: `requestTimeoutMs`, 5 minutes by default; `0` (MongoDB's none) is none. */

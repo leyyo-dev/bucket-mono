@@ -390,6 +390,8 @@ export abstract class BucketBase<
   private _bucketPrefix: string | undefined;
   private _bucketLeyyo: BucketBaseLeyyo<O> | undefined;
   private _native: N | undefined;
+  /** The open in flight, so a second `connect` shares it and `close` waits for it. */
+  private _connecting: Promise<void> | undefined;
   /** When the connection opened, epoch milliseconds, for the `closed` hook. */
   private _bucketOpenedAt = 0;
   /** The connection of another driver it shares (`dsr.5.5`), recorded by `shareOf`. */
@@ -557,7 +559,8 @@ export abstract class BucketBase<
 
   /**
    * Opens the connection and checks that the bucket exists, or creates it with `shouldCreate`;
-   * the lifecycle calls it at bootstrap. Does nothing when it is open.
+   * the lifecycle calls it at bootstrap. Does nothing when it is open; a second call while one is
+   * in flight shares it.
    * @throws {BucketNotFoundError} when the bucket does not exist, and the other error classes,
    * mapped from the library's error.
    */
@@ -565,8 +568,24 @@ export abstract class BucketBase<
     if (this._native !== undefined) {
       return;
     }
+    if (this._connecting !== undefined) {
+      return this._connecting;
+    }
     // A missing or wrong config is the config's error, never one of the storage.
     this.resolved();
+    const connecting = this._openConnection();
+    this._connecting = connecting;
+    try {
+      await connecting;
+    } finally {
+      if (this._connecting === connecting) {
+        this._connecting = undefined;
+      }
+    }
+  }
+
+  /** Opens the client and checks the bucket, then reports it; `connect` keeps it in flight. */
+  private async _openConnection(): Promise<void> {
     await this._measure('connect', async () => {
       let native: N;
       try {
@@ -599,10 +618,15 @@ export abstract class BucketBase<
   }
 
   /**
-   * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed.
+   * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed. An
+   * open still in flight is waited for and its client closed, so none is left behind.
    * @throws {BucketStorageError} and the other error classes, mapped from the library's error.
    */
   async close(): Promise<void> {
+    if (this._connecting !== undefined) {
+      // Its failure belongs to the caller of `connect`; there is nothing to close then.
+      await this._connecting.catch(() => undefined);
+    }
     const native = this._native;
     if (native === undefined) {
       return;

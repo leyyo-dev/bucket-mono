@@ -21,4 +21,6 @@ export class BucketGridfsFields extends DocumentMongodbConfig implements BucketG
   @Field('integer | undefined') requestTimeoutMs: number | undefined;
   /** The size of a chunk of a new object; 255 KB (GridFS's) when missing. */
   @Field('integer | undefined') chunkSizeBytes: number | undefined;
+  /** The most file documents one `list` page reads; 100000 when missing, `0` for no limit. */
+  @Field('integer | undefined') maxListScan: number | undefined;
 }

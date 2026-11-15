@@ -2,7 +2,7 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DeveloperError, Injectable } from '@leyyo/core';
+import { DeveloperError, Injectable, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
@@ -88,6 +88,43 @@ describe('[3.3] host', () => {
       op: 'connect',
     });
     assert.equal(bucket.isConnected, false);
+  });
+
+  test('[3.3.4] a second connect shares the open in flight; close waits for it and closes its client', async () => {
+    const bucket = FakeBucket.create('slow').configure(OPTIONS).attach();
+    let release: () => void = () => undefined;
+    bucket.openGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const connecting = bucket.connect();
+    const second = bucket.connect();
+    const closing = bucket.close();
+    release();
+    await Promise.all([connecting, second, closing]);
+    assert.equal(bucket.opens, 1);
+    assert.equal(bucket.shuts, 1);
+    assert.equal(bucket.isConnected, false);
+  });
+
+  test('[3.3.5] a bucket that fails to close is logged as a warning with its name; the others still close', async () => {
+    const broken = FakeBucket.create('broken').configure(OPTIONS).attach();
+    const other = FakeBucket.create('other').configure(OPTIONS).attach();
+    await broken.connect();
+    await other.connect();
+    broken.failClose = fakeLibraryError('other', 'disk full');
+    const lines = logger.$testCapture();
+    try {
+      await new BucketHost().close();
+    } finally {
+      logger.$testReset();
+    }
+    assert.equal(other.isConnected, false);
+    const warned = lines.filter((l) => l.level === 'warn');
+    assert.equal(warned.length, 1);
+    testMatch.like(warned[0], {
+      message: 'a bucket failed to close',
+      fields: { bucket: 'broken' },
+    });
   });
 });
 

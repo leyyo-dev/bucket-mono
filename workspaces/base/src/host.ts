@@ -2,6 +2,7 @@ import {
   connections,
   Injectable,
   type Connection,
+  logger,
   OnBootstrap,
   OnShutdown,
   packageGuard,
@@ -12,6 +13,7 @@ import { buckets, type BucketPoolImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const bucketPool = buckets as BucketPoolImpl;
+const log = logger.named('leyyo.bucket');
 
 /**
  * Puts the buckets into the lifecycle: they open at bootstrap and close at shutdown.
@@ -42,11 +44,20 @@ export class BucketHost {
     await this._attachInfra();
   }
 
-  /** Closes every connection; one that fails to close does not keep the others open. */
+  /**
+   * Closes every connection; one that fails to close does not keep the others open, and its error
+   * is logged as a warning with the bucket's name.
+   */
   @OnShutdown()
   async close(): Promise<void> {
     connections.stop('bucket');
-    await Promise.allSettled(bucketPool.list().map((b) => b.close()));
+    const list = bucketPool.list();
+    const results = await Promise.allSettled(list.map((b) => b.close()));
+    results.forEach((r, index) => {
+      if (r.status === 'rejected') {
+        log.warn('a bucket failed to close', r.reason, { bucket: list[index]?.name });
+      }
+    });
   }
 
   /**

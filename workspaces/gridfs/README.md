@@ -70,6 +70,7 @@ BucketGridfs.create('avatars')
 | `BUCKET_GRIDFS_SHOULD_CREATE`      |                               | `shouldCreate`                |
 | `BUCKET_GRIDFS_REQUEST_TIMEOUT_MS` |                               | `requestTimeoutMs`            |
 | `BUCKET_GRIDFS_CHUNK_SIZE_BYTES`   |                               | `chunkSizeBytes` (255 KB)     |
+| `BUCKET_GRIDFS_MAX_LIST_SCAN`      |                               | `maxListScan` (100000)        |
 
 The config is a fork of `DocumentMongodbConfig`: a key that is not set falls back to
 `DOCUMENT_MONGODB_*`, the secrets do not, and a bucket named other than `main` reads
@@ -87,7 +88,12 @@ The config is a fork of `DocumentMongodbConfig`: a key that is not set falls bac
 - A write uploads a new revision and then deletes the older ones, so a reader sees the old object
   or the new one, never a part. A stream that fails leaves no chunks.
 - `get` with a range reads only the chunks of the range. `list` reads the file documents of the
-  prefix in key order, the newest revision of each, grouped under the delimiter.
+  prefix in key order, the newest revision of each, grouped under the delimiter. A group is never
+  read through: once it is on the page, the next query starts past every key under it (for a
+  delimiter that ends with an ASCII character). One page reads at most `maxListScan` file documents
+  (100000, `0` none); when they run out, the page ends early with a cursor, and a single key with
+  more revisions than that fails with `BucketStorageError`. A negative or fractional
+  `maxListScan` stops the start with the developer error `leyyo.bucket.invalid-max-list-scan`.
 - `copy` reads the object and writes it again: GridFS has no copy on the server.
 - `requestTimeoutMs` is the `timeoutMS` of every call (5 minutes by default, `0` none), not of the
   upload and download streams (a transfer may take longer; it fails only when MongoDB stalls for

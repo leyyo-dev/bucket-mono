@@ -18,13 +18,19 @@ export interface BucketGridfsOptions
   readonly name: string;
   /** The size of a chunk of a new object, 1 byte to 16 MB less the document's own fields; 255 KB when missing. */
   readonly chunkSizeBytes?: number | undefined;
+  /**
+   * The most file documents one `list` page reads, 100000 when missing, `0` for no limit. The keys
+   * under a group are skipped on the server, so it only counts keys and their revisions; when it
+   * runs out the page ends early with a cursor.
+   */
+  readonly maxListScan?: number | undefined;
 }
 
 /**
  * The config of a GridFS bucket, `BUCKET_GRIDFS_*`, read only when a bucket uses it
  * (`.configure(BUCKET_GRIDFS_CONFIG)`). It is a fork of `DocumentMongodbConfig` under its own
  * prefix (`dsr.5.2`) with the bucket's fields (`_NAME`, `_PREFIX`, `_SHOULD_CREATE`,
- * `_REQUEST_TIMEOUT_MS`, `_CHUNK_SIZE_BYTES`). A key that is not set falls back to
+ * `_REQUEST_TIMEOUT_MS`, `_CHUNK_SIZE_BYTES`, `_MAX_LIST_SCAN`). A key that is not set falls back to
  * `DOCUMENT_MONGODB_*` (`dsr.5.6`), so one set of keys serves both and the connection is shared;
  * the secrets do not (`BUCKET_GRIDFS_URL` and `_PASSWORD` are set on their own). A bucket named
  * other than `main` reads `BUCKET_GRIDFS_<NAME>_*`, without fallback.

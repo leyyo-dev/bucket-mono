@@ -75,6 +75,24 @@ describe('[2.1] setup', () => {
     testMatch.like(error, { params: { bucket: 'unreachable', op: 'connect' } });
     assert.equal(bucket.isConnected, false);
   }, 20_000);
+
+  test('[2.1.4] a negative or fractional maxListScan stops the start before MongoDB is called', async () => {
+    for (const [name, maxListScan] of [
+      ['scan-negative', -1],
+      ['scan-fraction', 1.5],
+    ] as const) {
+      const bucket = BucketGridfs.create(name)
+        .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files', maxListScan })
+        .attach();
+      const error = await testTool.rejectionOf(bucket.connect());
+      assert.ok(error instanceof DeveloperError);
+      testMatch.like(error, {
+        code: 'leyyo.bucket.invalid-max-list-scan',
+        params: { bucket: name, maxListScan },
+      });
+      assert.equal(bucket.isConnected, false);
+    }
+  });
 });
 
 describe('[2.2] errors', () => {
@@ -385,6 +403,91 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
       await slow.close();
     }
   });
+
+  /** A second bucket on the same files, with `maxListScan`. */
+  async function scanningOf(name: string, maxListScan: number): Promise<BucketGridfs> {
+    const scanning = BucketGridfs.create(name)
+      .configure(serverOf({ prefix, chunkSizeBytes: 4, maxListScan }))
+      .attach();
+    await scanning.connect();
+    return scanning;
+  }
+
+  test('[5.2.7] a group is never read through: the next query starts past it', async () => {
+    const keys = [1, 2, 3, 4, 5].map((n) => `tree/a/${String(n)}.txt`);
+    for (const key of [...keys, 'tree/b/1.txt', 'tree/c.txt']) {
+      await bucket.put(key, 'x');
+    }
+    // Three documents are read: one of each group and the key; the other four of `a/` are skipped.
+    const scanning = await scanningOf('groups', 3);
+    try {
+      const page = await scanning.list({ prefix: 'tree/', delimiter: '/' });
+      testMatch.same(page.prefixes, ['tree/a/', 'tree/b/']);
+      testMatch.same(
+        page.items.map((i) => i.key),
+        ['tree/c.txt'],
+      );
+      assert.equal(page.cursor, undefined);
+      const first = await scanning.list({ prefix: 'tree/', delimiter: '/', limit: 1 });
+      testMatch.same(first.prefixes, ['tree/a/']);
+      const second = await scanning.list({
+        prefix: 'tree/',
+        delimiter: '/',
+        limit: 1,
+        ...(first.cursor === undefined ? {} : { cursor: first.cursor }),
+      });
+      testMatch.same(second.prefixes, ['tree/b/']);
+    } finally {
+      await scanning.close();
+      await bucket.deleteMany([...keys, 'tree/b/1.txt', 'tree/c.txt']);
+    }
+  });
+
+  test('[5.2.8] maxListScan ends a page early with a cursor; one key over it is BucketStorageError', async () => {
+    const keys = [1, 2, 3, 4, 5].map((n) => `flat/${String(n)}.txt`);
+    for (const key of keys) {
+      await bucket.put(key, 'x');
+    }
+    const scanning = await scanningOf('scan', 2);
+    try {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await scanning.list({
+          prefix: 'flat/',
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        seen.push(...page.items.map((i) => i.key));
+        cursor = page.cursor;
+        pages += 1;
+      } while (cursor !== undefined && pages < 10);
+      testMatch.same(seen, keys);
+      assert.ok(pages > 1);
+      // Two revisions of one key, read with a limit of one document.
+      await bucket.put('revisions.txt', 'old');
+      const upload = bucket.native.gridfs.openUploadStream(`${prefix}/revisions.txt`, {
+        metadata: { contentType: 'text/plain', user: {} },
+      });
+      await new Promise<void>((resolve, reject) => {
+        Readable.from([Buffer.from('new')])
+          .pipe(upload)
+          .on('finish', resolve)
+          .on('error', reject);
+      });
+      const tight = await scanningOf('tight', 1);
+      try {
+        const error = await testTool.rejectionOf(tight.list({ prefix: 'revisions' }));
+        assert.ok(error instanceof BucketStorageError);
+        testMatch.like(error.params, { op: 'list', maxListScan: 1 });
+      } finally {
+        await tight.close();
+      }
+    } finally {
+      await scanning.close();
+      await bucket.deleteMany([...keys, 'revisions.txt']);
+    }
+  });
 });
 
 describe('[5.3] sealed fields', () => {
@@ -395,7 +498,7 @@ describe('[5.3] sealed fields', () => {
       .sort();
     testMatch.same(sealed, testMatch.someOf(['name', 'prefix', 'shouldCreate']));
     testMatch.same(
-      sealed.filter((f) => ['chunkSizeBytes', 'requestTimeoutMs'].includes(f ?? '')),
+      sealed.filter((f) => ['chunkSizeBytes', 'requestTimeoutMs', 'maxListScan'].includes(f ?? '')),
       [],
     );
   });

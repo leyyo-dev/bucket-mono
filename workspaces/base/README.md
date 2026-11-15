@@ -138,6 +138,11 @@ logged once too. An operation that fails with `BucketUnavailableError` marks it 
 way; no other class does (a timeout or a refused right fails only that operation). Its health
 check shows `required: false`, and `usedBy` lists the classes that inject it (`@InjectBucket`).
 
+A `connect()` while another is in flight (a probe that runs while the start still opens it)
+shares that open; `close()` waits for it and closes its client, so a shutdown during a probe
+leaves no client behind. A bucket that fails to close at shutdown is logged as a warning with its
+name; the others still close.
+
 ## Health and metrics
 
 When the application has imported `@leyyo/app-infra`, `BucketHost` gives every connection a
