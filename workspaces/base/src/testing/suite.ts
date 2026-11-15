@@ -1,3 +1,6 @@
+import { createReadStream } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { afterAll, beforeAll, describe, test as vitestTest } from 'vitest';
@@ -251,6 +254,16 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
         bucket.put('ok.txt', 'x', { metadata: { 'Bad-Name': 'x' } }),
         BucketInputError,
       );
+    });
+
+    test(`[${n}.3.6] a stream that fails before it is read never ends the process; put rejects`, async () => {
+      const missing = createReadStream(
+        join(tmpdir(), `leyyo-bucket-missing-${String(Date.now())}`),
+      );
+      await assert.rejects(bucket.put('missing.txt', missing));
+      const refused = Readable.from([Buffer.from('x')]);
+      await assert.rejects(bucket.put('a//b', refused), BucketInputError);
+      assert.equal(refused.destroyed, true);
     });
   });
 

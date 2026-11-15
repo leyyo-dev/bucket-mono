@@ -622,14 +622,28 @@ export abstract class BucketBase<
    * @throws {DeveloperError} `leyyo.bucket.stream-create-only` for a stream with `canOverwrite: false`.
    */
   put(key: string, body: BucketBody, options: BucketPutOptions = {}): Promise<BucketPutResult> {
+    if (body instanceof Readable) {
+      // A driver reads the stream only after its own awaits (a check, an open file, a session):
+      // an error of the stream before then (a file that does not exist) would have no listener
+      // and end the process. The error stays on the stream, and the driver's pipeline throws it.
+      body.on('error', () => undefined);
+    }
     return this._measure('put', async () => {
-      const full = this._keyOf(key, 'put');
-      const write = this._writeOf(body, options);
-      const native = this._nativeFor('put');
       try {
-        return { key, etag: await this.writeObject(native, full, write) };
+        const full = this._keyOf(key, 'put');
+        const write = this._writeOf(body, options);
+        const native = this._nativeFor('put');
+        try {
+          return { key, etag: await this.writeObject(native, full, write) };
+        } catch (e) {
+          throw this.mapError(e, 'put', key);
+        }
       } catch (e) {
-        throw this.mapError(e, 'put', key);
+        // A stream that was not written whole is closed, so its file or socket does not stay open.
+        if (body instanceof Readable) {
+          body.destroy();
+        }
+        throw e;
       }
     });
   }
