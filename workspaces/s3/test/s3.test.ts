@@ -1,6 +1,7 @@
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -40,24 +41,26 @@ const OPTIONS: BucketS3Options = {
 };
 
 describe('[2.1] setup', () => {
-  it('[2.1.1] .configure() is required, and the generic driver needs an endpoint', async () => {
-    expect(testTool.codeOf(() => BucketS3.create('a').attach())).toBe(
+  test('[2.1.1] .configure() is required, and the generic driver needs an endpoint', async () => {
+    assert.equal(
+      testTool.codeOf(() => BucketS3.create('a').attach()),
       'leyyo.bucket.missing-options',
     );
     const bucket = BucketS3.create('b').configure({ name: 'x' }).attach();
     const error = await testTool.rejectionOf(bucket.connect());
-    expect(error instanceof DeveloperError ? error.code : undefined).toBe(
+    assert.equal(
+      error instanceof DeveloperError ? error.code : undefined,
       'leyyo.bucket.invalid-options',
     );
   });
 
-  it('[2.1.2] the preset, .native() over it and the options over both', () => {
+  test('[2.1.2] the preset, .native() over it and the options over both', () => {
     const bucket = BucketS3.create('preset')
       .configure({ ...OPTIONS, region: 'eu-1', accessKeyId: 'id', secretAccessKey: 'secret' })
       .native({ maxAttempts: 2 })
       .attach();
-    expect(bucket.tech).toBe('s3');
-    expect(clientConfigOf(bucket)).toMatchObject({
+    assert.equal(bucket.tech, 's3');
+    testMatch.like(clientConfigOf(bucket), {
       endpoint: 'http://localhost:9000',
       region: 'eu-1',
       maxAttempts: 2,
@@ -68,9 +71,9 @@ describe('[2.1] setup', () => {
 });
 
 describe('[2.2] errors', () => {
-  it('[2.2.1] maps the errors of the SDK by name, then by status, then by socket code', () => {
+  test('[2.2.1] maps the errors of the SDK by name, then by status, then by socket code', () => {
     const bucket = BucketS3.create('errors').configure(OPTIONS).attach();
-    const cases: [unknown, unknown][] = [
+    const cases: [unknown, abstract new (...args: never[]) => object][] = [
       [sdkError('NoSuchKey', 404), BucketObjectNotFoundError],
       [sdkError('NoSuchBucket', 404), BucketNotFoundError],
       [sdkError('PreconditionFailed', 412), BucketConflictError],
@@ -88,7 +91,7 @@ describe('[2.2] errors', () => {
       [sdkError('Weird'), BucketStorageError],
     ];
     for (const [error, cls] of cases) {
-      expect(bucket.mapError(error, 'get')).toBeInstanceOf(cls);
+      assert.ok(bucket.mapError(error, 'get') instanceof cls);
     }
   });
 });
@@ -124,7 +127,7 @@ describe('[4.1] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[4.1.1] the main bucket reads BUCKET_S3_*, another name its own keys', () => {
+  test('[4.1.1] the main bucket reads BUCKET_S3_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_S3_NAME', 'files');
     vi.stubEnv('BUCKET_S3_ENDPOINT', 'http://s3:9000');
     vi.stubEnv('BUCKET_S3_FORCE_PATH_STYLE', 'true');
@@ -135,17 +138,17 @@ describe('[4.1] config', () => {
     const main = BucketS3.create().configure(BUCKET_S3_CONFIG).attach();
     const avatars = BucketS3.create('avatars').configure(BUCKET_S3_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       name: 'files',
       endpoint: 'http://s3:9000',
       forcePathStyle: true,
     });
-    expect(avatars.$leyyo.options()).toMatchObject({
+    testMatch.like(avatars.$leyyo.options(), {
       name: 'avatars',
       endpoint: 'http://other:9000',
       secretAccessKey: 'secret',
     });
-    expect(avatars.prefix).toBe('tenants/acme');
+    assert.equal(avatars.prefix, 'tenants/acme');
   });
 });
 
@@ -162,7 +165,7 @@ describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
     forcePathStyle: env['forcePathStyle'] !== 'false',
   };
 
-  it('[4.2.1] a put link binds the media type; a get link answers as an attachment', async () => {
+  test('[4.2.1] a put link binds the media type; a get link answers as an attachment', async () => {
     const bucket = BucketS3.create('links').configure(server).attach();
     await bucket.connect();
     try {
@@ -173,15 +176,15 @@ describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
         body,
         headers: { 'content-type': 'text/html' },
       });
-      expect(html.status).toBe(403);
+      assert.equal(html.status, 403);
       const bytes = await fetch(put, {
         method: 'PUT',
         body,
         headers: { 'content-type': 'application/octet-stream' },
       });
-      expect(bytes.status).toBeLessThan(300);
+      assert.ok(bytes.status < 300);
       const get = await fetch(await bucket.signUrl('page.html'));
-      expect(get.headers.get('content-disposition')).toBe('attachment');
+      assert.equal(get.headers.get('content-disposition'), 'attachment');
       await get.arrayBuffer();
       await bucket.delete('page.html');
     } finally {
@@ -191,12 +194,12 @@ describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
 });
 
 describe('[4.3] sealed fields', () => {
-  it('[4.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[4.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketS3Config, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual([
+    testMatch.same(sealed, [
       'accessKeyId',
       'endpoint',
       'forcePathStyle',

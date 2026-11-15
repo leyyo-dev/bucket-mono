@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, describe, onTestFinished, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import type { HookSet } from '@leyyo/core';
 import { config, connections } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
@@ -64,7 +65,7 @@ afterEach(() => {
 });
 
 describe('[7.1] metrics', () => {
-  it('[7.1.1] operations are counted by result and timed, labelled by connection and op', async () => {
+  test('[7.1.1] operations are counted by result and timed, labelled by connection and op', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     bucketMetrics.attach(service);
@@ -72,11 +73,9 @@ describe('[7.1] metrics', () => {
     const bucket = BucketMemory.create('avatars').configure({}).attach();
     await bucket.connect();
     await bucket.put('users/u-42/photo.png', 'x', { metadata: { owner_id: 'u-42' } });
-    await expect(
-      bucket.put('users/u-42/photo.png', 'y', { canOverwrite: false }),
-    ).rejects.toThrow();
-    await expect(bucket.read('users/u-43/photo.png')).rejects.toThrow();
-    await expect(bucket.put('bad//key', 'x')).rejects.toThrow();
+    await assert.rejects(bucket.put('users/u-42/photo.png', 'y', { canOverwrite: false }));
+    await assert.rejects(bucket.read('users/u-43/photo.png'));
+    await assert.rejects(bucket.put('bad//key', 'x'));
     await bucket.exists('users/u-42/photo.png');
     await bucket.ping();
     const text = await service.render();
@@ -90,17 +89,17 @@ describe('[7.1] metrics', () => {
       'bucket_operations_total{connection="avatars",op="ping",result="ok"} 1',
       'bucket_operation_duration_seconds_count{connection="avatars",op="put"} 3',
     ]) {
-      expect(text).toContain(line);
+      assert.ok(text.includes(line));
     }
     // Never a key, a prefix or metadata (inf.4.3).
-    expect(text).not.toContain('u-42');
-    expect(text).not.toContain('photo');
+    assert.ok(!text.includes('u-42'));
+    assert.ok(!text.includes('photo'));
     await bucket.close();
   });
 });
 
 describe('[7.2] get', () => {
-  it('[7.2.1] a body that breaks halfway counts as a failed get and reaches the health of the connection', async () => {
+  test('[7.2.1] a body that breaks halfway counts as a failed get and reaches the health of the connection', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     bucketMetrics.attach(service);
@@ -111,18 +110,18 @@ describe('[7.2] get', () => {
     await bucket.put('a.bin', 'whole body');
     const object = await bucket.get('a.bin');
     // Nothing is recorded while the body is still being read.
-    expect(await service.render()).not.toContain('op="get"');
+    assert.ok(!(await service.render()).includes('op="get"'));
     const failure = await object.body.toArray().catch((e: unknown) => e);
-    expect(failure).toBeInstanceOf(BucketUnavailableError);
+    assert.ok(failure instanceof BucketUnavailableError);
     const text = await service.render();
-    expect(text).toContain(
-      'bucket_operations_total{connection="downloads",op="get",result="error"} 1',
+    assert.ok(
+      text.includes('bucket_operations_total{connection="downloads",op="get",result="error"} 1'),
     );
-    expect(text).not.toContain('op="get",result="ok"');
-    expect(connections.find('bucket', 'downloads')?.isUp).toBe(false);
+    assert.ok(!text.includes('op="get",result="ok"'));
+    assert.equal(connections.find('bucket', 'downloads')?.isUp, false);
   });
 
-  it('[7.2.2] a body read to the end, or left early by the caller, counts as a done get', async () => {
+  test('[7.2.2] a body read to the end, or left early by the caller, counts as a done get', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     bucketMetrics.attach(service);
@@ -130,12 +129,17 @@ describe('[7.2] get', () => {
     await bucket.connect();
     await bucket.put('a.txt', 'x'.repeat(10));
     const whole = await bucket.get('a.txt');
-    expect(Buffer.concat((await whole.body.toArray()) as Buffer[]).toString()).toBe('x'.repeat(10));
+    assert.equal(
+      Buffer.concat((await whole.body.toArray()) as Buffer[]).toString(),
+      'x'.repeat(10),
+    );
     const left = await bucket.get('a.txt');
     left.body.destroy();
     await testTool.settle(5);
-    expect(await service.render()).toContain(
-      'bucket_operations_total{connection="reads",op="get",result="ok"} 2',
+    assert.ok(
+      (await service.render()).includes(
+        'bucket_operations_total{connection="reads",op="get",result="ok"} 2',
+      ),
     );
     await bucket.close();
   });

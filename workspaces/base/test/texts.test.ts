@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -19,7 +21,7 @@ import en from '../src/assets/i18n/en.json' with { type: 'json' };
 const texts = en as Record<string, Record<string, string> | undefined>;
 
 describe('[2.1] en texts', () => {
-  it('[2.1.1] every error class has a text', () => {
+  test('[2.1.1] every error class has a text', () => {
     const errors = texts['leyyo.bucket.error'] ?? {};
     const classes = [
       BucketAuthenticationError,
@@ -36,16 +38,16 @@ describe('[2.1] en texts', () => {
       BucketUnavailableError,
     ];
     for (const cls of classes) {
-      expect(errors[cls.name], cls.name).toBeTypeOf('string');
+      assert.equal(typeof errors[cls.name], 'string', cls.name);
     }
-    expect(Object.keys(errors).sort()).toEqual(classes.map((c) => c.name).sort());
+    testMatch.same(Object.keys(errors).sort(), classes.map((c) => c.name).sort());
   });
 
-  it('[2.1.2] the texts name the bucket as the other data sources name theirs', () => {
+  test('[2.1.2] the texts name the bucket as the other data sources name theirs', () => {
     const errors = texts['leyyo.bucket.error'] ?? {};
     for (const [name, text] of Object.entries(errors)) {
-      expect(text, name).not.toContain('BucketBase');
+      assert.ok(!text.includes('BucketBase'), name);
     }
-    expect(errors['BucketUnavailableError']).toBe('Bucket {{bucket}} is unavailable ({{op}})');
+    assert.equal(errors['BucketUnavailableError'], 'Bucket {{bucket}} is unavailable ({{op}})');
   });
 });

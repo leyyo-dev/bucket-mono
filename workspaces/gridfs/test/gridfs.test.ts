@@ -1,8 +1,9 @@
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -47,32 +48,32 @@ describe('[2.1] setup', () => {
     buckets.$testReset();
   });
 
-  it('[2.1.1] has no links: signUrl is a developer error', async () => {
+  test('[2.1.1] has no links: signUrl is a developer error', async () => {
     const bucket = BucketGridfs.create('links')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
-    expect(bucket.hasLinks).toBe(false);
+    assert.equal(bucket.hasLinks, false);
     const error = await testTool.rejectionOf(bucket.signUrl('a.txt'));
-    expect(error).toBeInstanceOf(DeveloperError);
-    expect(error).toMatchObject({ code: 'leyyo.bucket.no-links', params: { tech: 'gridfs' } });
+    assert.ok(error instanceof DeveloperError);
+    testMatch.like(error, { code: 'leyyo.bucket.no-links', params: { tech: 'gridfs' } });
   });
 
-  it('[2.1.2] the store exists only while the bucket is open', () => {
+  test('[2.1.2] the store exists only while the bucket is open', () => {
     const bucket = BucketGridfs.create('store')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
-    expect(() => bucket.store).toThrow(DeveloperError);
+    assert.throws(() => bucket.store, DeveloperError);
   });
 
-  it('[2.1.3] a server that cannot be reached fails the start with BucketUnavailableError', async () => {
+  test('[2.1.3] a server that cannot be reached fails the start with BucketUnavailableError', async () => {
     const bucket = BucketGridfs.create('unreachable')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .native({ serverSelectionTimeoutMS: 300, connectTimeoutMS: 300 })
       .attach();
     const error = await testTool.rejectionOf(bucket.connect());
-    expect(error).toBeInstanceOf(BucketUnavailableError);
-    expect(error).toMatchObject({ params: { bucket: 'unreachable', op: 'connect' } });
-    expect(bucket.isConnected).toBe(false);
+    assert.ok(error instanceof BucketUnavailableError);
+    testMatch.like(error, { params: { bucket: 'unreachable', op: 'connect' } });
+    assert.equal(bucket.isConnected, false);
   }, 20_000);
 });
 
@@ -81,13 +82,13 @@ describe('[2.2] errors', () => {
     buckets.$testReset();
   });
 
-  it('[2.2.1] maps the errors of the driver by server code and by class', () => {
+  test('[2.2.1] maps the errors of the driver by server code and by class', () => {
     const bucket = BucketGridfs.create('errors')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
     const notFound = new mongodb.MongoRuntimeError('FileNotFound: file x was not found');
     notFound.code = 'ENOENT';
-    const cases: [unknown, unknown][] = [
+    const cases: [unknown, abstract new (...args: never[]) => object][] = [
       [serverError(11000), BucketConflictError],
       [serverError(18), BucketAuthenticationError],
       [serverError(13), BucketAuthenticationError],
@@ -100,7 +101,7 @@ describe('[2.2] errors', () => {
       [new Error('weird'), BucketStorageError],
     ];
     for (const [error, cls] of cases) {
-      expect(bucket.mapError(error, 'get')).toBeInstanceOf(cls);
+      assert.ok(bucket.mapError(error, 'get') instanceof cls);
     }
   });
 });
@@ -130,7 +131,7 @@ describe('[4.1] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[4.1.1] the main bucket reads BUCKET_GRIDFS_*, another name its own keys', () => {
+  test('[4.1.1] the main bucket reads BUCKET_GRIDFS_*, another name its own keys', () => {
     clearKeys();
     vi.stubEnv('BUCKET_GRIDFS_URL', 'mongodb://one');
     vi.stubEnv('BUCKET_GRIDFS_DATABASE', 'files_db');
@@ -144,22 +145,22 @@ describe('[4.1] config', () => {
     const main = BucketGridfs.create().configure(BUCKET_GRIDFS_CONFIG).attach();
     const reports = BucketGridfs.create('reports').configure(BucketGridfsConfig).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       url: 'mongodb://one',
       database: 'files_db',
       name: 'files',
       chunkSizeBytes: 1_048_576,
     });
-    expect(reports.$leyyo.options()).toMatchObject({
+    testMatch.like(reports.$leyyo.options(), {
       url: 'mongodb://two',
       database: 'reports_db',
       name: 'reports',
       requestTimeoutMs: 2000,
     });
-    expect(reports.prefix).toBe('tenants/acme');
+    assert.equal(reports.prefix, 'tenants/acme');
   });
 
-  it('[4.1.2] a key that is not set falls back to DOCUMENT_MONGODB_*; secrets never do', () => {
+  test('[4.1.2] a key that is not set falls back to DOCUMENT_MONGODB_*; secrets never do', () => {
     clearKeys();
     vi.stubEnv('DOCUMENT_MONGODB_URL', 'mongodb://document');
     vi.stubEnv('DOCUMENT_MONGODB_DATABASE', 'shared_db');
@@ -170,16 +171,16 @@ describe('[4.1] config', () => {
     const bucket = BucketGridfs.create().configure(BUCKET_GRIDFS_CONFIG).attach();
     config.load({ sources: [envSource()] });
     const options = bucket.$leyyo.options();
-    expect(options).toMatchObject({
+    testMatch.like(options, {
       url: 'mongodb://own',
       database: 'shared_db',
       username: 'ada',
       name: 'files',
     });
-    expect(options.password).toBeUndefined();
+    assert.equal(options.password, undefined);
   });
 
-  it('[4.1.3] the URL is required and never falls back', () => {
+  test('[4.1.3] the URL is required and never falls back', () => {
     clearKeys();
     vi.stubEnv('DOCUMENT_MONGODB_URL', 'mongodb://document');
     vi.stubEnv('BUCKET_GRIDFS_DATABASE', 'files_db');
@@ -192,10 +193,10 @@ describe('[4.1] config', () => {
     } catch (e) {
       error = e;
     }
-    expect(error).toBeInstanceOf(ConfigLoadError);
-    const messages = (error as ConfigLoadError).items.map((i) => i.message).join('\n');
-    expect(messages).toContain('BUCKET_GRIDFS_URL');
-    expect(messages).not.toContain('BUCKET_GRIDFS_DATABASE');
+    assert.ok(error instanceof ConfigLoadError);
+    const messages = error.items.map((i) => i.message).join('\n');
+    assert.ok(messages.includes('BUCKET_GRIDFS_URL'));
+    assert.ok(!messages.includes('BUCKET_GRIDFS_DATABASE'));
   });
 });
 
@@ -205,22 +206,22 @@ describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
     documents.$testReset();
   });
 
-  it('[5.1.1] an attached MongoDB store with the same parameters is shared', async () => {
+  test('[5.1.1] an attached MongoDB store with the same parameters is shared', async () => {
     const root = DocumentMongodb.create('files')
       .configure({ url: url ?? '', database })
       .attach();
     const bucket = BucketGridfs.create('shared').configure(serverOf()).attach();
     // The bucket's host may start first: the shared store is opened by the bucket then.
     await bucket.connect();
-    expect(bucket.store).toBe(root);
-    expect(root.isConnected).toBe(true);
+    assert.equal(bucket.store, root);
+    assert.equal(root.isConnected, true);
     await bucket.close();
     // The shared store stays its own host's.
-    expect(root.isConnected).toBe(true);
+    assert.equal(root.isConnected, true);
     await root.close();
   });
 
-  it('[5.1.2] other parameters or another .native(...) open a store of its own', async () => {
+  test('[5.1.2] other parameters or another .native(...) open a store of its own', async () => {
     const other = DocumentMongodb.create('other')
       .configure({ url: url ?? '', database: 'another_db' })
       .attach();
@@ -231,14 +232,14 @@ describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
     const bucket = BucketGridfs.create('own').configure(serverOf()).attach();
     await bucket.connect();
     const own = bucket.store;
-    expect(own).not.toBe(other);
-    expect(own).not.toBe(native);
-    expect(documents.list()).not.toContain(own);
+    assert.notEqual(own, other);
+    assert.notEqual(own, native);
+    assert.ok(!documents.list().includes(own));
     await bucket.close();
-    expect(own.isConnected).toBe(false);
+    assert.equal(own.isConnected, false);
   });
 
-  it('[5.1.3] several matching stores stop the start', async () => {
+  test('[5.1.3] several matching stores stop the start', async () => {
     DocumentMongodb.create('one')
       .configure({ url: url ?? '', database })
       .attach();
@@ -247,8 +248,8 @@ describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
       .attach();
     const bucket = BucketGridfs.create('ambiguous').configure(serverOf()).attach();
     const error = await testTool.rejectionOf(bucket.connect());
-    expect(error).toBeInstanceOf(DeveloperError);
-    expect(error).toMatchObject({
+    assert.ok(error instanceof DeveloperError);
+    testMatch.like(error, {
       code: 'leyyo.bucket.ambiguous-share',
       params: { connections: ['one', 'two'] },
     });
@@ -273,37 +274,42 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     buckets.$testReset();
   });
 
-  it('[5.2.1] an object is a file named by its full key, its headers in the metadata', async () => {
+  test('[5.2.1] an object is a file named by its full key, its headers in the metadata', async () => {
     const written = await bucket.put('a/b.txt', '0123456789', {
       contentType: 'text/plain',
       metadata: { owner_id: 'u-1' },
     });
     const file = await bucket.native.files.findOne({ filename: `${prefix}/a/b.txt` });
-    expect(file).toMatchObject({
+    testMatch.like(file, {
       length: 10,
       chunkSize: 4,
       metadata: { contentType: 'text/plain', user: { owner_id: 'u-1' } },
     });
-    expect(written.etag).toBe(file?._id.toHexString());
-    expect(
+    assert.equal(written.etag, file?._id.toHexString());
+    assert.equal(
       await bucket.native.chunks.countDocuments({ files_id: file?._id ?? new mongodb.ObjectId() }),
-    ).toBe(3);
+      3,
+    );
   });
 
-  it('[5.2.2] a write replaces the object: one revision is left, its chunks too', async () => {
+  test('[5.2.2] a write replaces the object: one revision is left, its chunks too', async () => {
     const first = await bucket.put('replaced.txt', 'first');
     const second = await bucket.put('replaced.txt', 'second, longer');
-    expect(second.etag).not.toBe(first.etag);
+    assert.notEqual(second.etag, first.etag);
     const files = await bucket.native.files.find({ filename: `${prefix}/replaced.txt` }).toArray();
-    expect(files.map((f) => f._id.toHexString())).toEqual([second.etag]);
-    expect(
+    testMatch.same(
+      files.map((f) => f._id.toHexString()),
+      [second.etag],
+    );
+    assert.equal(
       await bucket.native.chunks.countDocuments({
         files_id: new mongodb.ObjectId(first.etag),
       }),
-    ).toBe(0);
+      0,
+    );
   });
 
-  it('[5.2.3] reads the newest revision and lists the key once while two exist', async () => {
+  test('[5.2.3] reads the newest revision and lists the key once while two exist', async () => {
     await bucket.put('two.txt', 'old');
     const upload = bucket.native.gridfs.openUploadStream(`${prefix}/two.txt`, {
       metadata: { contentType: 'text/plain', user: {} },
@@ -314,27 +320,25 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
         .on('finish', resolve)
         .on('error', reject);
     });
-    expect(new TextDecoder().decode(await bucket.read('two.txt'))).toBe('new');
+    assert.equal(new TextDecoder().decode(await bucket.read('two.txt')), 'new');
     const page = await bucket.list({ prefix: 'two' });
-    expect(page.items).toHaveLength(1);
-    expect(page.items[0]).toMatchObject({ etag: upload.id.toHexString(), size: 3 });
+    assert.equal(page.items.length, 1);
+    testMatch.like(page.items[0], { etag: upload.id.toHexString(), size: 3 });
     await bucket.delete('two.txt');
-    expect(await bucket.native.files.countDocuments({ filename: `${prefix}/two.txt` })).toBe(0);
+    assert.equal(await bucket.native.files.countDocuments({ filename: `${prefix}/two.txt` }), 0);
   });
 
-  it('[5.2.4] ranges across chunks, an end past the object, an empty object', async () => {
+  test('[5.2.4] ranges across chunks, an end past the object, an empty object', async () => {
     const part = await bucket.get('a/b.txt', { range: { start: 3, end: 8 } });
-    expect(new TextDecoder().decode(await buffer(part.body))).toBe('345678');
+    assert.equal(new TextDecoder().decode(await buffer(part.body)), '345678');
     const tail = await bucket.get('a/b.txt', { range: { start: 8, end: 50 } });
-    expect(new TextDecoder().decode(await buffer(tail.body))).toBe('89');
+    assert.equal(new TextDecoder().decode(await buffer(tail.body)), '89');
     await bucket.put('empty.txt', new Uint8Array());
-    expect(await bucket.read('empty.txt')).toEqual(new Uint8Array());
-    await expect(bucket.get('empty.txt', { range: { start: 0 } })).rejects.toThrow(
-      BucketRangeError,
-    );
+    testMatch.same(await bucket.read('empty.txt'), new Uint8Array());
+    await assert.rejects(bucket.get('empty.txt', { range: { start: 0 } }), BucketRangeError);
   });
 
-  it('[5.2.5] a stream that fails leaves no chunks', async () => {
+  test('[5.2.5] a stream that fails leaves no chunks', async () => {
     const before = await bucket.native.chunks.countDocuments();
     const failing = new Readable({
       read() {
@@ -342,12 +346,12 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
         this.destroy(new Error('source failed'));
       },
     });
-    await expect(bucket.put('failed.txt', failing)).rejects.toThrow();
-    expect(await bucket.exists('failed.txt')).toBe(false);
-    expect(await bucket.native.chunks.countDocuments()).toBe(before);
+    await assert.rejects(bucket.put('failed.txt', failing));
+    assert.equal(await bucket.exists('failed.txt'), false);
+    assert.equal(await bucket.native.chunks.countDocuments(), before);
   });
 
-  it('[5.2.6] a transfer longer than requestTimeoutMs is not cut', async () => {
+  test('[5.2.6] a transfer longer than requestTimeoutMs is not cut', async () => {
     const slow = BucketGridfs.create('slow')
       .configure(
         serverOf({ prefix: `${prefix}-slow`, chunkSizeBytes: 1024, requestTimeoutMs: 100 }),
@@ -375,7 +379,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
         }
         chunks.push(chunk);
       }
-      expect(new Uint8Array(Buffer.concat(chunks))).toEqual(content);
+      testMatch.same(new Uint8Array(Buffer.concat(chunks)), content);
       await slow.delete('slow.bin');
     } finally {
       await slow.close();
@@ -384,13 +388,14 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
 });
 
 describe('[5.3] sealed fields', () => {
-  it('[5.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[5.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketGridfsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual(expect.arrayContaining(['name', 'prefix', 'shouldCreate']));
-    expect(sealed.filter((f) => ['chunkSizeBytes', 'requestTimeoutMs'].includes(f ?? ''))).toEqual(
+    testMatch.same(sealed, testMatch.someOf(['name', 'prefix', 'shouldCreate']));
+    testMatch.same(
+      sealed.filter((f) => ['chunkSizeBytes', 'requestTimeoutMs'].includes(f ?? '')),
       [],
     );
   });

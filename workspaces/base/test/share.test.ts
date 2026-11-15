@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { DeveloperError } from '@leyyo/core';
 import { buckets, BucketSetup, type BucketRoot, type BucketOptions } from '@leyyo/bucket';
 import { FakeBucket } from './fake.ts';
@@ -38,13 +40,13 @@ afterEach(() => {
 });
 
 describe('[8.1] shareOf (dsr.5.5)', () => {
-  it('[8.1.1] shares the attached connection with the same parameters', () => {
+  test('[8.1.1] shares the attached connection with the same parameters', () => {
     const attached = new Root('files', { ...server, timeoutMs: undefined });
     const other = new Root('reports', { ...server, user: 'bob' });
-    expect(SharingBucket.share(new Root('main', server), [other, attached])).toBe(attached);
+    assert.equal(SharingBucket.share(new Root('main', server), [other, attached]), attached);
   });
 
-  it('[8.1.2] opens its own when the parameters, the native or the class differ', () => {
+  test('[8.1.2] opens its own when the parameters, the native or the class differ', () => {
     const own = new Root('main', server, { keepaliveInterval: 1000 });
     const attached = [
       new Root('password', { ...server, password: 'other' }, { keepaliveInterval: 1000 }),
@@ -52,11 +54,11 @@ describe('[8.1] shareOf (dsr.5.5)', () => {
       new Root('bare', server),
       new OtherRoot('class', server, { keepaliveInterval: 1000 }),
     ];
-    expect(SharingBucket.share(own, attached)).toBeUndefined();
-    expect(SharingBucket.share(own, [])).toBeUndefined();
+    assert.equal(SharingBucket.share(own, attached), undefined);
+    assert.equal(SharingBucket.share(own, []), undefined);
   });
 
-  it('[8.1.3] several matches stop the start, naming them but not the values', () => {
+  test('[8.1.3] several matches stop the start, naming them but not the values', () => {
     const attached = [new Root('one', server), new Root('two', { ...server })];
     let error: unknown;
     try {
@@ -64,11 +66,11 @@ describe('[8.1] shareOf (dsr.5.5)', () => {
     } catch (e) {
       error = e;
     }
-    expect(error).toBeInstanceOf(DeveloperError);
-    expect(error).toMatchObject({
+    assert.ok(error instanceof DeveloperError);
+    testMatch.like(error, {
       code: 'leyyo.bucket.ambiguous-share',
       params: { bucket: 'sharing', connections: ['one', 'two'] },
     });
-    expect(JSON.stringify((error as DeveloperError).params)).not.toContain('secret');
+    assert.ok(!JSON.stringify(error.params).includes('secret'));
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-gridfs",
-  "version": "4.1.19",
+  "version": "4.1.20",
   "description": "The MongoDB GridFS driver of the Leyyo bucket base, on @leyyo/document-mongodb",
   "keywords": [
     "leyyo",
@@ -63,7 +63,7 @@
     "@leyyo/document-mongodb": "^4.1.45"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.221",
+    "@leyyo/core": "^4.1.223",
     "@leyyo/bucket": "*",
     "@leyyo/document": "^4.1.45",
     "@leyyo/document-mongodb": "^4.1.45",

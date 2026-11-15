@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { testKit } from '@leyyo/test';
 import { vitestKit } from '@leyyo/test/vitest';
 import {
@@ -102,25 +103,25 @@ bucketSuite(1, {
 });
 
 describe('[2.1] root', () => {
-  it('[2.1.1] a missing root fails the start and is never created', async () => {
+  test('[2.1.1] a missing root fails the start and is never created', async () => {
     const missing = join(root, 'not-mounted');
     const bucket = BucketFs.create('missing')
       .configure({ name: 'files', root: missing, shouldCreate: true })
       .attach();
-    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
-    expect(await stat(missing).catch(() => undefined)).toBeUndefined();
+    assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketNotFoundError);
+    assert.equal(await stat(missing).catch(() => undefined), undefined);
   });
 
-  it('[2.1.2] a root that is a file fails the start', async () => {
+  test('[2.1.2] a root that is a file fails the start', async () => {
     const file = join(root, 'a-file');
     await writeFile(file, 'x');
     const bucket = BucketFs.create('file-root')
       .configure({ name: 'files', root: file, shouldCreate: true })
       .attach();
-    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
+    assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketNotFoundError);
   });
 
-  it('[2.1.3] a root that is not writable fails the start', async () => {
+  test('[2.1.3] a root that is not writable fails the start', async () => {
     const locked = join(root, 'locked');
     await mkdir(locked);
     await chmod(locked, 0o555);
@@ -128,28 +129,28 @@ describe('[2.1] root', () => {
       const bucket = BucketFs.create('locked')
         .configure({ name: 'files', root: locked, shouldCreate: true })
         .attach();
-      expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(
-        BucketAuthenticationError,
+      assert.ok(
+        (await testTool.rejectionOf(bucket.connect())) instanceof BucketAuthenticationError,
       );
     } finally {
       await chmod(locked, 0o755);
     }
   });
 
-  it('[2.1.4] without shouldCreate a missing bucket folder fails the start', async () => {
+  test('[2.1.4] without shouldCreate a missing bucket folder fails the start', async () => {
     const bucket = BucketFs.create('no-bucket').configure({ name: 'nothing', root }).attach();
-    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketNotFoundError);
-    expect(await stat(join(root, 'nothing')).catch(() => undefined)).toBeUndefined();
+    assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketNotFoundError);
+    assert.equal(await stat(join(root, 'nothing')).catch(() => undefined), undefined);
   });
 
-  it('[2.1.5] requireMount refuses a root that is not a mount point', async () => {
+  test('[2.1.5] requireMount refuses a root that is not a mount point', async () => {
     const bucket = BucketFs.create('unmounted')
       .configure({ name: 'files', root, requireMount: true, shouldCreate: true })
       .attach();
-    expect(await testTool.rejectionOf(bucket.connect())).toBeInstanceOf(BucketUnavailableError);
+    assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketUnavailableError);
   });
 
-  it('[2.1.6] requireMount takes a root on another device than its parent', async () => {
+  test('[2.1.6] requireMount takes a root on another device than its parent', async () => {
     const mounted = withStat(async (path) => {
       const found = await bucketFsLocalFiles.stat(path);
       return found === undefined || path !== root ? found : { ...found, device: -1 };
@@ -159,11 +160,11 @@ describe('[2.1] root', () => {
       .attach();
     await bucket.connect();
     await bucket.ping();
-    expect(bucket.isConnected).toBe(true);
+    assert.equal(bucket.isConnected, true);
     await bucket.close();
   });
 
-  it('[2.1.7] ping fails within requestTimeoutMs when the file system hangs', async () => {
+  test('[2.1.7] ping fails within requestTimeoutMs when the file system hangs', async () => {
     let isHung = false;
     const hanging = withStat((path) =>
       isHung ? new Promise(() => undefined) : bucketFsLocalFiles.stat(path),
@@ -173,25 +174,25 @@ describe('[2.1] root', () => {
       .attach();
     await bucket.connect();
     isHung = true;
-    expect(await testTool.rejectionOf(bucket.ping())).toBeInstanceOf(BucketTimeoutError);
+    assert.ok((await testTool.rejectionOf(bucket.ping())) instanceof BucketTimeoutError);
     await bucket.close();
   });
 
-  it('[2.1.8] the checks leave only .leyyo-tmp and the bucket folders in the root', async () => {
+  test('[2.1.8] the checks leave only .leyyo-tmp and the bucket folders in the root', async () => {
     const own = vitestKit.tempFolder({}).path;
     const bucket = BucketFs.create('own')
       .configure({ name: 'files', root: own, shouldCreate: true })
       .attach();
     await bucket.connect();
     await bucket.ping();
-    expect((await readdir(own)).sort()).toEqual(['.leyyo-meta', '.leyyo-tmp', 'files']);
-    expect(await readdir(join(own, '.leyyo-tmp'))).toEqual([]);
+    testMatch.same((await readdir(own)).sort(), ['.leyyo-meta', '.leyyo-tmp', 'files']);
+    testMatch.same(await readdir(join(own, '.leyyo-tmp')), []);
     await bucket.close();
   });
 });
 
 describe('[2.2] layout', () => {
-  it('[2.2.1] an object is at the hash path of its full key, its metadata at the key', async () => {
+  test('[2.2.1] an object is at the hash path of its full key, its metadata at the key', async () => {
     const bucket = BucketFs.create('layout')
       .configure({ name: 'layout', root, prefix: 'tenants/acme', shouldCreate: true })
       .attach();
@@ -200,18 +201,18 @@ describe('[2.2] layout', () => {
     const hash = createHash('sha1').update('tenants/acme/docs/a.txt').digest('hex');
     const metaPath = join(root, '.leyyo-meta', 'layout', 'tenants', 'acme', 'docs', 'a.txt.json');
     const meta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
-    expect(meta).toMatchObject({ key: 'tenants/acme/docs/a.txt', hash, size: 5 });
+    testMatch.like(meta, { key: 'tenants/acme/docs/a.txt', hash, size: 5 });
     // One data file per write: the hash of the key and a UUID.
-    expect(meta['file']).toMatch(new RegExp(`^${hash}-[0-9a-f-]{36}$`));
+    assert.match(String(meta['file']), new RegExp(`^${hash}-[0-9a-f-]{36}$`));
     const path = join(root, 'layout', hash.slice(0, 3), hash.slice(3, 6), String(meta['file']));
-    expect(await readFile(path, 'utf8')).toBe('hello');
+    assert.equal(await readFile(path, 'utf8'), 'hello');
     await bucket.delete('docs/a.txt');
-    expect(await stat(path).catch(() => undefined)).toBeUndefined();
-    expect(await stat(metaPath).catch(() => undefined)).toBeUndefined();
+    assert.equal(await stat(path).catch(() => undefined), undefined);
+    assert.equal(await stat(metaPath).catch(() => undefined), undefined);
     await bucket.close();
   });
 
-  it('[2.2.2] a key can be an object and a folder at once, also beside a .json segment', async () => {
+  test('[2.2.2] a key can be an object and a folder at once, also beside a .json segment', async () => {
     const bucket = BucketFs.create('both')
       .configure({ name: 'both', root, shouldCreate: true })
       .attach();
@@ -220,28 +221,31 @@ describe('[2.2] layout', () => {
     await bucket.put('a/b', '2');
     await bucket.put('a.json/b', '3');
     await bucket.put('a.json~/c', '4');
-    expect(new TextDecoder().decode(await bucket.read('a'))).toBe('1');
-    expect(new TextDecoder().decode(await bucket.read('a.json/b'))).toBe('3');
-    expect(new TextDecoder().decode(await bucket.read('a.json~/c'))).toBe('4');
+    assert.equal(new TextDecoder().decode(await bucket.read('a')), '1');
+    assert.equal(new TextDecoder().decode(await bucket.read('a.json/b')), '3');
+    assert.equal(new TextDecoder().decode(await bucket.read('a.json~/c')), '4');
     const page = await bucket.list();
-    expect(page.items.map((i) => i.key)).toEqual(['a', 'a.json/b', 'a.json~/c', 'a/b']);
+    testMatch.same(
+      page.items.map((i) => i.key),
+      ['a', 'a.json/b', 'a.json~/c', 'a/b'],
+    );
     await bucket.deleteMany(['a', 'a/b', 'a.json/b', 'a.json~/c']);
-    expect((await bucket.list()).items).toEqual([]);
+    testMatch.same((await bucket.list()).items, []);
     await bucket.close();
   });
 
-  it('[2.2.3] a file put into the bucket folder by other means is not an object', async () => {
+  test('[2.2.3] a file put into the bucket folder by other means is not an object', async () => {
     const bucket = BucketFs.create('foreign')
       .configure({ name: 'foreign', root, shouldCreate: true })
       .attach();
     await bucket.connect();
     await writeFile(join(root, 'foreign', 'dropped.txt'), 'x');
-    expect(await bucket.exists('dropped.txt')).toBe(false);
-    expect((await bucket.list()).items).toEqual([]);
+    assert.equal(await bucket.exists('dropped.txt'), false);
+    testMatch.same((await bucket.list()).items, []);
     await bucket.close();
   });
 
-  it('[2.2.4] a list prefix never walks out of the bucket with ..', async () => {
+  test('[2.2.4] a list prefix never walks out of the bucket with ..', async () => {
     const bucket = BucketFs.create('walk')
       .configure({ name: 'walk', root, prefix: 'tenants/acme', shouldCreate: true })
       .attach();
@@ -252,11 +256,12 @@ describe('[2.2] layout', () => {
     await other.connect();
     await other.put('secret.txt', 'x');
     for (const prefix of ['../globex/', '../../tenants/globex/', '../']) {
-      expect(await testTool.rejectionOf(bucket.list({ prefix })), prefix).toBeInstanceOf(
-        BucketInputError,
+      assert.ok(
+        (await testTool.rejectionOf(bucket.list({ prefix }))) instanceof BucketInputError,
+        prefix,
       );
     }
-    expect((await bucket.list()).items).toEqual([]);
+    testMatch.same((await bucket.list()).items, []);
     await other.delete('secret.txt');
     await bucket.close();
     await other.close();
@@ -270,7 +275,7 @@ describe('[2.3] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[2.3.1] the main bucket reads BUCKET_FS_*, another name its own keys', () => {
+  test('[2.3.1] the main bucket reads BUCKET_FS_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_FS_NAME', 'files');
     vi.stubEnv('BUCKET_FS_ROOT', '/var/data');
     vi.stubEnv('BUCKET_FS_REQUIRE_MOUNT', 'true');
@@ -282,17 +287,17 @@ describe('[2.3] config', () => {
     const files = BucketFs.create().configure(BUCKET_FS_CONFIG).attach();
     const reports = BucketFs.create('reports').configure(BucketFsConfig).attach();
     config.load({ sources: [envSource()] });
-    expect(files.$leyyo.options()).toMatchObject({
+    testMatch.like(files.$leyyo.options(), {
       name: 'files',
       root: '/var/data',
       requireMount: true,
       link: { baseUrl: 'https://files.example.com/files', secret },
     });
-    expect(files.hasLinks).toBe(true);
-    expect(reports.$leyyo.options()).toMatchObject({ name: 'reports', root: '/mnt/reports' });
-    expect(reports.$leyyo.options().requireMount).toBeUndefined();
-    expect(reports.hasLinks).toBe(false);
-    expect(reports.prefix).toBe('tenants/acme');
+    assert.equal(files.hasLinks, true);
+    testMatch.like(reports.$leyyo.options(), { name: 'reports', root: '/mnt/reports' });
+    assert.equal(reports.$leyyo.options().requireMount, undefined);
+    assert.equal(reports.hasLinks, false);
+    assert.equal(reports.prefix, 'tenants/acme');
   });
 });
 
@@ -308,57 +313,57 @@ describe('[2.4] links', () => {
       .attach();
   }
 
-  it('[2.4.1] a link of one connection does not open another that shares the secret', async () => {
+  test('[2.4.1] a link of one connection does not open another that shares the secret', async () => {
     const acme = linked('acme', 'tenants/acme', 'https://files.example.com/files');
     const globex = linked('globex', 'tenants/globex', 'https://files.example.com/files');
     await acme.connect();
     await globex.connect();
     const url = await acme.signUrl('report.pdf');
-    expect(acme.checkLink(url, 'get')?.key).toBe('report.pdf');
-    expect(globex.checkLink(url, 'get')).toBeUndefined();
+    assert.equal(acme.checkLink(url, 'get')?.key, 'report.pdf');
+    assert.equal(globex.checkLink(url, 'get'), undefined);
     const put = await acme.signUrl('report.pdf', { method: 'put', contentType: 'text/plain' });
-    expect(globex.checkLink(put, 'put')).toBeUndefined();
+    assert.equal(globex.checkLink(put, 'put'), undefined);
   });
 
-  it('[2.4.2] a link of one route does not open another route', async () => {
+  test('[2.4.2] a link of one route does not open another route', async () => {
     const one = linked('route-one', 'shared', 'https://files.example.com/one');
     const two = linked('route-two', 'shared', 'https://files.example.com/two');
     await one.connect();
     await two.connect();
     const url = (await one.signUrl('a.txt')).replace('/one/', '/two/');
-    expect(two.checkLink(url, 'get')).toBeUndefined();
+    assert.equal(two.checkLink(url, 'get'), undefined);
   });
 
-  it('[2.4.3] a URL that does not parse is refused, not thrown', async () => {
+  test('[2.4.3] a URL that does not parse is refused, not thrown', async () => {
     const bucket = linked('broken-url', 'broken', 'https://files.example.com/files');
     await bucket.connect();
-    expect(bucket.checkLink('http://[', 'get')).toBeUndefined();
-    expect(bucket.checkLink('//[::1', 'get')).toBeUndefined();
+    assert.equal(bucket.checkLink('http://[', 'get'), undefined);
+    assert.equal(bucket.checkLink('//[::1', 'get'), undefined);
   });
 
-  it('[2.4.4] a relative link.baseUrl stops the start', async () => {
+  test('[2.4.4] a relative link.baseUrl stops the start', async () => {
     const bucket = linked('relative', 'relative', '/files');
     const error = await testTool.rejectionOf(bucket.connect());
-    expect(error).toBeInstanceOf(DeveloperError);
-    expect((error as DeveloperError).params).toMatchObject({ option: 'link.baseUrl' });
+    assert.ok(error instanceof DeveloperError);
+    testMatch.like(error.params, { option: 'link.baseUrl' });
   });
 
-  it('[2.4.5] a get link answers as an attachment with nosniff; a put link binds a type', async () => {
+  test('[2.4.5] a get link answers as an attachment with nosniff; a put link binds a type', async () => {
     const bucket = linked('headers', 'headers', 'https://files.example.com/files');
     await bucket.connect();
-    expect(bucket.checkLink(await bucket.signUrl('a.html'), 'get')?.headers).toEqual({
+    testMatch.same(bucket.checkLink(await bucket.signUrl('a.html'), 'get')?.headers, {
       'Content-Disposition': 'attachment',
       'X-Content-Type-Options': 'nosniff',
     });
     const inline = await bucket.signUrl('a.png', { contentDisposition: 'inline' });
-    expect(bucket.checkLink(inline, 'get')?.headers['Content-Disposition']).toBe('inline');
+    assert.equal(bucket.checkLink(inline, 'get')?.headers['Content-Disposition'], 'inline');
     const put = await bucket.signUrl('a.html', { method: 'put' });
-    expect(bucket.checkLink(put, 'put')?.contentType).toBe('application/octet-stream');
+    assert.equal(bucket.checkLink(put, 'put')?.contentType, 'application/octet-stream');
     const html = new URL(put);
     html.searchParams.set('type', 'text/html');
-    expect(bucket.checkLink(html, 'put')).toBeUndefined();
+    assert.equal(bucket.checkLink(html, 'put'), undefined);
     html.searchParams.delete('type');
-    expect(bucket.checkLink(html, 'put')).toBeUndefined();
+    assert.equal(bucket.checkLink(html, 'put'), undefined);
   });
 });
 
@@ -367,7 +372,7 @@ describe('[2.5] request time', () => {
     buckets.$testReset();
   });
 
-  it('[2.5.1] every request fails within requestTimeoutMs when the file system hangs', async () => {
+  test('[2.5.1] every request fails within requestTimeoutMs when the file system hangs', async () => {
     let isHung = false;
     const hanging = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
       readFile: (path: string) =>
@@ -395,14 +400,14 @@ describe('[2.5] request time', () => {
       () => bucket.copy('a.txt', 'c.txt'),
       () => bucket.delete('a.txt'),
     ]) {
-      expect(await testTool.rejectionOf(call())).toBeInstanceOf(BucketTimeoutError);
+      assert.ok((await testTool.rejectionOf(call())) instanceof BucketTimeoutError);
     }
     isHung = false;
     await bucket.delete('a.txt');
     await bucket.close();
   });
 
-  it('[2.5.2] a transfer longer than requestTimeoutMs is not cut', async () => {
+  test('[2.5.2] a transfer longer than requestTimeoutMs is not cut', async () => {
     const bucket = BucketFs.create('slow')
       .configure({ name: 'slow', root, shouldCreate: true, requestTimeoutMs: 50 })
       .attach();
@@ -416,29 +421,29 @@ describe('[2.5] request time', () => {
       })(),
     );
     await bucket.put('slow.txt', slow);
-    expect(new TextDecoder().decode(await bucket.read('slow.txt'))).toBe('xxxx');
+    assert.equal(new TextDecoder().decode(await bucket.read('slow.txt')), 'xxxx');
     await bucket.delete('slow.txt');
     await bucket.close();
   });
 });
 
 describe('[2.6] sealed fields', () => {
-  it('[2.6.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[2.6.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketFsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual(['name', 'prefix', 'requireMount', 'root', 'shouldCreate']);
+    testMatch.same(sealed, ['name', 'prefix', 'requireMount', 'root', 'shouldCreate']);
   });
 });
 
 describe('[2.7] sealed fields', () => {
-  it('[2.7.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[2.7.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketFsLinkConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual(['baseUrl', 'secret']);
+    testMatch.same(sealed, ['baseUrl', 'secret']);
   });
 });
 
@@ -481,7 +486,7 @@ describe('[2.8] sweep', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[2.8.1] connect deletes temporary files older than maxAgeMs and keeps newer ones', async () => {
+  test('[2.8.1] connect deletes temporary files older than maxAgeMs and keeps newer ones', async () => {
     const own = vitestKit.tempFolder({}).path;
     await mkdir(join(own, '.leyyo-tmp'));
     const stale = join(own, '.leyyo-tmp', 'stale-upload');
@@ -495,11 +500,11 @@ describe('[2.8] sweep', () => {
     await bucket.connect();
     // The sweep of connect runs in the background; the start does not wait for it.
     await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 1);
-    expect(await readdir(join(own, '.leyyo-tmp'))).toEqual(['fresh-upload']);
+    testMatch.same(await readdir(join(own, '.leyyo-tmp')), ['fresh-upload']);
     await bucket.close();
   });
 
-  it('[2.8.2] a sweep looks at most at limit entries and says when more are left', async () => {
+  test('[2.8.2] a sweep looks at most at limit entries and says when more are left', async () => {
     const own = vitestKit.tempFolder({}).path;
     await mkdir(join(own, '.leyyo-tmp'));
     for (const name of ['a', 'b', 'c']) {
@@ -512,8 +517,8 @@ describe('[2.8] sweep', () => {
     await bucket.connect();
     await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length < 3);
     await testTool.settle(20);
-    expect(await readdir(join(own, '.leyyo-tmp'))).toHaveLength(1);
-    expect(await bucket.sweep()).toEqual({
+    assert.equal((await readdir(join(own, '.leyyo-tmp'))).length, 1);
+    testMatch.same(await bucket.sweep(), {
       temporaryFiles: 1,
       intents: 0,
       dataFiles: 0,
@@ -522,7 +527,7 @@ describe('[2.8] sweep', () => {
     await bucket.close();
   });
 
-  it('[2.8.3] the sweep runs again every intervalMs', async () => {
+  test('[2.8.3] the sweep runs again every intervalMs', async () => {
     const own = vitestKit.tempFolder({}).path;
     const bucket = BucketFs.create('sweep-interval')
       .configure({ name: 'files', root: own, shouldCreate: true, sweep: { intervalMs: 20 } })
@@ -532,23 +537,24 @@ describe('[2.8] sweep', () => {
     await writeFile(stale, 'half');
     await age(stale);
     await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 0);
-    expect(await readdir(join(own, '.leyyo-tmp'))).toEqual([]);
+    testMatch.same(await readdir(join(own, '.leyyo-tmp')), []);
     await bucket.close();
   });
 
-  it('[2.8.4] a wrong sweep option stops the start', async () => {
+  test('[2.8.4] a wrong sweep option stops the start', async () => {
     for (const sweep of [{ maxAgeMs: 0 }, { intervalMs: -1 }, { limit: 0 }, { limit: 1.5 }]) {
       const bucket = BucketFs.create('sweep-wrong')
         .configure({ name: 'files', root, shouldCreate: true, sweep })
         .attach();
-      expect(await testTool.rejectionOf(bucket.connect()), JSON.stringify(sweep)).toBeInstanceOf(
-        DeveloperError,
+      assert.ok(
+        (await testTool.rejectionOf(bucket.connect())) instanceof DeveloperError,
+        JSON.stringify(sweep),
       );
       buckets.$testReset();
     }
   });
 
-  it('[2.8.5] the sweep reads BUCKET_FS_SWEEP_*; its fields are tuning, not sealed', () => {
+  test('[2.8.5] the sweep reads BUCKET_FS_SWEEP_*; its fields are tuning, not sealed', () => {
     vi.stubEnv('BUCKET_FS_NAME', 'files');
     vi.stubEnv('BUCKET_FS_ROOT', '/var/data');
     vi.stubEnv('BUCKET_FS_SWEEP_MAX_AGE_MS', '3600000');
@@ -556,11 +562,11 @@ describe('[2.8] sweep', () => {
     vi.stubEnv('BUCKET_FS_SWEEP_LIMIT', '50');
     const files = BucketFs.create().configure(BUCKET_FS_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(files.$leyyo.options()).toMatchObject({
+    testMatch.like(files.$leyyo.options(), {
       sweep: { maxAgeMs: 3_600_000, intervalMs: 0, limit: 50 },
     });
     const sealed = registry.decoratorsOf(BucketFsSweepConfig, { def: registry.get(Sealed) });
-    expect(sealed).toEqual([]);
+    testMatch.same(sealed, []);
   });
 });
 
@@ -584,7 +590,7 @@ describe('[2.9] metadata and data', () => {
     });
   }
 
-  it('[2.9.1] a failed metadata write leaves the old object whole and no new data file', async () => {
+  test('[2.9.1] a failed metadata write leaves the old object whole and no new data file', async () => {
     const state: { mode: 'ok' | 'fail' | 'hang' } = { mode: 'ok' };
     const bucket = FilesFs.over('meta-fail', metaFailing(state))
       .configure({ name: 'meta-fail', root, shouldCreate: true })
@@ -592,17 +598,20 @@ describe('[2.9] metadata and data', () => {
     await bucket.connect();
     const first = await bucket.put('a.txt', 'old');
     state.mode = 'fail';
-    expect(await testTool.rejectionOf(bucket.put('a.txt', 'a longer new body'))).toBeDefined();
+    assert.notEqual(
+      await testTool.rejectionOf(bucket.put('a.txt', 'a longer new body')),
+      undefined,
+    );
     state.mode = 'ok';
     const info = await bucket.stat('a.txt');
-    expect(info).toMatchObject({ size: 3, etag: first.etag });
-    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('old');
-    expect(await dataFilesOf('meta-fail', 'a.txt')).toHaveLength(1);
-    expect(await intentsOf('meta-fail')).toEqual([]);
+    testMatch.like(info, { size: 3, etag: first.etag });
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
+    assert.equal((await dataFilesOf('meta-fail', 'a.txt')).length, 1);
+    testMatch.same(await intentsOf('meta-fail'), []);
     await bucket.close();
   });
 
-  it('[2.9.2] a timed-out metadata write leaves its intent; the sweep removes the new data file', async () => {
+  test('[2.9.2] a timed-out metadata write leaves its intent; the sweep removes the new data file', async () => {
     const state: { mode: 'ok' | 'fail' | 'hang' } = { mode: 'ok' };
     const bucket = FilesFs.over('meta-hang', metaFailing(state))
       .configure({ name: 'meta-hang', root, shouldCreate: true, requestTimeoutMs: 50 })
@@ -610,24 +619,24 @@ describe('[2.9] metadata and data', () => {
     await bucket.connect();
     await bucket.put('a.txt', 'old');
     state.mode = 'hang';
-    expect(await testTool.rejectionOf(bucket.put('a.txt', 'new'))).toBeInstanceOf(
-      BucketTimeoutError,
+    assert.ok(
+      (await testTool.rejectionOf(bucket.put('a.txt', 'new'))) instanceof BucketTimeoutError,
     );
     state.mode = 'ok';
-    expect(await dataFilesOf('meta-hang', 'a.txt')).toHaveLength(2);
+    assert.equal((await dataFilesOf('meta-hang', 'a.txt')).length, 2);
     const intents = await intentsOf('meta-hang');
-    expect(intents).toHaveLength(1);
+    assert.equal(intents.length, 1);
     // A young intent is left alone: its operation may still be under way.
-    expect((await bucket.sweep()).intents).toBe(0);
+    assert.equal((await bucket.sweep()).intents, 0);
     await age(join(root, '.leyyo-intents', 'meta-hang', intents[0] ?? ''));
-    expect(await bucket.sweep()).toMatchObject({ intents: 1, dataFiles: 1 });
-    expect(await dataFilesOf('meta-hang', 'a.txt')).toHaveLength(1);
-    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('old');
-    expect(await intentsOf('meta-hang')).toEqual([]);
+    testMatch.like(await bucket.sweep(), { intents: 1, dataFiles: 1 });
+    assert.equal((await dataFilesOf('meta-hang', 'a.txt')).length, 1);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
+    testMatch.same(await intentsOf('meta-hang'), []);
     await bucket.close();
   });
 
-  it('[2.9.3] a delete whose data file fails to go hides the object and the sweep removes the file later', async () => {
+  test('[2.9.3] a delete whose data file fails to go hides the object and the sweep removes the file later', async () => {
     let isFailing = false;
     const files = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
       unlink: (path: string) =>
@@ -643,17 +652,17 @@ describe('[2.9] metadata and data', () => {
     isFailing = true;
     await bucket.delete('a.txt');
     isFailing = false;
-    expect(await bucket.exists('a.txt')).toBe(false);
-    expect(await dataFilesOf('data-fail', 'a.txt')).toHaveLength(1);
+    assert.equal(await bucket.exists('a.txt'), false);
+    assert.equal((await dataFilesOf('data-fail', 'a.txt')).length, 1);
     const intents = await intentsOf('data-fail');
-    expect(intents).toHaveLength(1);
+    assert.equal(intents.length, 1);
     await age(join(root, '.leyyo-intents', 'data-fail', intents[0] ?? ''));
-    expect(await bucket.sweep()).toMatchObject({ intents: 1, dataFiles: 1 });
-    expect(await dataFilesOf('data-fail', 'a.txt')).toEqual([]);
+    testMatch.like(await bucket.sweep(), { intents: 1, dataFiles: 1 });
+    testMatch.same(await dataFilesOf('data-fail', 'a.txt'), []);
     await bucket.close();
   });
 
-  it('[2.9.4] an overwrite, a copy and a delete leave one data file per object and no intent', async () => {
+  test('[2.9.4] an overwrite, a copy and a delete leave one data file per object and no intent', async () => {
     const bucket = BucketFs.create('versions')
       .configure({ name: 'versions', root, shouldCreate: true })
       .attach();
@@ -662,17 +671,17 @@ describe('[2.9] metadata and data', () => {
     await bucket.put('a.txt', '22');
     await bucket.copy('a.txt', 'b.txt');
     await bucket.copy('a.txt', 'b.txt');
-    expect(await dataFilesOf('versions', 'a.txt')).toHaveLength(1);
-    expect(await dataFilesOf('versions', 'b.txt')).toHaveLength(1);
-    expect(new TextDecoder().decode(await bucket.read('b.txt'))).toBe('22');
+    assert.equal((await dataFilesOf('versions', 'a.txt')).length, 1);
+    assert.equal((await dataFilesOf('versions', 'b.txt')).length, 1);
+    assert.equal(new TextDecoder().decode(await bucket.read('b.txt')), '22');
     await bucket.deleteMany(['a.txt', 'b.txt']);
-    expect(await dataFilesOf('versions', 'a.txt')).toEqual([]);
-    expect(await dataFilesOf('versions', 'b.txt')).toEqual([]);
-    expect(await intentsOf('versions')).toEqual([]);
+    testMatch.same(await dataFilesOf('versions', 'a.txt'), []);
+    testMatch.same(await dataFilesOf('versions', 'b.txt'), []);
+    testMatch.same(await intentsOf('versions'), []);
     await bucket.close();
   });
 
-  it('[2.9.5] a version no intent names (a writer that lost a race) goes once old; a young one is kept for the sweep', async () => {
+  test('[2.9.5] a version no intent names (a writer that lost a race) goes once old; a young one is kept for the sweep', async () => {
     const bucket = BucketFs.create('strangers')
       .configure({ name: 'strangers', root, shouldCreate: true })
       .attach();
@@ -686,20 +695,20 @@ describe('[2.9] metadata and data', () => {
     await writeFile(dataPathOf('strangers', 'a.txt', young), 'under way');
     await bucket.put('a.txt', '2');
     const left = await dataFilesOf('strangers', 'a.txt');
-    expect(left).toHaveLength(2);
-    expect(left).toContain(young);
-    expect(left).not.toContain(old);
+    assert.equal(left.length, 2);
+    assert.ok(left.includes(young));
+    assert.ok(!left.includes(old));
     const intents = await intentsOf('strangers');
-    expect(intents).toHaveLength(1);
+    assert.equal(intents.length, 1);
     await age(dataPathOf('strangers', 'a.txt', young));
     await age(join(root, '.leyyo-intents', 'strangers', intents[0] ?? ''));
-    expect(await bucket.sweep()).toMatchObject({ intents: 1, dataFiles: 1 });
-    expect(await dataFilesOf('strangers', 'a.txt')).toHaveLength(1);
-    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('2');
+    testMatch.like(await bucket.sweep(), { intents: 1, dataFiles: 1 });
+    assert.equal((await dataFilesOf('strangers', 'a.txt')).length, 1);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), '2');
     await bucket.close();
   });
 
-  it('[2.9.6] an object of the old layout (data at the hash) is read, replaced and deleted', async () => {
+  test('[2.9.6] an object of the old layout (data at the hash) is read, replaced and deleted', async () => {
     const bucket = BucketFs.create('legacy')
       .configure({ name: 'legacy', root, shouldCreate: true })
       .attach();
@@ -719,11 +728,11 @@ describe('[2.9] metadata and data', () => {
         metadata: {},
       }),
     );
-    expect(new TextDecoder().decode(await bucket.read('a.txt'))).toBe('old');
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
     await bucket.put('a.txt', 'new');
-    expect(await dataFilesOf('legacy', 'a.txt')).not.toContain(hash);
+    assert.ok(!(await dataFilesOf('legacy', 'a.txt')).includes(hash));
     await bucket.delete('a.txt');
-    expect(await dataFilesOf('legacy', 'a.txt')).toEqual([]);
+    testMatch.same(await dataFilesOf('legacy', 'a.txt'), []);
     await bucket.close();
   });
 });

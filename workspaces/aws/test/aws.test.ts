@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
 import { BUCKET_AWS_CONFIG, BucketAws, BucketAwsConfig } from '@leyyo/bucket-aws';
@@ -15,14 +16,14 @@ function clientConfigOf(bucket: BucketAws): Record<string, unknown> {
 }
 
 describe('[2.1] setup', () => {
-  it('[2.1.1] no endpoint is needed; the options win over the preset', () => {
+  test('[2.1.1] no endpoint is needed; the options win over the preset', () => {
     const bucket = BucketAws.create('preset')
       .configure({ name: 'x', region: 'eu-central-1', forcePathStyle: true })
       .attach();
-    expect(bucket.tech).toBe('aws');
+    assert.equal(bucket.tech, 'aws');
     const config = clientConfigOf(bucket);
-    expect(config['endpoint']).toBeUndefined();
-    expect(config).toMatchObject({ region: 'eu-central-1', forcePathStyle: true });
+    assert.equal(config['endpoint'], undefined);
+    testMatch.like(config, { region: 'eu-central-1', forcePathStyle: true });
   });
 });
 
@@ -52,7 +53,7 @@ describe('[3.1] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.1.1] reads BUCKET_AWS_*, the variables of the AWS SDK as aliases', () => {
+  test('[3.1.1] reads BUCKET_AWS_*, the variables of the AWS SDK as aliases', () => {
     vi.stubEnv('AWS_REGION', 'eu-west-1');
     vi.stubEnv('AWS_ENDPOINT_URL', 'http://localstack:4566');
     vi.stubEnv('BUCKET_AWS_NAME', 'files');
@@ -61,7 +62,7 @@ describe('[3.1] config', () => {
     vi.stubEnv('AWS_ENDPOINT_URL_S3', undefined);
     const main = BucketAws.create().configure(BUCKET_AWS_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       name: 'files',
       region: 'eu-west-1',
       endpoint: 'http://localstack:4566',
@@ -70,12 +71,12 @@ describe('[3.1] config', () => {
 });
 
 describe('[3.2] sealed fields', () => {
-  it('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketAwsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual([
+    testMatch.same(sealed, [
       'accessKeyId',
       'endpoint',
       'forcePathStyle',

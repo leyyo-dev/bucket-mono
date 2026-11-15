@@ -1,7 +1,8 @@
 import { Readable } from 'node:stream';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -32,34 +33,34 @@ function apiError(status: number): Error {
 }
 
 describe('[2.1] setup', () => {
-  it('[2.1.1] requestTimeoutMs of the options wins over the timeout of .native()', () => {
+  test('[2.1.1] requestTimeoutMs of the options wins over the timeout of .native()', () => {
     const bucket = BucketGcs.create('timeout')
       .configure({ name: 'x', projectId: 'p', requestTimeoutMs: 1500 })
       .native({ timeout: 9000, retryOptions: { maxRetries: 1 } })
       .attach();
-    expect(clientOptionsOf(bucket)).toMatchObject({
+    testMatch.like(clientOptionsOf(bucket), {
       projectId: 'p',
       timeout: 1500,
       retryOptions: { maxRetries: 1 },
     });
   });
 
-  it('[2.1.2] an endpoint without a scheme is reached over http', () => {
+  test('[2.1.2] an endpoint without a scheme is reached over http', () => {
     const bucket = BucketGcs.create('scheme')
       .configure({ name: 'x', apiEndpoint: 'localhost:4443' })
       .attach();
-    expect(clientOptionsOf(bucket)).toMatchObject({ apiEndpoint: 'http://localhost:4443' });
+    testMatch.like(clientOptionsOf(bucket), { apiEndpoint: 'http://localhost:4443' });
   });
 
-  it('[2.1.3] the endpoint of the options wins over STORAGE_EMULATOR_HOST', async () => {
+  test('[2.1.3] the endpoint of the options wins over STORAGE_EMULATOR_HOST', async () => {
     vi.stubEnv('STORAGE_EMULATOR_HOST', 'http://elsewhere:1');
     try {
       const bucket = BucketGcs.create('endpoint')
         .configure({ name: 'x', apiEndpoint: 'http://localhost:4443/' })
         .attach();
       const storage = await (bucket as unknown as { open(): Promise<Storage> }).open();
-      expect(storage.baseUrl).toBe('http://localhost:4443/storage/v1');
-      expect(storage.apiEndpoint).toBe('http://localhost:4443');
+      assert.equal(storage.baseUrl, 'http://localhost:4443/storage/v1');
+      assert.equal(storage.apiEndpoint, 'http://localhost:4443');
     } finally {
       vi.unstubAllEnvs();
     }
@@ -67,9 +68,9 @@ describe('[2.1] setup', () => {
 });
 
 describe('[2.2] errors', () => {
-  it('[2.2.1] maps the errors of the library by status, then by socket code', () => {
+  test('[2.2.1] maps the errors of the library by status, then by socket code', () => {
     const bucket = BucketGcs.create('errors').configure({ name: 'x' }).attach();
-    const cases: [unknown, unknown][] = [
+    const cases: [unknown, abstract new (...args: never[]) => object][] = [
       [apiError(404), BucketObjectNotFoundError],
       [apiError(412), BucketConflictError],
       [apiError(409), BucketConflictError],
@@ -88,7 +89,7 @@ describe('[2.2] errors', () => {
       [new Error('weird'), BucketStorageError],
     ];
     for (const [error, cls] of cases) {
-      expect(bucket.mapError(error, 'get')).toBeInstanceOf(cls);
+      assert.ok(bucket.mapError(error, 'get') instanceof cls);
     }
   });
 });
@@ -121,7 +122,7 @@ describe('[4.1] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[4.1.1] the main bucket reads BUCKET_GCS_*, another name its own keys', () => {
+  test('[4.1.1] the main bucket reads BUCKET_GCS_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_GCS_NAME', 'files');
     vi.stubEnv('BUCKET_GCS_PROJECT_ID', 'acme');
     vi.stubEnv('BUCKET_GCS_API_ENDPOINT', 'http://gcs:4443');
@@ -132,20 +133,20 @@ describe('[4.1] config', () => {
     const main = BucketGcs.create().configure(BUCKET_GCS_CONFIG).attach();
     const avatars = BucketGcs.create('avatars').configure(BUCKET_GCS_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       name: 'files',
       projectId: 'acme',
       apiEndpoint: 'http://gcs:4443',
     });
-    expect(avatars.$leyyo.options()).toMatchObject({
+    testMatch.like(avatars.$leyyo.options(), {
       name: 'avatars',
       projectId: 'other',
       requestTimeoutMs: 2000,
     });
-    expect(avatars.prefix).toBe('tenants/acme');
+    assert.equal(avatars.prefix, 'tenants/acme');
   });
 
-  it('[4.1.2] the variables of the Google libraries are aliases', () => {
+  test('[4.1.2] the variables of the Google libraries are aliases', () => {
     vi.stubEnv('BUCKET_GCS_NAME', 'files');
     vi.stubEnv('BUCKET_GCS_PROJECT_ID', undefined);
     vi.stubEnv('BUCKET_GCS_API_ENDPOINT', undefined);
@@ -153,26 +154,26 @@ describe('[4.1] config', () => {
     vi.stubEnv('STORAGE_EMULATOR_HOST', 'localhost:4443');
     const main = BucketGcs.create().configure(BUCKET_GCS_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       projectId: 'from-google',
       apiEndpoint: 'localhost:4443',
     });
-    expect(clientOptionsOf(main)).toMatchObject({ apiEndpoint: 'http://localhost:4443' });
+    testMatch.like(clientOptionsOf(main), { apiEndpoint: 'http://localhost:4443' });
   });
 });
 
 describe('[4.2] sealed fields', () => {
-  it('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketGcsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual(['apiEndpoint', 'name', 'prefix', 'projectId', 'shouldCreate']);
+    testMatch.same(sealed, ['apiEndpoint', 'name', 'prefix', 'projectId', 'shouldCreate']);
   });
 });
 
 describe('[4.3] reads', () => {
-  it('[4.3.1] the bytes are read from the generation of the metadata, so an overwrite in between never mixes them', async () => {
+  test('[4.3.1] the bytes are read from the generation of the metadata, so an overwrite in between never mixes them', async () => {
     // Generation 7 was current at getMetadata; generation 8 replaced it before the body was read.
     const asked: unknown[] = [];
     const fake = {
@@ -203,8 +204,8 @@ describe('[4.3] reads', () => {
     for await (const chunk of object.body as AsyncIterable<Buffer>) {
       chunks.push(chunk);
     }
-    expect(asked.at(-1)).toBe('7');
-    expect(object.info.size).toBe(2);
-    expect(Buffer.concat(chunks).toString()).toBe('v7');
+    assert.equal(asked.at(-1), '7');
+    assert.equal(object.info.size, 2);
+    assert.equal(Buffer.concat(chunks).toString(), 'v7');
   });
 });

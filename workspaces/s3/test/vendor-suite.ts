@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed, type AnyClass } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
 import type { BucketS3, BucketS3Options } from '@leyyo/bucket-s3';
@@ -49,16 +50,17 @@ export function s3VendorSuite(target: S3VendorTarget): void {
   });
 
   describe('[2.1] setup', () => {
-    it(`[2.1.1] the preset of ${target.label}, the options over it; an endpoint is needed`, async () => {
+    test(`[2.1.1] the preset of ${target.label}, the options over it; an endpoint is needed`, async () => {
       const bucket = driver
         .create('preset')
         .configure({ name: 'x', endpoint: 'http://s3:9000', region: 'eu-1' })
         .attach();
-      expect(bucket.tech).toBe(target.tech);
-      expect(clientConfigOf(bucket)).toMatchObject({ ...target.preset, region: 'eu-1' });
+      assert.equal(bucket.tech, target.tech);
+      testMatch.like(clientConfigOf(bucket), { ...target.preset, region: 'eu-1' });
       const none = driver.create('none').configure({ name: 'x' }).attach();
       const error = await testTool.rejectionOf(none.connect());
-      expect(error instanceof DeveloperError ? error.code : undefined).toBe(
+      assert.equal(
+        error instanceof DeveloperError ? error.code : undefined,
         'leyyo.bucket.invalid-options',
       );
     });
@@ -91,7 +93,7 @@ export function s3VendorSuite(target: S3VendorTarget): void {
       vi.unstubAllEnvs();
     });
 
-    it(`[3.1.1] the main bucket reads ${prefix}_*, another name its own keys`, () => {
+    test(`[3.1.1] the main bucket reads ${prefix}_*, another name its own keys`, () => {
       vi.stubEnv(`${prefix}_NAME`, 'files');
       vi.stubEnv(`${prefix}_ENDPOINT`, 'http://s3:9000');
       vi.stubEnv(`${prefix}_ACCESS_KEY_ID`, 'id');
@@ -100,12 +102,12 @@ export function s3VendorSuite(target: S3VendorTarget): void {
       const main = driver.create().configure(target.configToken).attach();
       const avatars = driver.create('avatars').configure(target.configToken).attach();
       config.load({ sources: [envSource()] });
-      expect(main.$leyyo.options()).toMatchObject({
+      testMatch.like(main.$leyyo.options(), {
         name: 'files',
         endpoint: 'http://s3:9000',
         accessKeyId: 'id',
       });
-      expect(avatars.$leyyo.options()).toMatchObject({
+      testMatch.like(avatars.$leyyo.options(), {
         name: 'avatars',
         endpoint: 'http://other:9000',
       });
@@ -113,12 +115,12 @@ export function s3VendorSuite(target: S3VendorTarget): void {
   });
 
   describe('[3.2] sealed fields', () => {
-    it('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    test('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
       const sealed = registry
         .decoratorsOf(target.configClass, { def: registry.get(Sealed) })
         .map((e) => e.member)
         .sort();
-      expect(sealed).toEqual([
+      testMatch.same(sealed, [
         'accessKeyId',
         'endpoint',
         'forcePathStyle',

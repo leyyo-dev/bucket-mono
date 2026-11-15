@@ -1,6 +1,8 @@
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
-import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
+import { afterAll, beforeAll, describe, test as vitestTest } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { DeveloperError } from '@leyyo/core';
 import {
   BucketConflictError,
@@ -45,17 +47,17 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
   const suffix = `${String(process.pid)}-${String(Date.now())}`;
   let bucket: BucketBase;
 
-  /** `it`, skipped for a gap of the target. */
-  const test = (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
+  /** `test`, skipped for a gap of the target. */
+  const run = (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
     const id = /^\[\d+\.([\d.]+)\]/.exec(title)?.[1];
     const gap = id === undefined ? undefined : target.gaps?.[id];
-    (gap === undefined ? vitestIt : vitestIt.skip)(title, body, timeoutMs);
+    (gap === undefined ? vitestTest : vitestTest.skip)(title, body, timeoutMs);
   };
-  const it = Object.assign(test, {
+  const test = Object.assign(run, {
     skipIf:
       (condition: boolean) =>
       (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
-        (condition ? vitestIt.skip : test)(title, body, timeoutMs);
+        (condition ? vitestTest.skip : run)(title, body, timeoutMs);
       },
   });
 
@@ -78,15 +80,15 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
   });
 
   describe(`[${n}.1] objects`, () => {
-    it(`[${n}.1.1] writes bytes and reads them back`, async () => {
+    test(`[${n}.1.1] writes bytes and reads them back`, async () => {
       const bytes = new Uint8Array([0, 1, 2, 250, 255]);
       const written = await bucket.put('bytes.bin', bytes);
-      expect(written.key).toBe('bytes.bin');
-      expect(written.etag).not.toBe('');
-      expect(await bucket.read('bytes.bin')).toEqual(bytes);
+      assert.equal(written.key, 'bytes.bin');
+      assert.notEqual(written.etag, '');
+      testMatch.same(await bucket.read('bytes.bin'), bytes);
     });
 
-    it(`[${n}.1.2] keeps the media type, the headers and the metadata`, async () => {
+    test(`[${n}.1.2] keeps the media type, the headers and the metadata`, async () => {
       await bucket.put('docs/report.txt', 'çok güzel', {
         contentType: 'text/plain; charset=utf-8',
         contentDisposition: 'attachment; filename="report.txt"',
@@ -94,7 +96,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
         metadata: { owner_id: 'u-42', kind: 'report' },
       });
       const info = await bucket.stat('docs/report.txt');
-      expect(info).toMatchObject({
+      testMatch.like(info, {
         key: 'docs/report.txt',
         size: Buffer.byteLength('çok güzel'),
         contentType: 'text/plain; charset=utf-8',
@@ -102,53 +104,53 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
         cacheControl: 'max-age=60',
         metadata: { owner_id: 'u-42', kind: 'report' },
       });
-      expect(info.lastModified).toBeInstanceOf(Date);
-      expect(text(await bucket.read('docs/report.txt'))).toBe('çok güzel');
+      assert.ok(info.lastModified instanceof Date);
+      assert.equal(text(await bucket.read('docs/report.txt')), 'çok güzel');
     });
 
-    it(`[${n}.1.3] writes a stream, and a type defaults to octet-stream`, async () => {
+    test(`[${n}.1.3] writes a stream, and a type defaults to octet-stream`, async () => {
       const chunks = ['part one, ', 'part two, ', 'part three'];
       await bucket.put('stream.txt', Readable.from(chunks.map((c) => Buffer.from(c))));
-      expect(text(await bucket.read('stream.txt'))).toBe(chunks.join(''));
-      expect((await bucket.stat('stream.txt')).contentType).toBe('application/octet-stream');
+      assert.equal(text(await bucket.read('stream.txt')), chunks.join(''));
+      assert.equal((await bucket.stat('stream.txt')).contentType, 'application/octet-stream');
     });
 
-    it(`[${n}.1.4] reads a range; the size is the whole object's`, async () => {
+    test(`[${n}.1.4] reads a range; the size is the whole object's`, async () => {
       await bucket.put('range.txt', '0123456789');
       const part = await bucket.get('range.txt', { range: { start: 2, end: 4 } });
-      expect(text(await buffer(part.body))).toBe('234');
-      expect(part.info.size).toBe(10);
+      assert.equal(text(await buffer(part.body)), '234');
+      assert.equal(part.info.size, 10);
       const rest = await bucket.get('range.txt', { range: { start: 7 } });
-      expect(text(await buffer(rest.body))).toBe('789');
+      assert.equal(text(await buffer(rest.body)), '789');
     });
 
-    it(`[${n}.1.5] tells whether an object exists`, async () => {
-      expect(await bucket.exists('bytes.bin')).toBe(true);
-      expect(await bucket.exists('missing.bin')).toBe(false);
+    test(`[${n}.1.5] tells whether an object exists`, async () => {
+      assert.equal(await bucket.exists('bytes.bin'), true);
+      assert.equal(await bucket.exists('missing.bin'), false);
     });
 
-    it(`[${n}.1.6] copies an object with its media type and metadata`, async () => {
+    test(`[${n}.1.6] copies an object with its media type and metadata`, async () => {
       const copied = await bucket.copy('docs/report.txt', 'docs/copy.txt');
-      expect(copied.key).toBe('docs/copy.txt');
-      expect(await bucket.stat('docs/copy.txt')).toMatchObject({
+      assert.equal(copied.key, 'docs/copy.txt');
+      testMatch.like(await bucket.stat('docs/copy.txt'), {
         contentType: 'text/plain; charset=utf-8',
         metadata: { owner_id: 'u-42', kind: 'report' },
       });
-      expect(text(await bucket.read('docs/copy.txt'))).toBe('çok güzel');
+      assert.equal(text(await bucket.read('docs/copy.txt')), 'çok güzel');
     });
 
-    it(`[${n}.1.7] deletes an object; a missing one is not an error`, async () => {
+    test(`[${n}.1.7] deletes an object; a missing one is not an error`, async () => {
       await bucket.put('gone.txt', 'x');
       await bucket.delete('gone.txt');
-      expect(await bucket.exists('gone.txt')).toBe(false);
-      await expect(bucket.delete('gone.txt')).resolves.toBeUndefined();
+      assert.equal(await bucket.exists('gone.txt'), false);
+      await assert.doesNotReject(bucket.delete('gone.txt'));
     });
 
-    it(`[${n}.1.8] deletes several objects at once`, async () => {
+    test(`[${n}.1.8] deletes several objects at once`, async () => {
       await bucket.put('many/1.txt', '1');
       await bucket.put('many/2.txt', '2');
       await bucket.deleteMany(['many/1.txt', 'many/2.txt', 'many/3.txt']);
-      expect((await bucket.list({ prefix: 'many/' })).items).toEqual([]);
+      testMatch.same((await bucket.list({ prefix: 'many/' })).items, []);
     });
   });
 
@@ -159,26 +161,27 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       }
     });
 
-    it(`[${n}.2.1] lists by prefix in key order, without the prefix of the connection`, async () => {
+    test(`[${n}.2.1] lists by prefix in key order, without the prefix of the connection`, async () => {
       const page = await bucket.list({ prefix: 'list/' });
-      expect(page.items.map((i) => i.key)).toEqual([
-        'list/a.txt',
-        'list/b/1.txt',
-        'list/b/2.txt',
-        'list/c.txt',
-      ]);
-      expect(page.items[0]).toMatchObject({ size: 'list/a.txt'.length });
-      expect(page.prefixes).toEqual([]);
-      expect(page.cursor).toBeUndefined();
+      testMatch.same(
+        page.items.map((i) => i.key),
+        ['list/a.txt', 'list/b/1.txt', 'list/b/2.txt', 'list/c.txt'],
+      );
+      testMatch.like(page.items[0], { size: 'list/a.txt'.length });
+      testMatch.same(page.prefixes, []);
+      assert.equal(page.cursor, undefined);
     });
 
-    it(`[${n}.2.2] groups keys under a delimiter`, async () => {
+    test(`[${n}.2.2] groups keys under a delimiter`, async () => {
       const page = await bucket.list({ prefix: 'list/', delimiter: '/' });
-      expect(page.items.map((i) => i.key)).toEqual(['list/a.txt', 'list/c.txt']);
-      expect(page.prefixes).toEqual(['list/b/']);
+      testMatch.same(
+        page.items.map((i) => i.key),
+        ['list/a.txt', 'list/c.txt'],
+      );
+      testMatch.same(page.prefixes, ['list/b/']);
     });
 
-    it(`[${n}.2.3] pages with a limit and a cursor, every key once`, async () => {
+    test(`[${n}.2.3] pages with a limit and a cursor, every key once`, async () => {
       const keys: string[] = [];
       let cursor: string | undefined;
       let pages = 0;
@@ -188,65 +191,64 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
           limit: 3,
           ...(cursor === undefined ? {} : { cursor }),
         });
-        expect(page.items.length).toBeLessThanOrEqual(3);
+        assert.ok(page.items.length <= 3);
         keys.push(...page.items.map((i) => i.key));
         cursor = page.cursor;
         pages += 1;
       } while (cursor !== undefined && pages < 10);
-      expect(keys).toEqual(['list/a.txt', 'list/b/1.txt', 'list/b/2.txt', 'list/c.txt']);
-      expect(pages).toBe(2);
+      testMatch.same(keys, ['list/a.txt', 'list/b/1.txt', 'list/b/2.txt', 'list/c.txt']);
+      assert.equal(pages, 2);
     });
   });
 
   describe(`[${n}.3] errors`, () => {
-    it(`[${n}.3.1] a missing object is BucketObjectNotFoundError with the bucket, op and key`, async () => {
+    test(`[${n}.3.1] a missing object is BucketObjectNotFoundError with the bucket, op and key`, async () => {
       const error = await bucket.get('missing.bin').then(
         () => undefined,
         (e: unknown) => e,
       );
-      expect(error).toBeInstanceOf(BucketObjectNotFoundError);
-      expect((error as BucketObjectNotFoundError).params).toMatchObject({
+      assert.ok(error instanceof BucketObjectNotFoundError);
+      testMatch.like(error.params, {
         bucket: bucket.name,
         op: 'get',
         key: 'missing.bin',
       });
-      await expect(bucket.read('missing.bin')).rejects.toThrow(BucketObjectNotFoundError);
-      await expect(bucket.stat('missing.bin')).rejects.toThrow(BucketObjectNotFoundError);
+      await assert.rejects(bucket.read('missing.bin'), BucketObjectNotFoundError);
+      await assert.rejects(bucket.stat('missing.bin'), BucketObjectNotFoundError);
     });
 
-    it(`[${n}.3.2] canOverwrite: false refuses an existing key`, async () => {
+    test(`[${n}.3.2] canOverwrite: false refuses an existing key`, async () => {
       await bucket.put('once.txt', 'first', { canOverwrite: false });
-      await expect(bucket.put('once.txt', 'second', { canOverwrite: false })).rejects.toThrow(
+      await assert.rejects(
+        bucket.put('once.txt', 'second', { canOverwrite: false }),
         BucketConflictError,
       );
-      expect(text(await bucket.read('once.txt'))).toBe('first');
+      assert.equal(text(await bucket.read('once.txt')), 'first');
     });
 
-    it(`[${n}.3.3] a copy to an existing key with canOverwrite: false, or of a missing key, fails`, async () => {
-      await expect(bucket.copy('bytes.bin', 'once.txt', { canOverwrite: false })).rejects.toThrow(
+    test(`[${n}.3.3] a copy to an existing key with canOverwrite: false, or of a missing key, fails`, async () => {
+      await assert.rejects(
+        bucket.copy('bytes.bin', 'once.txt', { canOverwrite: false }),
         BucketConflictError,
       );
-      await expect(bucket.copy('missing.bin', 'other.bin')).rejects.toThrow(
-        BucketObjectNotFoundError,
-      );
+      await assert.rejects(bucket.copy('missing.bin', 'other.bin'), BucketObjectNotFoundError);
     });
 
-    it(`[${n}.3.4] a range after the end is BucketRangeError`, async () => {
-      await expect(bucket.get('range.txt', { range: { start: 50 } })).rejects.toThrow(
-        BucketRangeError,
-      );
+    test(`[${n}.3.4] a range after the end is BucketRangeError`, async () => {
+      await assert.rejects(bucket.get('range.txt', { range: { start: 50 } }), BucketRangeError);
     });
 
-    it(`[${n}.3.5] a wrong key is BucketInputError naming the field`, async () => {
+    test(`[${n}.3.5] a wrong key is BucketInputError naming the field`, async () => {
       for (const key of ['', '/a', 'a/', 'a//b', 'a/../b', 'a\\b', 'a\nb']) {
         const error = await bucket.put(key, 'x').then(
           () => undefined,
           (e: unknown) => e,
         );
-        expect(error, key).toBeInstanceOf(BucketInputError);
-        expect((error as BucketInputError).params['field']).toBe('key');
+        assert.ok(error instanceof BucketInputError, key);
+        assert.equal(error.params['field'], 'key');
       }
-      await expect(bucket.put('ok.txt', 'x', { metadata: { 'Bad-Name': 'x' } })).rejects.toThrow(
+      await assert.rejects(
+        bucket.put('ok.txt', 'x', { metadata: { 'Bad-Name': 'x' } }),
         BucketInputError,
       );
     });
@@ -255,19 +257,20 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
   describe(`[${n}.4] links`, () => {
     const fetchLink = target.fetchLink;
 
-    it.skipIf(fetchLink === undefined)(`[${n}.4.1] a get link reads the object`, async () => {
+    test.skipIf(fetchLink === undefined)(`[${n}.4.1] a get link reads the object`, async () => {
       if (fetchLink === undefined) {
         return;
       }
       const url = await bucket.signUrl('bytes.bin', { expiresInSeconds: 60 });
       const answer = await fetchLink(url, { method: 'GET' });
-      expect(answer.status).toBe(200);
-      expect(new Uint8Array(await answer.arrayBuffer())).toEqual(
+      assert.equal(answer.status, 200);
+      testMatch.same(
+        new Uint8Array(await answer.arrayBuffer()),
         new Uint8Array([0, 1, 2, 250, 255]),
       );
     });
 
-    it.skipIf(fetchLink === undefined)(`[${n}.4.2] a put link writes the object`, async () => {
+    test.skipIf(fetchLink === undefined)(`[${n}.4.2] a put link writes the object`, async () => {
       if (fetchLink === undefined) {
         return;
       }
@@ -280,26 +283,26 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
         body: new TextEncoder().encode('from a link'),
         headers: { 'content-type': 'text/plain' },
       });
-      expect(answer.status).toBeLessThan(300);
-      expect(text(await bucket.read('uploaded.txt'))).toBe('from a link');
+      assert.ok(answer.status < 300);
+      assert.equal(text(await bucket.read('uploaded.txt')), 'from a link');
     });
   });
 
   describe(`[${n}.5] connection`, () => {
-    it(`[${n}.5.1] answers the ping and gives the native client while open`, async () => {
-      await expect(bucket.ping()).resolves.toBeUndefined();
-      expect(bucket.isConnected).toBe(true);
-      expect(bucket.native).toBeDefined();
+    test(`[${n}.5.1] answers the ping and gives the native client while open`, async () => {
+      await assert.doesNotReject(bucket.ping());
+      assert.equal(bucket.isConnected, true);
+      assert.notEqual(bucket.native, undefined);
     });
 
-    it(`[${n}.5.2] a closed bucket does nothing and has no native client`, async () => {
+    test(`[${n}.5.2] a closed bucket does nothing and has no native client`, async () => {
       const other = target.attach(`suite-${suffix}-closed`, `leyyo-suite/${suffix}`);
       await other.connect();
       await other.close();
-      expect(other.isConnected).toBe(false);
-      await expect(other.put('closed.txt', 'x')).rejects.toThrow(BucketUnavailableError);
-      await expect(other.ping()).rejects.toThrow(BucketUnavailableError);
-      expect(() => other.native).toThrow(DeveloperError);
+      assert.equal(other.isConnected, false);
+      await assert.rejects(other.put('closed.txt', 'x'), BucketUnavailableError);
+      await assert.rejects(other.ping(), BucketUnavailableError);
+      assert.throws(() => other.native, DeveloperError);
     });
   });
 }

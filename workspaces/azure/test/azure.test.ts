@@ -1,6 +1,7 @@
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -48,44 +49,46 @@ function restError(code: string | undefined, status?: number): Error {
 const URL_ONLY = { name: 'x', url: 'https://account.blob.core.windows.net' };
 
 describe('[2.1] setup', () => {
-  it('[2.1.1] .configure() is required, and a connection string or a url at open', async () => {
-    expect(testTool.codeOf(() => BucketAzure.create('a').attach())).toBe(
+  test('[2.1.1] .configure() is required, and a connection string or a url at open', async () => {
+    assert.equal(
+      testTool.codeOf(() => BucketAzure.create('a').attach()),
       'leyyo.bucket.missing-options',
     );
     const bucket = BucketAzure.create('b').configure({ name: 'x' }).attach();
     const error = await testTool.rejectionOf(bucket.connect());
-    expect(error instanceof DeveloperError ? error.code : undefined).toBe(
+    assert.equal(
+      error instanceof DeveloperError ? error.code : undefined,
       'leyyo.bucket.azure.missing-account',
     );
   });
 
-  it('[2.1.2] requestTimeoutMs of the options becomes the try timeout of the pipeline', () => {
+  test('[2.1.2] requestTimeoutMs of the options becomes the try timeout of the pipeline', () => {
     const bucket = BucketAzure.create('timeout')
       .configure({ ...URL_ONLY, requestTimeoutMs: 1500 })
       .native({ retryOptions: { maxTries: 2, tryTimeoutInMs: 9000 } })
       .attach();
-    expect(pipelineOf(bucket)).toEqual({ retryOptions: { maxTries: 2, tryTimeoutInMs: 1500 } });
+    testMatch.same(pipelineOf(bucket), { retryOptions: { maxTries: 2, tryTimeoutInMs: 1500 } });
   });
 
-  it('[2.1.3] the connection string wins over the url and keeps the account key', async () => {
+  test('[2.1.3] the connection string wins over the url and keeps the account key', async () => {
     const client = await clientOf(
       BucketAzure.create('both')
         .configure({ ...URL_ONLY, connectionString: 'UseDevelopmentStorage=true' })
         .attach(),
     );
-    expect(client.accountName).toBe('devstoreaccount1');
-    expect(client.credential).toBeInstanceOf(azure.StorageSharedKeyCredential);
+    assert.equal(client.accountName, 'devstoreaccount1');
+    assert.ok(client.credential instanceof azure.StorageSharedKeyCredential);
   });
 
-  it('[2.1.4] a url with a SAS is used as it is, any other with DefaultAzureCredential', async () => {
+  test('[2.1.4] a url with a SAS is used as it is, any other with DefaultAzureCredential', async () => {
     const sas = await clientOf(
       BucketAzure.create('sas')
         .configure({ name: 'x', url: `${URL_ONLY.url}?sv=2024-01-01&sig=abc` })
         .attach(),
     );
-    expect(sas.credential).toBeInstanceOf(azure.AnonymousCredential);
+    assert.ok(sas.credential instanceof azure.AnonymousCredential);
     const plain = await clientOf(BucketAzure.create('plain').configure(URL_ONLY).attach());
-    expect(plain.credential).not.toBeInstanceOf(azure.AnonymousCredential);
+    assert.ok(!(plain.credential instanceof azure.AnonymousCredential));
     const key = new azure.StorageSharedKeyCredential(
       'account',
       Buffer.from('key').toString('base64'),
@@ -95,14 +98,14 @@ describe('[2.1] setup', () => {
         .configure({ ...URL_ONLY, credential: key })
         .attach(),
     );
-    expect(given.credential).toBe(key);
+    assert.equal(given.credential, key);
   });
 });
 
 describe('[2.2] errors', () => {
-  it('[2.2.1] maps the errors of the library by code, then by status, then by socket code', () => {
+  test('[2.2.1] maps the errors of the library by code, then by status, then by socket code', () => {
     const bucket = BucketAzure.create('errors').configure(URL_ONLY).attach();
-    const cases: [unknown, unknown][] = [
+    const cases: [unknown, abstract new (...args: never[]) => object][] = [
       [restError('BlobNotFound', 404), BucketObjectNotFoundError],
       [restError('ContainerNotFound', 404), BucketNotFoundError],
       [restError('BlobAlreadyExists', 409), BucketConflictError],
@@ -123,7 +126,7 @@ describe('[2.2] errors', () => {
       [restError('Weird'), BucketStorageError],
     ];
     for (const [error, cls] of cases) {
-      expect(bucket.mapError(error, 'get')).toBeInstanceOf(cls);
+      assert.ok(bucket.mapError(error, 'get') instanceof cls);
     }
   });
 });
@@ -162,7 +165,7 @@ describe('[4.1] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[4.1.1] the main bucket reads BUCKET_AZURE_*, another name its own keys', () => {
+  test('[4.1.1] the main bucket reads BUCKET_AZURE_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_AZURE_NAME', 'files');
     vi.stubEnv('BUCKET_AZURE_CONNECTION_STRING', 'UseDevelopmentStorage=true');
     vi.stubEnv('BUCKET_AZURE_SHOULD_CREATE', 'true');
@@ -173,36 +176,37 @@ describe('[4.1] config', () => {
     const main = BucketAzure.create().configure(BUCKET_AZURE_CONFIG).attach();
     const invoices = BucketAzure.create('invoices').configure(BUCKET_AZURE_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       name: 'files',
       connectionString: 'UseDevelopmentStorage=true',
       shouldCreate: true,
     });
-    expect(invoices.$leyyo.options()).toMatchObject({
+    testMatch.like(invoices.$leyyo.options(), {
       name: 'invoices',
       url: 'https://acme.blob.core.windows.net',
       linkTtlSeconds: 600,
     });
-    expect(invoices.prefix).toBe('tenants/acme');
+    assert.equal(invoices.prefix, 'tenants/acme');
   });
 
-  it('[4.1.2] a config without a connection string or a url fails at open', async () => {
+  test('[4.1.2] a config without a connection string or a url fails at open', async () => {
     vi.stubEnv('BUCKET_AZURE_EMPTY_NAME', 'files');
     const bucket = BucketAzure.create('empty').configure(BUCKET_AZURE_CONFIG).attach();
     config.load({ sources: [envSource()] });
     const error = await testTool.rejectionOf(bucket.connect());
-    expect(error instanceof DeveloperError ? error.code : undefined).toBe(
+    assert.equal(
+      error instanceof DeveloperError ? error.code : undefined,
       'leyyo.bucket.azure.missing-account',
     );
   });
 });
 
 describe('[4.2] sealed fields', () => {
-  it('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketAzureConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual(['connectionString', 'name', 'prefix', 'shouldCreate', 'url']);
+    testMatch.same(sealed, ['connectionString', 'name', 'prefix', 'shouldCreate', 'url']);
   });
 });

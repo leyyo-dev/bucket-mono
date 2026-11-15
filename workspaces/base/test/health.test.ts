@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, connections, TooManyRequestsError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
@@ -24,13 +25,17 @@ afterEach(() => {
 });
 
 describe('[5.1] health checks', () => {
-  it('[5.1.5] refused credentials, a missing bucket or a timeout fail that call only; the connection stays up', async () => {
+  test('[5.1.5] refused credentials, a missing bucket or a timeout fail that call only; the connection stays up', async () => {
     config.load({ sources: [testTool.source()] });
     const cache = FakeBucket.create('cache').configure({}).optional().attach();
     const host = new BucketHost();
     await host.connect();
     onTestFinished(() => host.close());
-    const cases: [FakeLibraryError, unknown, number | undefined][] = [
+    const cases: [
+      FakeLibraryError,
+      abstract new (...args: never[]) => object,
+      number | undefined,
+    ][] = [
       [fakeLibraryError('auth', 'AccessDenied'), BucketAuthenticationError, undefined],
       [fakeLibraryError('missing-bucket', 'NoSuchBucket'), BucketNotFoundError, undefined],
       [fakeLibraryError('timeout', 'RequestTimeout'), BucketTimeoutError, 504],
@@ -38,15 +43,15 @@ describe('[5.1] health checks', () => {
     for (const [error, cls, status] of cases) {
       cache.failWrite = error;
       const failure = await cache.put('a.txt', 'x').catch((e: unknown) => e);
-      expect(failure, error.message).toBeInstanceOf(cls);
-      expect(failure, error.message).not.toBeInstanceOf(BucketUnavailableError);
-      expect((failure as BucketTimeoutError).params['$status'], error.message).toBe(status);
-      expect(connections.find('bucket', 'cache')?.isUp, error.message).toBe(true);
+      assert.ok(failure instanceof cls, error.message);
+      assert.ok(!(failure instanceof BucketUnavailableError), error.message);
+      assert.equal((failure as BucketTimeoutError).params['$status'], status, error.message);
+      assert.equal(connections.find('bucket', 'cache')?.isUp, true, error.message);
     }
     await cache.put('a.txt', 'x');
   });
 
-  it('[5.1.6] throttling is BucketQuotaError (429, 2026-11-15); it fails that call only', async () => {
+  test('[5.1.6] throttling is BucketQuotaError (429, 2026-11-15); it fails that call only', async () => {
     config.load({ sources: [testTool.source()] });
     const cache = FakeBucket.create('cache').configure({}).optional().attach();
     const host = new BucketHost();
@@ -54,17 +59,17 @@ describe('[5.1] health checks', () => {
     onTestFinished(() => host.close());
     cache.failWrite = fakeLibraryError('quota', 'SlowDown');
     const failure = await cache.put('a.txt', 'x').catch((e: unknown) => e);
-    expect(failure).toBeInstanceOf(BucketQuotaError);
-    expect(failure).toBeInstanceOf(TooManyRequestsError);
-    expect(failure).not.toBeInstanceOf(BucketUnavailableError);
-    expect((failure as BucketQuotaError).params['$status']).toBe(429);
-    expect(connections.find('bucket', 'cache')?.isUp).toBe(true);
+    assert.ok(failure instanceof BucketQuotaError);
+    assert.ok(failure instanceof TooManyRequestsError);
+    assert.ok(!(failure instanceof BucketUnavailableError));
+    assert.equal(failure.params['$status'], 429);
+    assert.equal(connections.find('bucket', 'cache')?.isUp, true);
     await cache.put('a.txt', 'x');
   });
 
-  it('[5.1.7] a driver may report throttling as BucketQuotaError', () => {
+  test('[5.1.7] a driver may report throttling as BucketQuotaError', () => {
     const bucket = FakeBucket.create('reported').configure({}).attach();
     const reported = BucketReportedError.of(BucketQuotaError, 'throttled', new Error('SlowDown'));
-    expect(bucket.mapError(reported, 'put', 'a.txt')).toBeInstanceOf(BucketQuotaError);
+    assert.ok(bucket.mapError(reported, 'put', 'a.txt') instanceof BucketQuotaError);
   });
 });

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { DeveloperError, Injectable } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -28,23 +29,25 @@ afterEach(() => {
 });
 
 describe('[3.1] pool', () => {
-  it('[3.1.3] gets a bucket typed by its class, and checks the class', () => {
+  test('[3.1.3] gets a bucket typed by its class, and checks the class', () => {
     const avatars = FakeBucket.create('avatars').configure(OPTIONS).attach();
-    expect(buckets.get(FakeBucket, 'avatars')).toBe(avatars);
-    expect(testTool.codeOf(() => buckets.get(OtherBucket, 'avatars'))).toBe(
+    assert.equal(buckets.get(FakeBucket, 'avatars'), avatars);
+    assert.equal(
+      testTool.codeOf(() => buckets.get(OtherBucket, 'avatars')),
       'leyyo.bucket.wrong-class',
     );
   });
 });
 
 describe('[3.2] setup', () => {
-  it('[3.2.2] .configure() is called once', () => {
-    expect(
+  test('[3.2.2] .configure() is called once', () => {
+    assert.equal(
       testTool.codeOf(() => FakeBucket.create('a').configure(OPTIONS).configure(OPTIONS)),
-    ).toBe('leyyo.bucket.repeated-option');
+      'leyyo.bucket.repeated-option',
+    );
   });
 
-  it('[3.2.4] wrong options stop the connection at bootstrap', async () => {
+  test('[3.2.4] wrong options stop the connection at bootstrap', async () => {
     for (const options of [
       { name: '' },
       { name: 'files', prefix: '/abs' },
@@ -55,81 +58,88 @@ describe('[3.2] setup', () => {
     ]) {
       const bucket = FakeBucket.create().configure(options).attach();
       const error = await testTool.rejectionOf(bucket.connect());
-      expect(error instanceof DeveloperError ? error.code : undefined).toBe(
+      assert.equal(
+        error instanceof DeveloperError ? error.code : undefined,
         'leyyo.bucket.invalid-options',
       );
       buckets.$testReset();
     }
   });
 
-  it('[3.2.5] the memory bucket is named after the connection without .configure()', () => {
+  test('[3.2.5] the memory bucket is named after the connection without .configure()', () => {
     const bucket = BucketMemory.create('avatars').configure({}).attach();
-    expect(bucket.bucketName).toBe('avatars');
-    expect(bucket.prefix).toBeUndefined();
-    expect(bucket.tech).toBe('memory');
+    assert.equal(bucket.bucketName, 'avatars');
+    assert.equal(bucket.prefix, undefined);
+    assert.equal(bucket.tech, 'memory');
   });
 });
 
 describe('[3.3] host', () => {
-  it('[3.3.3] a missing bucket stops the bootstrap with a mapped error', async () => {
+  test('[3.3.3] a missing bucket stops the bootstrap with a mapped error', async () => {
     const bucket = FakeBucket.create('broken').configure(OPTIONS).attach();
     bucket.failCheck = fakeLibraryError('missing-bucket', 'NoSuchBucket');
     const error = await testTool.rejectionOf(new BucketHost().connect());
-    expect(error).toBeInstanceOf(BucketNotFoundError);
-    expect((error as BucketNotFoundError).params).toMatchObject({
+    assert.ok(error instanceof BucketNotFoundError);
+    testMatch.like(error.params, {
       bucket: 'broken',
       op: 'connect',
     });
-    expect(bucket.isConnected).toBe(false);
+    assert.equal(bucket.isConnected, false);
   });
 });
 
 describe('[3.4] operations and errors', () => {
-  it('[3.4.1] works under the prefix and gives keys without it', async () => {
+  test('[3.4.1] works under the prefix and gives keys without it', async () => {
     const bucket = FakeBucket.create()
       .configure({ name: 'files', prefix: 'tenants/acme/' })
       .attach();
     await bucket.connect();
-    expect(bucket.prefix).toBe('tenants/acme');
+    assert.equal(bucket.prefix, 'tenants/acme');
     await bucket.put('a/1.txt', '1');
-    expect([...bucket.native.keys()]).toEqual(['tenants/acme/a/1.txt']);
-    expect((await bucket.stat('a/1.txt')).key).toBe('a/1.txt');
-    expect((await bucket.list({ delimiter: '/' })).prefixes).toEqual(['a/']);
-    expect((await bucket.list()).items.map((i) => i.key)).toEqual(['a/1.txt']);
+    testMatch.same([...bucket.native.keys()], ['tenants/acme/a/1.txt']);
+    assert.equal((await bucket.stat('a/1.txt')).key, 'a/1.txt');
+    testMatch.same((await bucket.list({ delimiter: '/' })).prefixes, ['a/']);
+    testMatch.same(
+      (await bucket.list()).items.map((i) => i.key),
+      ['a/1.txt'],
+    );
   });
 
-  it('[3.4.2] does nothing before connect', async () => {
+  test('[3.4.2] does nothing before connect', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
-    await expect(bucket.put('a', 'x')).rejects.toThrow(BucketUnavailableError);
-    await expect(bucket.ping()).rejects.toThrow(BucketUnavailableError);
-    expect(testTool.codeOf(() => bucket.native)).toBe('leyyo.bucket.not-open');
+    await assert.rejects(bucket.put('a', 'x'), BucketUnavailableError);
+    await assert.rejects(bucket.ping(), BucketUnavailableError);
+    assert.equal(
+      testTool.codeOf(() => bucket.native),
+      'leyyo.bucket.not-open',
+    );
   });
 
-  it('[3.4.3] maps the errors of the library, the original as the cause', async () => {
+  test('[3.4.3] maps the errors of the library, the original as the cause', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     const original = fakeLibraryError('auth', 'SignatureDoesNotMatch');
     bucket.failWrite = original;
     const error = await testTool.rejectionOf(bucket.put('a.txt', 'x'));
-    expect(error).toBeInstanceOf(BucketAuthenticationError);
-    expect((error as BucketAuthenticationError).params).toMatchObject({
+    assert.ok(error instanceof BucketAuthenticationError);
+    testMatch.like(error.params, {
       bucket: 'main',
       op: 'put',
       key: 'a.txt',
     });
-    expect((error as BucketAuthenticationError).$causes).toContain(original);
+    assert.ok(error.$causes.includes(original));
   });
 
-  it('[3.4.4] an unknown error is BucketStorageError; an error of the platform stays', () => {
+  test('[3.4.4] an unknown error is BucketStorageError; an error of the platform stays', () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     const error = bucket.mapError(fakeLibraryError('other'), 'multipart');
-    expect(error).toBeInstanceOf(BucketStorageError);
-    expect(error.params).toMatchObject({ op: 'multipart' });
+    assert.ok(error instanceof BucketStorageError);
+    testMatch.like(error.params, { op: 'multipart' });
     const own = new BucketUnavailableError({ bucket: 'x', op: 'y' });
-    expect(bucket.mapError(own)).toBe(own);
+    assert.equal(bucket.mapError(own), own);
   });
 
-  it('[3.4.5] checks ranges, link times, list prefixes and bodies before the storage', async () => {
+  test('[3.4.5] checks ranges, link times, list prefixes and bodies before the storage', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     await bucket.put('a.txt', 'abc');
@@ -146,102 +156,105 @@ describe('[3.4] operations and errors', () => {
     ];
     for (const [promise, field] of cases) {
       const error = await testTool.rejectionOf(promise);
-      expect(error, field).toBeInstanceOf(BucketInputError);
-      expect((error as BucketInputError).params['field']).toBe(field);
+      assert.ok(error instanceof BucketInputError, field);
+      assert.equal(error.params['field'], field);
     }
   });
 
-  it('[3.4.6] a stream cannot be written with canOverwrite: false', async () => {
+  test('[3.4.6] a stream cannot be written with canOverwrite: false', async () => {
     const { Readable } = await import('node:stream');
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     const error = await testTool.rejectionOf(
       bucket.put('a.txt', Readable.from(['x']), { canOverwrite: false }),
     );
-    expect((error as DeveloperError).code).toBe('leyyo.bucket.stream-create-only');
+    assert.equal((error as DeveloperError).code, 'leyyo.bucket.stream-create-only');
   });
 
-  it('[3.4.7] a list limit outside 1 to 1000 is corrected, not refused', async () => {
+  test('[3.4.7] a list limit outside 1 to 1000 is corrected, not refused', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     await bucket.put('a.txt', 'a');
     await bucket.put('b.txt', 'b');
-    expect((await bucket.list({ limit: 0 })).items).toHaveLength(1);
-    expect((await bucket.list({ limit: 5000 })).items).toHaveLength(2);
+    assert.equal((await bucket.list({ limit: 0 })).items.length, 1);
+    assert.equal((await bucket.list({ limit: 5000 })).items.length, 2);
   });
 
-  it('[3.4.8] signs a link with the time of the bucket by default', async () => {
+  test('[3.4.8] signs a link with the time of the bucket by default', async () => {
     const bucket = FakeBucket.create().configure({ name: 'files', linkTtlSeconds: 120 }).attach();
     await bucket.connect();
     const before = Math.floor(Date.now() / 1000);
     const url = new URL(await bucket.signUrl('a b/ç.txt'));
-    expect(url.pathname).toBe('/a%20b/%C3%A7.txt');
-    expect(Number(url.searchParams.get('expires')) - before).toBeGreaterThanOrEqual(119);
-    expect(url.searchParams.get('method')).toBe('get');
+    assert.equal(url.pathname, '/a%20b/%C3%A7.txt');
+    assert.ok(Number(url.searchParams.get('expires')) - before >= 119);
+    assert.equal(url.searchParams.get('method'), 'get');
   });
 
-  it('[3.4.9] a list prefix with a . or .. segment is refused', async () => {
+  test('[3.4.9] a list prefix with a . or .. segment is refused', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     for (const prefix of ['..', '../', 'a/../', 'a/..', './a', 'a/./b']) {
       const error = await testTool.rejectionOf(bucket.list({ prefix }));
-      expect(error, prefix).toBeInstanceOf(BucketInputError);
-      expect((error as BucketInputError).params).toMatchObject({
+      assert.ok(error instanceof BucketInputError, prefix);
+      testMatch.like(error.params, {
         field: 'prefix',
         reason: 'dot-segment',
       });
     }
     await bucket.put('..a/.b', 'x');
-    expect((await bucket.list({ prefix: '..a/.b' })).items.map((i) => i.key)).toEqual(['..a/.b']);
+    testMatch.same(
+      (await bucket.list({ prefix: '..a/.b' })).items.map((i) => i.key),
+      ['..a/.b'],
+    );
   });
 
-  it('[3.4.10] read buffers at most maxBytes, 64 MiB by default', async () => {
+  test('[3.4.10] read buffers at most maxBytes, 64 MiB by default', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     await bucket.put('a.txt', 'abcdef');
-    expect(new TextDecoder().decode(await bucket.read('a.txt', { maxBytes: 6 }))).toBe('abcdef');
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt', { maxBytes: 6 })), 'abcdef');
     const error = await testTool.rejectionOf(bucket.read('a.txt', { maxBytes: 5 }));
-    expect(error).toBeInstanceOf(BucketObjectTooLargeError);
-    expect((error as BucketObjectTooLargeError).params).toMatchObject({ maxBytes: 5 });
+    assert.ok(error instanceof BucketObjectTooLargeError);
+    testMatch.like(error.params, { maxBytes: 5 });
     await bucket.put('big.bin', new Uint8Array(64 * 1024 * 1024 + 1));
-    expect(await testTool.rejectionOf(bucket.read('big.bin'))).toBeInstanceOf(
-      BucketObjectTooLargeError,
+    assert.ok(
+      (await testTool.rejectionOf(bucket.read('big.bin'))) instanceof BucketObjectTooLargeError,
     );
     const wrong = await testTool.rejectionOf(bucket.read('a.txt', { maxBytes: 0 }));
-    expect((wrong as BucketInputError).params['field']).toBe('maxBytes');
+    assert.equal((wrong as BucketInputError).params['field'], 'maxBytes');
   });
 
-  it('[3.4.11] a put link binds a media type and a get link answers as an attachment', async () => {
+  test('[3.4.11] a put link binds a media type and a get link answers as an attachment', async () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     await bucket.connect();
     const put = new URL(await bucket.signUrl('a.html', { method: 'put' }));
-    expect(put.searchParams.get('type')).toBe('application/octet-stream');
+    assert.equal(put.searchParams.get('type'), 'application/octet-stream');
     const typed = new URL(
       await bucket.signUrl('a.png', { method: 'put', contentType: 'image/png' }),
     );
-    expect(typed.searchParams.get('type')).toBe('image/png');
+    assert.equal(typed.searchParams.get('type'), 'image/png');
     const get = new URL(await bucket.signUrl('a.html'));
-    expect(get.searchParams.get('disposition')).toBe('attachment');
-    expect(get.searchParams.get('type')).toBeNull();
+    assert.equal(get.searchParams.get('disposition'), 'attachment');
+    assert.equal(get.searchParams.get('type'), null);
     const inline = new URL(await bucket.signUrl('a.png', { contentDisposition: 'inline' }));
-    expect(inline.searchParams.get('disposition')).toBe('inline');
+    assert.equal(inline.searchParams.get('disposition'), 'inline');
   });
-  it('[3.4.12] a failure a driver reports itself becomes its class, with the bucket, the operation and the key', () => {
+  test('[3.4.12] a failure a driver reports itself becomes its class, with the bucket, the operation and the key', () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     const reported = new BucketReportedError(BucketConflictError, 'The target exists');
     const error = bucket.mapError(reported, 'copy', 'a.txt');
-    expect(error).toBeInstanceOf(BucketConflictError);
-    expect(error.params).toMatchObject({ bucket: 'main', op: 'copy', key: 'a.txt' });
-    expect(error.$causes).toContain(reported);
+    assert.ok(error instanceof BucketConflictError);
+    testMatch.like(error.params, { bucket: 'main', op: 'copy', key: 'a.txt' });
+    assert.ok(error.$causes.includes(reported));
     const cause = fakeLibraryError('other', 'no such file');
     const wrapped = BucketReportedError.of(BucketObjectNotFoundError, 'Gone', cause);
-    expect(wrapped.kind).toBe(BucketObjectNotFoundError);
-    expect(bucket.mapError(wrapped, 'get')).toBeInstanceOf(BucketObjectNotFoundError);
+    assert.equal(wrapped.kind, BucketObjectNotFoundError);
+    assert.ok(bucket.mapError(wrapped, 'get') instanceof BucketObjectNotFoundError);
   });
 });
 
 describe('[3.5] injection', () => {
-  it('[3.5.1] injects a bucket by its name and by its class', () => {
+  test('[3.5.1] injects a bucket by its name and by its class', () => {
     @Injectable()
     class AvatarService {
       @InjectBucket() accessor main!: BucketBase;
@@ -252,10 +265,13 @@ describe('[3.5] injection', () => {
     const service = new AvatarService();
     const main = FakeBucket.create().configure(OPTIONS).attach();
     const avatars = FakeBucket.create('avatars').configure(OPTIONS).attach();
-    expect(service.main).toBe(main);
-    expect(service.avatars).toBe(avatars);
-    expect(service.typed).toBe(avatars);
-    expect(testTool.codeOf(() => service.wrong)).toBe('leyyo.bucket.wrong-class');
+    assert.equal(service.main, main);
+    assert.equal(service.avatars, avatars);
+    assert.equal(service.typed, avatars);
+    assert.equal(
+      testTool.codeOf(() => service.wrong),
+      'leyyo.bucket.wrong-class',
+    );
   });
 });
 
@@ -268,23 +284,29 @@ describe('[3.6] pager', () => {
   });
   const items = ['p/b/2', 'p/a', 'p/b/1', 'p/c', 'q/x'].map(item);
 
-  it('[3.6.1] keeps the prefix, sorts and groups under the delimiter', () => {
+  test('[3.6.1] keeps the prefix, sorts and groups under the delimiter', () => {
     const page = bucketPager.page(items, { prefix: 'p/', delimiter: '/', limit: 10 });
-    expect(page.items.map((i) => i.key)).toEqual(['p/a', 'p/c']);
-    expect(page.prefixes).toEqual(['p/b/']);
-    expect(page.cursor).toBeUndefined();
+    testMatch.same(
+      page.items.map((i) => i.key),
+      ['p/a', 'p/c'],
+    );
+    testMatch.same(page.prefixes, ['p/b/']);
+    assert.equal(page.cursor, undefined);
   });
 
-  it('[3.6.2] never splits a group between pages', () => {
+  test('[3.6.2] never splits a group between pages', () => {
     const first = bucketPager.page(items, { prefix: 'p/', delimiter: '/', limit: 2 });
-    expect([...first.items.map((i) => i.key), ...first.prefixes]).toEqual(['p/a', 'p/b/']);
+    testMatch.same([...first.items.map((i) => i.key), ...first.prefixes], ['p/a', 'p/b/']);
     const second = bucketPager.page(items, {
       prefix: 'p/',
       delimiter: '/',
       limit: 2,
       ...(first.cursor === undefined ? {} : { cursor: first.cursor }),
     });
-    expect(second.items.map((i) => i.key)).toEqual(['p/c']);
-    expect(second.cursor).toBeUndefined();
+    testMatch.same(
+      second.items.map((i) => i.key),
+      ['p/c'],
+    );
+    assert.equal(second.cursor, undefined);
   });
 });

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { sourceHooks, type SourceClosed, type SourceOpened } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets, type BucketOptions } from '@leyyo/bucket';
 import { BucketMemory } from '@leyyo/bucket/testing';
 
@@ -10,7 +11,7 @@ afterEach(() => {
 });
 
 describe('[9.1] hooks (docs/hooks.md)', () => {
-  it('[9.1.1] a hook object and a transport get opened and closed', async () => {
+  test('[9.1.1] a hook object and a transport get opened and closed', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const transport = testTool.transport();
@@ -19,8 +20,8 @@ describe('[9.1] hooks (docs/hooks.md)', () => {
     const db = BucketMemory.create('avatars').configure({ prefix: 'tenants/acme' }).attach();
     await db.connect();
     await testTool.settle();
-    expect(opened).toHaveLength(1);
-    expect(opened[0]).toMatchObject({
+    assert.equal(opened.length, 1);
+    testMatch.like(opened[0], {
       area: 'bucket',
       tech: 'memory',
       name: 'avatars',
@@ -29,18 +30,21 @@ describe('[9.1] hooks (docs/hooks.md)', () => {
       omitted: [],
       hasNative: false,
     });
-    expect(opened[0]?.sharedWith).toBeUndefined();
-    expect(Number.isNaN(Date.parse(opened[0]?.openedAt ?? ''))).toBe(false);
+    assert.equal(opened[0]?.sharedWith, undefined);
+    assert.equal(Number.isNaN(Date.parse(opened[0]?.openedAt ?? '')), false);
     await db.close();
     await testTool.settle();
-    expect(closed).toHaveLength(1);
-    expect(closed[0]).toMatchObject({ area: 'bucket', tech: 'memory', name: 'avatars' });
-    expect(closed[0]?.openMs).toBeGreaterThanOrEqual(0);
-    expect(transport.sent.map((s) => s.channel)).toEqual(['bucket.opened', 'bucket.closed']);
-    expect(transport.sent[0]?.data).toEqual(opened[0]);
+    assert.equal(closed.length, 1);
+    testMatch.like(closed[0], { area: 'bucket', tech: 'memory', name: 'avatars' });
+    assert.ok((closed[0]?.openMs ?? NaN) >= 0);
+    testMatch.same(
+      transport.sent.map((s) => s.channel),
+      ['bucket.opened', 'bucket.closed'],
+    );
+    testMatch.same(transport.sent[0]?.data, opened[0]);
   });
 
-  it('[9.1.2] without a hook nothing is built', async () => {
+  test('[9.1.2] without a hook nothing is built', async () => {
     let reads = 0;
     // A field only the hook's event reads, counting its reads.
     const probe = {
@@ -55,10 +59,10 @@ describe('[9.1] hooks (docs/hooks.md)', () => {
     await db.connect();
     await db.close();
     await testTool.settle();
-    expect(reads).toBe(0);
+    testMatch.same(reads, 0);
     buckets.hook({});
     await db.connect();
     await testTool.settle();
-    expect(reads).toBeGreaterThan(0);
+    assert.ok(reads > 0);
   });
 });
