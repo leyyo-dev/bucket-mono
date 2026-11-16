@@ -119,10 +119,22 @@ by the buckets of the root) and settles the intents of the bucket older than tha
 operation leaves its intent to the sweep, since the file system may still finish it. Every sweep
 that removes something logs the counts at `info` (`leyyo.bucket.fs`); a failed one logs a
 warning and the next one tries again. `bucket.sweep()` runs one now and gives
-`{ temporaryFiles, intents, dataFiles, hasMore }`. `close()` stops the timer and waits for a
+`{ temporaryFiles, intents, dataFiles, migratedObjects, hasMore }`. `close()` stops the timer and waits for a
 running sweep, which stops early. A file being written keeps a fresh time, so it is never swept;
-keep `sweep.maxAgeMs` well above the longest upload. Data files without metadata written before
-2026-11-15 (the `<h>` layout) have no intent and are not swept.
+keep `sweep.maxAgeMs` well above the longest upload.
+
+Data files written before 2026-11-15 (the `<h>` layout) have no intent, so the sweep also makes one
+pass over the old layout, in the same `sweep.limit` entries a run, across as many runs as it needs:
+first every metadata file of the bucket, moving each object of the old layout to a data file of
+its own (a copy of `<h>` under an intent, its metadata with the new file, then `<h>` deleted; a
+write or a delete of the key in the meantime wins and the copy is dropped: the metadata is
+replaced only while it is unchanged, through `<root>/.leyyo-moves/<bucket>/<h>.new` and `<h>.old`,
+which a crashed move leaves for the next pass to put back), then every data file, deleting the
+`<h>` files older than the start of the pass less `sweep.maxAgeMs` (no metadata points to them any
+more). When the pass leaves nothing of the old layout (a younger `<h>` may be a write of an old
+version still under way), it writes `<root>/.leyyo-meta/<bucket>/.leyyo-layout` and no later sweep
+makes it again; otherwise the next sweep starts a new pass. `migratedObjects` counts the objects
+moved, `dataFiles` the old files deleted too. Moving copies the bytes of each old object once.
 
 ## Giving the root
 

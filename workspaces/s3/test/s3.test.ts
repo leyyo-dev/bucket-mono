@@ -269,4 +269,103 @@ describe('[4.4] time limits (dsr.10.3)', () => {
       await server.close();
     }
   });
+
+  /**
+   * A storage that answers a head of the bucket at once, then sends the headers of every other
+   * call and trickles its body a byte every 50 ms: forever for a list, for `getMs` for a get.
+   */
+  async function tricklingServer(
+    getMs: number,
+  ): Promise<{ endpoint: string; close(): Promise<void> }> {
+    const server = createServer((request, response) => {
+      if (request.method === 'HEAD' && /^\/[^/]+\/?$/.test(request.url ?? '')) {
+        response.writeHead(200).end();
+        return;
+      }
+      const isGet = request.method === 'GET' && !(request.url ?? '').includes('list-type');
+      response.writeHead(200, {
+        'content-type': isGet ? 'application/octet-stream' : 'application/xml',
+      });
+      response.write(isGet ? 'x' : '<?xml version="1.0" encoding="UTF-8"?>');
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (isGet && Date.now() - started >= getMs) {
+          clearInterval(timer);
+          response.end('x');
+          return;
+        }
+        response.write(isGet ? 'x' : ' ');
+      }, 50);
+      response.on('close', () => {
+        clearInterval(timer);
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      endpoint: `http://127.0.0.1:${String(port)}`,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  test('[4.4.3] a storage that trickles the body of a list fails the call with BucketTimeoutError within the limit; the connection stays up', async () => {
+    const server = await tricklingServer(0);
+    try {
+      const bucket = BucketS3.create('limit-trickle')
+        .configure({
+          ...OPTIONS,
+          endpoint: server.endpoint,
+          forcePathStyle: true,
+          accessKeyId: 'id',
+          secretAccessKey: 'secret',
+          requestTimeoutMs: 300,
+        })
+        .native({ maxAttempts: 1 })
+        .attach();
+      await bucket.connect();
+      const started = Date.now();
+      const error = await testTool.rejectionOf(bucket.list({ prefix: 'a/' }));
+      assert.ok(error instanceof BucketTimeoutError);
+      assert.ok(Date.now() - started < 2000);
+      await bucket.ping();
+      await bucket.close();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('[4.4.4] the limit of a get ends with its headers: a body read longer than the limit is never cut', async () => {
+    const server = await tricklingServer(800);
+    try {
+      const bucket = BucketS3.create('limit-get-body')
+        .configure({
+          ...OPTIONS,
+          endpoint: server.endpoint,
+          forcePathStyle: true,
+          accessKeyId: 'id',
+          secretAccessKey: 'secret',
+          requestTimeoutMs: 300,
+        })
+        .native({ maxAttempts: 1 })
+        .attach();
+      await bucket.connect();
+      const object = await bucket.get('a.bin');
+      const chunks: Buffer[] = [];
+      for await (const chunk of object.body) {
+        chunks.push(chunk as Buffer);
+      }
+      assert.ok(Buffer.concat(chunks).length > 5);
+      await bucket.close();
+    } finally {
+      await server.close();
+    }
+  });
 });

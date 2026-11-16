@@ -3,8 +3,8 @@ import type { BucketOptions } from '../base.ts';
 
 /**
  * The fields every driver's config shares, `<PREFIX>_NAME`, `_PREFIX`, `_SHOULD_CREATE`,
- * `_LINK_TTL_SECONDS`, `_REQUEST_TIMEOUT_MS`. A driver's config class extends it under its own
- * `@Config`.
+ * `_LINK_TTL_SECONDS`, `_REQUEST_TIMEOUT_MS`, `_DOWNLOAD_IDLE_TIMEOUT_MS`. A driver's config class
+ * extends it under its own `@Config`.
  */
 export class BucketCommonConfig implements BucketOptions {
   /** The bucket in the storage (an Azure container, a folder of the file system driver). */
@@ -20,4 +20,9 @@ export class BucketCommonConfig implements BucketOptions {
    * seconds for the file system and SFTP drivers), `0` for no limit.
    */
   @Field('integer | undefined') requestTimeoutMs: number | undefined;
+  /**
+   * How long the body of `get` may go unread (no bytes taken by its reader) before it fails and
+   * gives back what holds it open; 60 seconds when missing, `0` for no limit.
+   */
+  @Field('integer | undefined') downloadIdleTimeoutMs: number | undefined;
 }

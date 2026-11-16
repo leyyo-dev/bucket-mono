@@ -55,6 +55,9 @@ document, widecolumn).
   the S3 `copy`, `put` on the S3 vendors that ignore the condition (Garage) or are not known
   to keep it (Ceph, B2, Wasabi, Spaces), and GridFS (which also checks after the write). It is not allowed with a stream (the S3 multipart upload
   has no condition).
+- A download whose reader takes no bytes for `downloadIdleTimeoutMs` (60 seconds by default, `0`
+  none) fails with `BucketTimeoutError` and gives back its connection, file or cursor (2026-11-16);
+  the storage side stays `requestTimeoutMs`, which fails a transfer only where the storage stalls.
 - `size` is always the whole object's, also for a range. Entity tags come without quotes.
 - `limit` is 1 to 1000 (1000 by default); a value outside is corrected, not refused (`pag.2.7`).
 
@@ -106,6 +109,10 @@ for every leyyo package; before, it was `BucketTimeoutError`): S3's `SlowDown` (
 the code (an unknown option, a stream with `canOverwrite: false`, links without the `link` option of the file system driver)
 are developer errors.
 
+The socket codes that mean "the server cannot be reached" (`BucketUnavailableError`) come from
+`networkErrors.codes` of `@leyyo/core` (2.0.3), the one table of leyyo: the base's `isNetworkCode`
+and the SFTP driver read it, with no copy of their own (2026-11-16).
+
 ## Drivers
 
 | Driver   | Library                   | Notes                                                              |
@@ -151,6 +158,7 @@ and the health check instead of filling the node's disk.
 ├── <bucket>/<h[0..3]>/<h[3..6]>/<h>-<uuid>  the object; h = SHA-1 hex of the full key
 ├── .leyyo-meta/<bucket>/<key>.json          key, hash, data file, size, time, etag, headers, metadata
 ├── .leyyo-intents/<bucket>/<uuid>.json      writes and deletes under way
+├── .leyyo-moves/<bucket>/<h>.old|.new       metadata of an old-layout object while it moves
 └── .leyyo-tmp/                              writes, renamed into place (same file system: atomic)
 ```
 
@@ -160,10 +168,23 @@ old size or etag; a delete removes the metadata first. Each write, copy and dele
 intent naming the data files it may leave behind and settles it at its end; the sweep (at connect,
 then hourly, 1000 entries a run) settles intents and deletes `.leyyo-tmp` files older than 24 hours
 (`sweep.maxAgeMs`, `.intervalMs`, `.limit`; `BUCKET_FS_SWEEP_*`), logging the counts. Objects of
-the old layout (`<h>`) are read and replaced as they are.
+the old layout (`<h>`) are read and replaced as they are. The old layout leaves (2026-11-16): the
+sweep makes one pass, within its limit across runs, moving every object of the old layout to a
+data file of its own (copy, metadata, `<h>` deleted under an intent; a concurrent write or delete wins) and
+then deleting the `<h>` files older than the pass's start less `maxAgeMs`, which no metadata can
+point to any more; a clean pass writes `.leyyo-meta/<bucket>/.leyyo-layout` and ends them. The
+copy, not a rename, keeps every read whole (a reader holding the old metadata finds `<h>` until
+the new metadata is in place, as an overwrite does). The file systems have no compare-and-swap, so the metadata is replaced
+only while it is unchanged (2026-11-16): the moved metadata is put aside as
+`.leyyo-moves/<bucket>/<h>.new` (one move of a key at a time), the metadata is taken out of place
+as `<h>.old` (one atomic rename) and compared, then the new one goes into place, or the taken one
+back when it changed, with a rename that never replaces; a write in the meantime stays, and a
+delete removes `<h>.new` and `<h>.old` first. Until the marker is there, reads and deletes look at
+`<h>.old` while the metadata is away, and the pass puts back what a crashed move left out.
 
 Objects spread over at most 4096 × 4096 folders whatever the keys look like; the metadata keeps
-the key's own path, so `list` walks it in key order by prefix. A file put into the bucket folder by
+the key's own path, so `list` walks it in key order by prefix, one folder at a time, and stops
+once its page is full: a page holds only its own entries and the folders on the way in memory. A file put into the bucket folder by
 other means is not an object. The file operations sit behind `BucketFsFiles`, so another
 transport reuses the layout: `@leyyo/bucket-sftp` (`BucketSftp extends BucketFs`, 2026-11-08) runs
 it on an SFTP server through `@leyyo/legacy-sftp` of leyyo/legacy-mono (`dsr.5`): `BUCKET_SFTP_*`,

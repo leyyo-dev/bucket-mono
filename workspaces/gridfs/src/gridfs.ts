@@ -76,9 +76,16 @@ const UNAVAILABLE: readonly (abstract new (...args: never[]) => Error)[] = [
   mongodb.MongoNetworkError,
   mongodb.MongoServerSelectionError,
   mongodb.MongoTopologyClosedError,
+  mongodb.MongoServerClosedError,
   mongodb.MongoClientClosedError,
   mongodb.MongoNotConnectedError,
 ];
+
+/**
+ * The name of the driver's error for a call that waited too long for a pooled connection; the
+ * driver does not export its class.
+ */
+const WAIT_QUEUE_TIMEOUT = 'MongoWaitQueueTimeoutError';
 
 /** The newest revision first. */
 const NEWEST = { uploadDate: -1, _id: -1 } as const;
@@ -290,10 +297,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     native: BucketGridfsClient,
     request: BucketListRequest,
   ): Promise<BucketListResult> {
-    const after =
-      request.cursor === undefined
-        ? undefined
-        : Buffer.from(request.cursor, 'base64url').toString();
+    const after = bucketPager.afterOf(request);
     const maxScan = this._maxListScanOf();
     let bound: Readonly<{ $gt: string } | { $gte: string }> | undefined;
     if (after !== undefined) {
@@ -398,11 +402,16 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     if (!canOverwrite && (await this._newestOf(native, to)) !== undefined) {
       throw new BucketReportedError(BucketConflictError);
     }
-    const body = this.idleRead(
-      native.gridfs.openDownloadStream(source._id),
-      this.requestTimeoutOf(),
-    );
-    return this._upload(native, to, source.metadata ?? {}, body, canOverwrite);
+    const download = native.gridfs.openDownloadStream(source._id);
+    const body = this.idleRead(download, this.requestTimeoutOf());
+    try {
+      return await this._upload(native, to, source.metadata ?? {}, body, canOverwrite);
+    } catch (e) {
+      // A failed upload leaves the download where it stopped: its cursor is closed now.
+      body.destroy();
+      download.destroy();
+      throw e;
+    }
   }
 
   /** Deletes every revision of the keys: the file documents first, then their chunks. */
@@ -437,7 +446,14 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
-    if (e instanceof mongodb.MongoOperationTimeoutError) {
+    // The limit of one call (`timeoutMS`), of a socket that stopped answering (`socketTimeoutMS`,
+    // a network error by class) or of the wait for a pooled connection: a busy moment, never a
+    // reason to mark the connection down.
+    if (
+      e instanceof mongodb.MongoOperationTimeoutError ||
+      e instanceof mongodb.MongoNetworkTimeoutError ||
+      (e instanceof Error && e.name === WAIT_QUEUE_TIMEOUT)
+    ) {
       return BucketTimeoutError;
     }
     if (e instanceof mongodb.MongoServerError) {

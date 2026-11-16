@@ -58,6 +58,11 @@ describe('[3.2] setup', () => {
       { name: 'files', linkTtlSeconds: 0 },
       { name: 'files', linkTtlSeconds: 700_000 },
       { name: 'files', requestTimeoutMs: -1 },
+      { name: 'files', requestTimeoutMs: Number.POSITIVE_INFINITY },
+      { name: 'files', requestTimeoutMs: 2_147_483_648 },
+      { name: 'files', requestTimeoutMs: 1.5 },
+      { name: 'files', downloadIdleTimeoutMs: -1 },
+      { name: 'files', downloadIdleTimeoutMs: 2_147_483_648 },
     ]) {
       const bucket = FakeBucket.create().configure(options).attach();
       const error = await testTool.rejectionOf(bucket.connect());
@@ -456,5 +461,47 @@ describe('[3.7] time limits (dsr.10.3)', () => {
     });
     await limits.idleWrite(source(4, 60), 100, (guarded) => pipeline(guarded, sink));
     assert.equal(Buffer.concat(taken).toString(), 'xxxx');
+  });
+  test('[3.7.4] a download nobody reads fails after downloadIdleTimeoutMs and closes its source; a slow reader and 0 are never cut', async () => {
+    const bucket = FakeBucket.create('unread')
+      .configure({ name: 'unread', downloadIdleTimeoutMs: 100 })
+      .attach();
+    await bucket.connect();
+    await bucket.put('big.bin', 'x');
+    /** A source of 64 chunks of 64 KiB that stays open until it is destroyed. */
+    const chunks = (): Readable =>
+      Readable.from(
+        (async function* () {
+          for (let index = 0; index < 64; index++) {
+            yield Buffer.alloc(65_536, 'y');
+          }
+          await new Promise(() => undefined);
+        })(),
+      );
+    const left = chunks();
+    bucket.nextBody = left;
+    const unread = await bucket.get('big.bin');
+    const error = await new Promise<unknown>((resolve) => unread.body.once('error', resolve));
+    assert.ok(error instanceof BucketTimeoutError);
+    assert.ok(unread.body.destroyed);
+    await testTool.settle(10);
+    assert.ok(left.destroyed);
+    // A reader that takes a chunk now and then, each within the limit, is never cut.
+    bucket.nextBody = Readable.from(Array.from({ length: 8 }, () => Buffer.alloc(65_536, 'y')));
+    const slow = await bucket.get('big.bin');
+    let size = 0;
+    for await (const chunk of slow.body as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      await delay(60);
+    }
+    assert.equal(size, 8 * 65_536);
+    const off = FakeBucket.create('unread-off')
+      .configure({ name: 'unread-off', downloadIdleTimeoutMs: 0 })
+      .attach();
+    await off.connect();
+    await off.put('a.txt', 'abc');
+    const kept = await off.get('a.txt');
+    await delay(150);
+    assert.equal(await textOf(kept.body), 'abc');
   });
 });

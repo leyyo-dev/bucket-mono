@@ -65,6 +65,10 @@ export class BucketAzureSetup extends BucketSetup<
   BucketAzureNative
 > {}
 
+/** The poller of a copy, and what it gives once the copy is done. */
+type CopyPoller = Awaited<ReturnType<BlobClient['beginCopyFromURL']>>;
+type CopyResult = Awaited<ReturnType<CopyPoller['pollUntilDone']>>;
+
 /** Error codes of the Blob service and names of the libraries. */
 const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   BlobNotFound: BucketObjectNotFoundError,
@@ -305,11 +309,45 @@ export class BucketAzure extends BucketBase<
       this._blobOf(native, from).url,
       canOverwrite ? {} : CREATE_ONLY,
     );
-    const answer = await poller.pollUntilDone();
+    const answer = await this._copied(poller);
     if (answer.copyStatus !== undefined && answer.copyStatus !== 'success') {
       throw new BucketReportedError(BucketStorageError);
     }
     return this.etagOf(answer.etag);
+  }
+
+  /**
+   * The answer of a copy once it is done, within `requestTimeoutMs`: a copy the storage keeps
+   * pending would be polled for ever. A copy that runs out of time is stopped on the storage too
+   * (best effort), so it does not finish later behind the caller's back.
+   */
+  private async _copied(poller: CopyPoller): Promise<CopyResult> {
+    const ms = this.requestTimeoutOf();
+    if (ms === 0) {
+      return poller.pollUntilDone();
+    }
+    const done = poller.pollUntilDone();
+    // Its failure after the time ran out has nobody to go to.
+    done.catch(() => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        poller.stopPolling();
+        poller.cancelOperation().catch((e: unknown) => {
+          logger.named(this).warn('a copy that ran out of time could not be stopped', e, {
+            bucket: this.name,
+          });
+        });
+        reject(
+          new BucketReportedError(BucketTimeoutError, `The copy took more than ${String(ms)} ms`),
+        );
+      }, ms);
+    });
+    try {
+      return await Promise.race([done, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   protected async deleteObjects(native: BlobServiceClient, keys: readonly string[]): Promise<void> {

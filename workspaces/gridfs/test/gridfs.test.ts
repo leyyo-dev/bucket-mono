@@ -1,4 +1,4 @@
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
@@ -117,6 +117,26 @@ describe('[2.2] errors', () => {
       [notFound, BucketObjectNotFoundError],
       [new mongodb.MongoRuntimeError('other'), BucketStorageError],
       [new Error('weird'), BucketStorageError],
+    ];
+    for (const [error, cls] of cases) {
+      assert.ok(bucket.mapError(error, 'get') instanceof cls);
+    }
+  });
+  test('[2.2.2] a timed-out socket or pool wait is BucketTimeoutError; a closed server is unavailable', () => {
+    const bucket = BucketGridfs.create('timeouts')
+      .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
+      .attach();
+    // The driver does not export the class of a pool wait that timed out; its name tells it.
+    class MongoWaitQueueTimeoutError extends mongodb.MongoDriverError {
+      override get name(): string {
+        return 'MongoWaitQueueTimeoutError';
+      }
+    }
+    const waited = new MongoWaitQueueTimeoutError('Timed out while checking out');
+    const cases: [unknown, abstract new (...args: never[]) => object][] = [
+      [new mongodb.MongoNetworkTimeoutError('socket timed out'), BucketTimeoutError],
+      [waited, BucketTimeoutError],
+      [new mongodb.MongoServerClosedError(), BucketUnavailableError],
     ];
     for (const [error, cls] of cases) {
       assert.ok(bucket.mapError(error, 'get') instanceof cls);
@@ -397,7 +417,9 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
         }
         chunks.push(chunk);
       }
-      testMatch.same(new Uint8Array(Buffer.concat(chunks)), content);
+      // node:assert compares the bytes at once; testMatch walks a typed array key by key, which
+      // takes seconds for 150 KiB.
+      assert.deepStrictEqual(new Uint8Array(Buffer.concat(chunks)), content);
       await slow.delete('slow.bin');
     } finally {
       await slow.close();
@@ -521,5 +543,54 @@ describe('[5.4] time limits (dsr.10.3)', () => {
     testMatch.same(callOptionsOf('limit-default', {}), { timeoutMS: 300_000 });
     testMatch.same(callOptionsOf('limit-given', { requestTimeoutMs: 1500 }), { timeoutMS: 1500 });
     testMatch.same(callOptionsOf('limit-off', { requestTimeoutMs: 0 }), { timeoutMS: 0 });
+  });
+});
+
+describe('[5.5] resources', () => {
+  afterEach(() => {
+    buckets.$testReset();
+  });
+
+  test('[5.5.1] a copy whose upload fails closes the download of its source', async () => {
+    const bucket = BucketGridfs.create('copy-release')
+      .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
+      .attach();
+    const download = new Readable({ read: () => undefined });
+    download.push(Buffer.from('abc'));
+    const upload = new Writable({
+      write: (_chunk, _encoding, callback) => {
+        callback(new mongodb.MongoNetworkError('reset'));
+      },
+    });
+    let aborted = 0;
+    const native = {
+      files: {
+        findOne: (filter: { filename: string }) =>
+          Promise.resolve(
+            filter.filename === 'from'
+              ? { _id: new mongodb.ObjectId(), filename: 'from', length: 3, metadata: {} }
+              : null,
+          ),
+      },
+      gridfs: {
+        openDownloadStream: () => download,
+        openUploadStream: () =>
+          Object.assign(upload, {
+            abort: () => {
+              aborted++;
+              return Promise.resolve();
+            },
+          }),
+      },
+    };
+    const copy = (
+      bucket as unknown as {
+        copyObject(n: unknown, from: string, to: string, canOverwrite: boolean): Promise<string>;
+      }
+    ).copyObject(native, 'from', 'to', true);
+    const error = await testTool.rejectionOf(copy);
+    assert.ok(error instanceof mongodb.MongoNetworkError);
+    assert.equal(aborted, 1);
+    assert.ok(download.destroyed);
   });
 });

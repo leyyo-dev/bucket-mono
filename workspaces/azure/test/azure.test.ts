@@ -322,4 +322,63 @@ describe('[4.3] time limits (dsr.10.3)', () => {
       await server.close();
     }
   });
+  test('[4.3.4] a copy the storage keeps pending fails with BucketTimeoutError and is stopped on the storage', async () => {
+    const seen: string[] = [];
+    const server = createServer((request, response) => {
+      const url = request.url ?? '';
+      const copyHeaders = {
+        'x-ms-version': '2025-01-05',
+        'x-ms-copy-id': 'c1',
+        'x-ms-copy-status': 'pending',
+        etag: '"e"',
+        'last-modified': new Date(0).toUTCString(),
+      };
+      if (url.includes('restype=container')) {
+        response.writeHead(200, { 'x-ms-version': '2025-01-05' });
+        response.end();
+      } else if (request.method === 'PUT' && url.includes('comp=copy')) {
+        seen.push(String(request.headers['x-ms-copy-action']));
+        response.writeHead(204, { 'x-ms-version': '2025-01-05' });
+        response.end();
+      } else if (request.method === 'PUT') {
+        response.writeHead(202, copyHeaders);
+        response.end();
+      } else {
+        // The properties of the target: the copy is still pending.
+        response.writeHead(200, { ...copyHeaders, 'content-length': '0' });
+        response.end();
+      }
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    try {
+      const bucket = BucketAzure.create('limit-copy')
+        .configure({
+          name: 'x',
+          connectionString: `DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=${DEV_KEY};BlobEndpoint=http://127.0.0.1:${String(port)}/devstoreaccount1;`,
+          requestTimeoutMs: 200,
+        })
+        .native({ retryOptions: { maxTries: 1 } })
+        .attach();
+      await bucket.connect();
+      const startedAt = Date.now();
+      const error = await testTool.rejectionOf(bucket.copy('a.txt', 'b.txt'));
+      assert.ok(error instanceof BucketTimeoutError);
+      assert.ok(Date.now() - startedAt < 5000);
+      for (let index = 0; index < 50 && !seen.includes('abort'); index++) {
+        await testTool.settle(20);
+      }
+      testMatch.same(seen, ['abort']);
+      await bucket.close();
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
 });

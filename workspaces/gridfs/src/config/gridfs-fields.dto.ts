@@ -19,6 +19,11 @@ export class BucketGridfsFields extends DocumentMongodbConfig implements BucketG
    * for no limit.
    */
   @Field('integer | undefined') requestTimeoutMs: number | undefined;
+  /**
+   * How long the body of `get` may go unread (no bytes taken by its reader) before it fails and
+   * gives back what holds it open; 60 seconds when missing, `0` for no limit.
+   */
+  @Field('integer | undefined') downloadIdleTimeoutMs: number | undefined;
   /** The size of a chunk of a new object; 255 KB (GridFS's) when missing. */
   @Field('integer | undefined') chunkSizeBytes: number | undefined;
   /** The most file documents one `list` page reads; 100000 when missing, `0` for no limit. */

@@ -191,7 +191,9 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
 
   protected async checkBucket(native: S3Client): Promise<void> {
     try {
-      await native.send(new HeadBucketCommand({ Bucket: this.bucketName }));
+      await this._bounded((o) =>
+        native.send(new HeadBucketCommand({ Bucket: this.bucketName }), o),
+      );
     } catch (e) {
       // HeadBucket has no body, so a missing bucket is a bare 404.
       throw this._statusOf(e) === 404 ? new BucketReportedError(BucketNotFoundError) : e;
@@ -208,7 +210,9 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       }
     }
     try {
-      await native.send(new CreateBucketCommand({ Bucket: this.bucketName }));
+      await this._bounded((o) =>
+        native.send(new CreateBucketCommand({ Bucket: this.bucketName }), o),
+      );
     } catch (e) {
       if (this.fieldOf(e, 'name') !== 'BucketAlreadyOwnedByYou') {
         throw e;
@@ -240,12 +244,16 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       const done = await upload.done();
       return this.etagOf(done.ETag);
     }
-    const answer = await native.send(
-      new PutObjectCommand({
-        ...params,
-        Body: write.body,
-        ...(write.canOverwrite ? {} : { IfNoneMatch: '*' }),
-      }),
+    const body = write.body;
+    const answer = await this._bounded((o) =>
+      native.send(
+        new PutObjectCommand({
+          ...params,
+          Body: body,
+          ...(write.canOverwrite ? {} : { IfNoneMatch: '*' }),
+        }),
+        o,
+      ),
     );
     return this.etagOf(answer.ETag);
   }
@@ -255,16 +263,21 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     key: string,
     range?: BucketRange,
   ): Promise<BucketObject> {
-    const answer = await native.send(
-      new GetObjectCommand({
-        Bucket: this.bucketName,
-        Key: key,
-        ...(range === undefined
-          ? {}
-          : {
-              Range: `bytes=${String(range.start)}-${range.end === undefined ? '' : String(range.end)}`,
-            }),
-      }),
+    // The limit ends with the headers: send gives the answer with them, and the body is
+    // limited by the idle guards of the base, so a large download is never cut.
+    const answer = await this._bounded((o) =>
+      native.send(
+        new GetObjectCommand({
+          Bucket: this.bucketName,
+          Key: key,
+          ...(range === undefined
+            ? {}
+            : {
+                Range: `bytes=${String(range.start)}-${range.end === undefined ? '' : String(range.end)}`,
+              }),
+        }),
+        o,
+      ),
     );
     if (!(answer.Body instanceof Readable)) {
       throw new BucketReportedError(BucketStorageError);
@@ -281,8 +294,8 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
 
   protected async statObject(native: S3Client, key: string): Promise<BucketObjectInfo | undefined> {
     try {
-      const answer = await native.send(
-        new HeadObjectCommand({ Bucket: this.bucketName, Key: key }),
+      const answer = await this._bounded((o) =>
+        native.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: key }), o),
       );
       return this._infoOf(key, answer);
     } catch (e) {
@@ -297,14 +310,17 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     native: S3Client,
     request: BucketListRequest,
   ): Promise<BucketListResult> {
-    const answer = await native.send(
-      new ListObjectsV2Command({
-        Bucket: this.bucketName,
-        Prefix: request.prefix,
-        MaxKeys: request.limit,
-        ...(request.delimiter === undefined ? {} : { Delimiter: request.delimiter }),
-        ...(request.cursor === undefined ? {} : { ContinuationToken: request.cursor }),
-      }),
+    const answer = await this._bounded((o) =>
+      native.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucketName,
+          Prefix: request.prefix,
+          MaxKeys: request.limit,
+          ...(request.delimiter === undefined ? {} : { Delimiter: request.delimiter }),
+          ...(request.cursor === undefined ? {} : { ContinuationToken: request.cursor }),
+        }),
+        o,
+      ),
     );
     return {
       items: (answer.Contents ?? []).map((c) => ({
@@ -331,27 +347,31 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     if (!canOverwrite && (await this.statObject(native, to)) !== undefined) {
       throw new BucketReportedError(BucketConflictError);
     }
-    const answer = await native.send(
-      new CopyObjectCommand({
-        Bucket: this.bucketName,
-        Key: to,
-        CopySource: `${this.bucketName}/${from.split('/').map(encodeURIComponent).join('/')}`,
-        MetadataDirective: 'COPY',
-      }),
+    const answer = await this._bounded((o) =>
+      native.send(
+        new CopyObjectCommand({
+          Bucket: this.bucketName,
+          Key: to,
+          CopySource: `${this.bucketName}/${from.split('/').map(encodeURIComponent).join('/')}`,
+          MetadataDirective: 'COPY',
+        }),
+        o,
+      ),
     );
     return this.etagOf(answer.CopyObjectResult?.ETag);
   }
 
   protected async deleteObjects(native: S3Client, keys: readonly string[]): Promise<void> {
     for (let index = 0; index < keys.length; index += DELETE_BATCH) {
-      const answer = await native.send(
-        new DeleteObjectsCommand({
-          Bucket: this.bucketName,
-          Delete: {
-            Objects: keys.slice(index, index + DELETE_BATCH).map((k) => ({ Key: k })),
-            Quiet: true,
-          },
-        }),
+      const batch = keys.slice(index, index + DELETE_BATCH);
+      const answer = await this._bounded((o) =>
+        native.send(
+          new DeleteObjectsCommand({
+            Bucket: this.bucketName,
+            Delete: { Objects: batch.map((k) => ({ Key: k })), Quiet: true },
+          }),
+          o,
+        ),
       );
       const failed = answer.Errors?.find((f) => f.Code !== 'NoSuchKey');
       if (failed !== undefined) {
@@ -440,6 +460,37 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         ? {}
         : { requestHandler: { connectionTimeout: ms, socketTimeout: ms } }),
     };
+  }
+
+  /**
+   * Runs one call of the SDK within the call limit (`requestTimeoutMs`, `dsr.10.3`): the socket
+   * and connect timeouts of the handler only stop a storage that goes silent, never one that
+   * trickles bytes. At the limit the call is aborted (its request destroyed) and fails with
+   * `BucketTimeoutError`; the connection stays up. `0` runs it without a limit. Each call has its
+   * own controller and the timer is cleared when it settles, so nothing waits on a settled call
+   * (the handler removes its abort listener when the request closes).
+   */
+  private async _bounded<T>(
+    call: (options: { abortSignal?: AbortSignal }) => Promise<T>,
+  ): Promise<T> {
+    const ms = this.requestTimeoutOf();
+    if (ms <= 0) {
+      return call({});
+    }
+    // Only the timer aborts the controller, so an aborted signal is the limit.
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, ms);
+    try {
+      return await call({ abortSignal: controller.signal });
+    } catch (e) {
+      throw controller.signal.aborted
+        ? BucketReportedError.of(BucketTimeoutError, `The call took more than ${String(ms)} ms`, e)
+        : e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** What the storage knows of an object, from a head or get answer. */

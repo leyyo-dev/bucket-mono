@@ -15,11 +15,16 @@ export interface BucketPager {
    * under `/`), or `undefined` when the key has none past the prefix.
    */
   groupOf(key: string, request: BucketListRequest): string | undefined;
+  /**
+   * The token a page starts after: the last key or group of the previous page, decoded from the
+   * cursor of the request; `undefined` without a cursor.
+   */
+  afterOf(request: BucketListRequest): string | undefined;
 }
 
 class BucketPagerImpl implements BucketPager {
   page(items: Iterable<BucketListItem>, request: BucketListRequest): BucketListResult {
-    const after = request.cursor === undefined ? undefined : this._decode(request.cursor);
+    const after = this.afterOf(request);
     const groups = new Set<string>();
     const entries: { token: string; item?: BucketListItem }[] = [];
     for (const item of items) {
@@ -55,9 +60,10 @@ class BucketPagerImpl implements BucketPager {
     return index < 0 ? undefined : key.slice(0, index + request.delimiter.length);
   }
 
-  /** The token of a cursor. */
-  private _decode(cursor: string): string {
-    return Buffer.from(cursor, 'base64url').toString();
+  afterOf(request: BucketListRequest): string | undefined {
+    return request.cursor === undefined
+      ? undefined
+      : Buffer.from(request.cursor, 'base64url').toString();
   }
 }
 

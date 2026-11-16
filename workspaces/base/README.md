@@ -68,7 +68,10 @@ system driver), a `prefix` the connection works under (keys come back without it
 connections share a bucket), `shouldCreate`, `linkTtlSeconds` (3600) and `requestTimeoutMs` (`dsr.10.3`: 5 minutes by default,
 5 seconds for the file system and SFTP drivers, `0` for no limit). A request that runs out of it,
 or a transfer whose storage stalls that long, fails with `BucketTimeoutError`; a long transfer that
-keeps moving is never cut.
+keeps moving is never cut. `downloadIdleTimeoutMs` (60 seconds by default, `0` for none) ends the
+body of a `get` whose reader takes no bytes for that long, with `BucketTimeoutError`, so a download
+nobody reads gives back its connection, file or cursor; a reader that keeps taking bytes, however
+slowly, is never cut. Both are whole milliseconds up to 2147483647.
 Keys are paths without a leading or trailing `/`, `.` or `..`; a list `prefix` has no `.` or `..`
 segment either; metadata names are lowercase letters, digits and `_`. `canOverwrite: false` makes `put` and `copy` refuse an existing key.
 

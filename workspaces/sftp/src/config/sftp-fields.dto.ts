@@ -25,6 +25,11 @@ export class BucketSftpFields extends LegacySftpConfig implements BucketSftpOpti
   @Field('integer | undefined') linkTtlSeconds: number | undefined;
   /** How long one SFTP request may take; the checks of the root take 5 seconds when missing. */
   @Field('integer | undefined') requestTimeoutMs: number | undefined;
+  /**
+   * How long the body of `get` may go unread (no bytes taken by its reader) before it fails and
+   * gives back what holds it open; 60 seconds when missing, `0` for no limit.
+   */
+  @Field('integer | undefined') downloadIdleTimeoutMs: number | undefined;
   /** Signed links, served by the application's route. */
   @Field(BucketFsLinkConfig) link!: BucketFsLinkConfig;
   /** The sweep of leftovers (`_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT`). */

@@ -115,3 +115,74 @@ export class IdleGuard extends Transform {
     }
   }
 }
+
+/**
+ * A stream between a download and its reader that passes the bytes as they are and fails with the
+ * error of `errorOf` when bytes wait for the reader and it takes none for `ms`: a body nobody reads
+ * (or stops reading) gives back what holds it open. A reader that keeps taking bytes, however
+ * slowly, and a reader that waits for the storage are never cut.
+ */
+export class UnreadGuard extends Transform {
+  private readonly _ms: number;
+  private readonly _errorOf: () => Error;
+  private _timer: NodeJS.Timeout | undefined;
+  private _readAt = Date.now();
+
+  /** Takes the limit in milliseconds (above 0) and the error it fails with. */
+  constructor(ms: number, errorOf: () => Error) {
+    super();
+    this._ms = ms;
+    this._errorOf = errorOf;
+  }
+
+  /** The reader asks for bytes: its wait starts again. */
+  override _read(size: number): void {
+    this._readAt = Date.now();
+    super._read(size);
+  }
+
+  /** Passes a chunk on; bytes now wait for the reader. */
+  override _transform(
+    chunk: unknown,
+    _encoding: BufferEncoding,
+    callback: TransformCallback,
+  ): void {
+    this._arm(this._ms);
+    callback(null, chunk);
+  }
+
+  /** Stops timing. */
+  override _destroy(error: Error | null, callback: (error?: Error | null) => void): void {
+    clearTimeout(this._timer);
+    this._timer = undefined;
+    callback(error);
+  }
+
+  /** Starts the timer when it does not run. */
+  private _arm(ms: number): void {
+    if (this._timer !== undefined || this.destroyed) {
+      return;
+    }
+    this._timer = setTimeout(() => {
+      this._timer = undefined;
+      this._check();
+    }, ms);
+    // An unread body never keeps the process alive by itself.
+    this._timer.unref();
+  }
+
+  /** Fails when bytes wait and the reader took none for the limit; looks again later otherwise. */
+  private _check(): void {
+    if (this.destroyed || (this.readableLength === 0 && this.writableLength === 0)) {
+      // Nothing waits for the reader (it waits for the storage, or has read all): the next chunk
+      // starts the timer again.
+      return;
+    }
+    const idleMs = Date.now() - this._readAt;
+    if (idleMs >= this._ms) {
+      this.destroy(this._errorOf());
+      return;
+    }
+    this._arm(this._ms - idleMs);
+  }
+}

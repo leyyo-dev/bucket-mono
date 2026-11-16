@@ -5,6 +5,7 @@ import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketBase,
+  BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
   bucketPager,
@@ -59,8 +60,13 @@ export interface BucketFsSweepResult {
   readonly temporaryFiles: number;
   /** Intents older than `maxAgeMs` that were settled. */
   readonly intents: number;
-  /** Data files no metadata points to that were deleted. */
+  /**
+   * Data files no metadata points to that were deleted: those intents name, and those of the old
+   * layout (`<h>`, written before 2026-11-15) once no metadata of the bucket can point to them.
+   */
   readonly dataFiles: number;
+  /** Objects of the old layout (`<h>`) moved to a data file of their own (`<h>-<uuid>`). */
+  readonly migratedObjects: number;
   /** Whether the sweep stopped at `limit` with more left for the next one. */
   readonly hasMore: boolean;
 }
@@ -97,6 +103,38 @@ interface FsMeta {
   readonly file?: string;
 }
 
+/**
+ * The pass over the old layout, which runs in steps across sweeps: first every metadata file of
+ * the bucket (objects of the old layout move to a data file of their own), then every data file
+ * (those of the old layout, which no metadata points to any more, are deleted).
+ */
+interface FsLayoutPass {
+  readonly native: BucketFsNative;
+  /** When the pass began; a data file of the old layout older than this less `maxAgeMs` may go. */
+  readonly startedAt: number;
+  /** The keys of the metadata tree still to look at; `undefined` once they are all seen. */
+  keys: AsyncGenerator<string> | undefined;
+  /** The files of the data tree still to look at; set once the keys are all seen. */
+  data: AsyncGenerator<FsDataFile> | undefined;
+  /** Whether nothing of the old layout stays: every object moved, every old data file deleted. */
+  isClean: boolean;
+}
+
+/** A file of the data tree. */
+interface FsDataFile {
+  readonly path: string;
+  /** Whether its name is the hash alone (the old layout). */
+  readonly isOld: boolean;
+}
+
+/** What one step of the pass over the old layout did. */
+interface FsLayoutStep {
+  readonly migratedObjects: number;
+  readonly dataFiles: number;
+  /** Whether the pass has more to do: it stopped at the limit, or another sweep runs it now. */
+  readonly hasMore: boolean;
+}
+
 /** A write or a delete under way: the data files it may leave behind. */
 interface FsIntent {
   readonly path: string;
@@ -114,7 +152,19 @@ const BUCKET_NAME = /^[a-z0-9][a-z0-9._-]*$/;
 const META = '.leyyo-meta';
 const TMP = '.leyyo-tmp';
 const INTENTS = '.leyyo-intents';
+// Metadata of an object of the old layout while it moves: `<h>.new` the moved metadata, which only
+// one move of the key can create; `<h>.old` the metadata taken out of place for a moment.
+const MOVES = '.leyyo-moves';
+const MOVE_OLD = '.old';
+const MOVE_NEW = '.new';
 const META_SUFFIX = '.json';
+// In the bucket's metadata folder once nothing of the old layout (`<h>`) is left; never a key's
+// metadata, which ends with `.json`.
+const LAYOUT_MARKER = '.leyyo-layout';
+// A folder of the data tree: three hex digits of the hash.
+const DATA_FOLDER = /^[0-9a-f]{3}$/;
+// A data file of the old layout: the hash alone.
+const OLD_DATA_FILE = /^[0-9a-f]{40}$/;
 // A folder of the metadata tree never ends with `.json`, so it never meets the metadata file of a
 // key (`a.json/b` and `a`): a key segment ending with `.json` and `~`s gets one `~` more.
 const FOLDER_TO_ESCAPE = /\.json~*$/;
@@ -124,6 +174,8 @@ const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_SWEEP_AGE_MS = 86_400_000;
 const DEFAULT_SWEEP_INTERVAL_MS = 3_600_000;
 const DEFAULT_SWEEP_LIMIT = 1000;
+// The longest time a Node.js timer keeps; a longer interval would run at once, again and again.
+const MAX_TIMER_MS = 2_147_483_647;
 // A data file: the SHA-1 hex of its key, then a UUID per write (only the hash before 2026-11-15).
 const DATA_FILE = /^[0-9a-f]{40}(-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/;
 const log = logger.named('leyyo.bucket.fs');
@@ -157,6 +209,9 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   private _sweepTimer: NodeJS.Timeout | undefined;
   private _sweeping: Promise<unknown> | undefined;
   private _isClosing = false;
+  private _layoutPass: FsLayoutPass | undefined;
+  private _isLayoutRunning = false;
+  private _isLayoutCurrent = false;
 
   /** The setup of a file system bucket. */
   static create(name?: string): BucketFsSetup {
@@ -200,12 +255,19 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
   }
 
-  /** Stops the sweep, waits for a running one, then closes the bucket. */
+  /**
+   * Stops the sweep, waits for a running one (it stops after its current step) at most
+   * `requestTimeoutMs`, then closes the bucket. A sweep held by a file system that does not answer
+   * (a copy on a hung mount is not limited) is given up with a warning.
+   */
   override async close(): Promise<void> {
     clearInterval(this._sweepTimer);
     this._sweepTimer = undefined;
     this._isClosing = true;
-    await this._sweeping;
+    const sweeping = this._sweeping;
+    if (sweeping !== undefined) {
+      await this._waitFor(sweeping);
+    }
     await super.close();
   }
 
@@ -368,7 +430,11 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       sweep?.maxAgeMs !== undefined && !(Number.isSafeInteger(sweep.maxAgeMs) && sweep.maxAgeMs > 0)
         ? 'sweep.maxAgeMs'
         : sweep?.intervalMs !== undefined &&
-            !(Number.isSafeInteger(sweep.intervalMs) && sweep.intervalMs >= 0)
+            !(
+              Number.isSafeInteger(sweep.intervalMs) &&
+              sweep.intervalMs >= 0 &&
+              sweep.intervalMs <= MAX_TIMER_MS
+            )
           ? 'sweep.intervalMs'
           : sweep?.limit !== undefined && !(Number.isSafeInteger(sweep.limit) && sweep.limit > 0)
             ? 'sweep.limit'
@@ -380,8 +446,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         {
           bucket: this.name,
           option: wrongSweep,
-          hint: 'The sweep removes what failed writes leave behind; its age and its limit must be above 0, its interval 0 (no repeat) or above.',
-          fix: 'Set BUCKET_FS_SWEEP_MAX_AGE_MS (86400000 by default), BUCKET_FS_SWEEP_INTERVAL_MS (3600000, 0 for none) and BUCKET_FS_SWEEP_LIMIT (1000) to whole numbers, or leave them unset.',
+          hint: 'The sweep removes what failed writes leave behind; its age and its limit must be above 0, its interval 0 (no repeat) to 2147483647 (a longer timer would fire at once).',
+          fix: 'Set BUCKET_FS_SWEEP_MAX_AGE_MS (86400000 by default), BUCKET_FS_SWEEP_INTERVAL_MS (3600000, 0 for none, at most 2147483647) and BUCKET_FS_SWEEP_LIMIT (1000) to whole numbers, or leave them unset.',
         },
       );
     }
@@ -457,7 +523,10 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
             done(null, chunk);
           },
         });
-        await pipeline(source, counting, output);
+        // The upload fails where the file system stops taking bytes, never for a slow source.
+        await this.idleWrite(source, this._requestMs(), (guarded) =>
+          pipeline(guarded, counting, output),
+        );
         await files.mkdir(files.dirname(target), true);
         await files.rename(temporary, target, false);
       } finally {
@@ -503,7 +572,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     if (range !== undefined && range.start >= meta.size) {
       throw new BucketReportedError(BucketRangeError, 'The range starts after the end');
     }
-    const body = await this._ready(
+    const file = await this._ready(
       native.files.createReadStream(
         this._objectPathOf(native, this._fileOf(meta)),
         range === undefined
@@ -511,7 +580,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
           : { start: range.start, ...(range.end === undefined ? {} : { end: range.end }) },
       ),
     );
-    return { info: this._infoOf(meta), body };
+    // The bytes fail where the file system stalls, never where the reader is slow.
+    return { info: this._infoOf(meta), body: this.idleRead(file, this._requestMs()) };
   }
 
   protected async statObject(
@@ -526,11 +596,56 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     native: BucketFsNative,
     request: BucketListRequest,
   ): Promise<BucketListResult> {
-    // Only the folder of the prefix is walked: `a/b/c` starts at `a/b`.
+    // Only the folder of the prefix is walked: `a/b/c` starts at `a/b`. The walk is in key order
+    // and stops once the page and one entry more are found, so a page holds in memory only its
+    // own entries and the folders on the way, never every key under the prefix. `bucketPager`
+    // then cuts the page as it does for every driver that holds its keys.
     const slash = request.prefix.lastIndexOf('/');
     const start = slash < 0 ? [] : request.prefix.slice(0, slash).split('/');
+    const { prefix } = request;
+    const after = bucketPager.afterOf(request);
+    // The group whose keys are all on a page already (or on a previous one): never read again.
+    let covered =
+      after !== undefined && bucketPager.groupOf(after, request) === after ? after : undefined;
+    const isSkipped = (token: string, isFolder: boolean): boolean => {
+      if (covered !== undefined && token.startsWith(covered)) {
+        return true;
+      }
+      if (isFolder) {
+        // A folder holds the keys that start with its token: none of the prefix, or all before
+        // the cursor.
+        return (
+          !(token.startsWith(prefix) || prefix.startsWith(token)) ||
+          (after !== undefined && after.slice(0, token.length) > token)
+        );
+      }
+      return !token.startsWith(prefix) || (after !== undefined && token <= after);
+    };
     const items: BucketListItem[] = [];
-    await this._walk(native, start, items);
+    let entries = 0;
+    for await (const key of this._sortedKeys(native, start, isSkipped)) {
+      const meta = await this._readMeta(native, key);
+      if (meta === undefined) {
+        continue;
+      }
+      const group = bucketPager.groupOf(key, request);
+      if (group !== undefined) {
+        covered = group;
+        if (after !== undefined && group <= after) {
+          continue;
+        }
+      }
+      items.push({
+        key: meta.key,
+        size: meta.size,
+        etag: meta.etag,
+        lastModified: new Date(meta.lastModified),
+      });
+      entries += 1;
+      if (entries > request.limit) {
+        break;
+      }
+    }
     return bucketPager.page(items, request);
   }
 
@@ -584,6 +699,13 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       const intent = await this._intentOf(native, key);
       const metaPath = this._metaPathOf(native, key);
       try {
+        if (!this._isLayoutCurrent) {
+          // A move of the old layout under way (`_swapMeta`): what it would put into place goes
+          // first, then what it took out of place, so nothing of it comes back.
+          const { old, fresh } = this._movePathsOf(native, key);
+          await native.files.unlink(fresh);
+          await native.files.unlink(old);
+        }
         if (await native.files.unlink(metaPath)) {
           await this._prune(native, metaPath);
         }
@@ -699,8 +821,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
 
   /**
    * A stream once its file is open (it emits `ready`), within `requestTimeoutMs`, else
-   * `BucketUnavailableError` and the stream is destroyed. The transfer after the open is not
-   * limited, so a large object is never cut.
+   * `BucketTimeoutError` and the stream is destroyed. The transfer after the open fails only where
+   * the file system stalls that long (`idleRead`, `idleWrite`), so a large object is never cut.
    */
   private async _ready<S extends Readable | Writable>(stream: S): Promise<S> {
     const opened = new Promise<S>((resolve, reject) => {
@@ -909,6 +1031,31 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
   }
 
+  /** Waits for a running sweep, at most `requestTimeoutMs` (`0`: as long as it takes). */
+  private async _waitFor(sweeping: Promise<unknown>): Promise<void> {
+    const ms = this._requestMs();
+    if (ms === 0) {
+      await sweeping;
+      return;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const isDone = await Promise.race([
+      sweeping.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(false);
+        }, ms);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!isDone) {
+      log.warn('the sweep of a file system bucket did not stop in time; the bucket closes anyway', {
+        bucket: this.name,
+        waitedMs: ms,
+      });
+    }
+  }
+
   /** Starts a sweep unless one runs; its failure is logged, never thrown. */
   private _sweepInBackground(): void {
     if (!this.isConnected || this._sweeping !== undefined) {
@@ -978,8 +1125,15 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       }
       intents++;
     }
-    const result = { temporaryFiles, intents, dataFiles, hasMore };
-    if (temporaryFiles + intents + dataFiles > 0 || hasMore) {
+    let migratedObjects = 0;
+    if (!hasMore && !this._isClosing) {
+      const step = await this._sweepLayout(native, left, maxAgeMs);
+      dataFiles += step.dataFiles;
+      migratedObjects = step.migratedObjects;
+      hasMore = step.hasMore;
+    }
+    const result = { temporaryFiles, intents, dataFiles, migratedObjects, hasMore };
+    if (temporaryFiles + intents + dataFiles + migratedObjects > 0 || hasMore) {
       log.info('the sweep of a file system bucket removed leftovers', {
         bucket: this.name,
         ...result,
@@ -988,6 +1142,355 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       });
     }
     return result;
+  }
+
+  /**
+   * One step of the pass over the old layout, at most `limit` entries; nothing once the bucket's
+   * marker says the pass is done. Objects of the old layout move to a data file of their own
+   * (`_migrate`); once every metadata file was seen with none left, the data files of the old
+   * layout older than the start of the pass less `maxAgeMs` are deleted (a write of the old code
+   * still under way is younger), then the marker is written. A pass that leaves anything starts
+   * again in a later sweep.
+   */
+  private async _sweepLayout(
+    native: BucketFsNative,
+    limit: number,
+    maxAgeMs: number,
+  ): Promise<FsLayoutStep> {
+    let examined = 0;
+    let migratedObjects = 0;
+    let dataFiles = 0;
+    const step = (): FsLayoutStep => ({
+      migratedObjects,
+      dataFiles,
+      hasMore: !this._isLayoutCurrent && (this._isLayoutRunning || limit <= 0),
+    });
+    if (this._isLayoutCurrent || this._isLayoutRunning || limit <= 0) {
+      return step();
+    }
+    const { files } = native;
+    const marker = files.join(native.metadata, LAYOUT_MARKER);
+    this._isLayoutRunning = true;
+    try {
+      let pass = this._layoutPass;
+      if (pass?.native !== native) {
+        if ((await files.stat(marker)) !== undefined) {
+          this._isLayoutCurrent = true;
+          return step();
+        }
+        pass = {
+          native,
+          startedAt: Date.now(),
+          keys: this._metaKeys(native, []),
+          data: undefined,
+          isClean: !(await this._recoverMoves(native, maxAgeMs)),
+        };
+        this._layoutPass = pass;
+      }
+      while (examined < limit && !this._isClosing) {
+        if (pass.keys !== undefined) {
+          const next = await pass.keys.next();
+          if (next.done === true) {
+            pass.keys = undefined;
+            pass.data = this._dataFiles(native);
+            continue;
+          }
+          examined++;
+          const meta = await this._readMeta(native, next.value);
+          if (meta !== undefined && meta.file === undefined) {
+            if (await this._migrate(native, meta)) {
+              migratedObjects++;
+            } else {
+              pass.isClean = false;
+            }
+          }
+          continue;
+        }
+        const next = await pass.data?.next();
+        if (next === undefined || next.done === true) {
+          if (pass.isClean) {
+            await files.mkdir(native.metadata, true);
+            await files.writeFile(marker, JSON.stringify({ layout: 'hash-uuid' }));
+            this._isLayoutCurrent = true;
+            log.info('nothing of the old layout is left in the bucket', { bucket: this.name });
+          }
+          this._layoutPass = undefined;
+          break;
+        }
+        examined++;
+        if (!next.value.isOld) {
+          continue;
+        }
+        const found = await files.stat(next.value.path);
+        if (found?.isFile !== true) {
+          continue;
+        }
+        if (found.mtime.getTime() >= pass.startedAt - maxAgeMs) {
+          // Maybe a write of the old code still under way: the next pass looks again.
+          pass.isClean = false;
+        } else if (await files.unlink(next.value.path)) {
+          dataFiles++;
+        }
+      }
+      return { ...step(), hasMore: this._layoutPass !== undefined };
+    } catch (e) {
+      // A walk that failed is over; the next sweep starts the pass again.
+      this._layoutPass = undefined;
+      throw e;
+    } finally {
+      this._isLayoutRunning = false;
+    }
+  }
+
+  /**
+   * Moves an object of the old layout (`<h>`) to a data file of its own, like a write of the same
+   * bytes: a copy under an intent, then its metadata with `file`, then the intent settled, which
+   * deletes `<h>`. A write or a delete of the key in the meantime wins (`_swapMeta`): the copy is
+   * dropped.
+   * @returns whether no metadata points to `<h>` any more; `false` when it still does (the move
+   * failed, which is logged, or the old code wrote the key again).
+   */
+  private async _migrate(native: BucketFsNative, meta: FsMeta): Promise<boolean> {
+    const { files } = native;
+    const source = this._objectPathOf(native, meta.hash);
+    if ((await files.stat(source)) === undefined) {
+      // No data to keep: the object was broken before; nothing points to a file that exists.
+      return true;
+    }
+    const file = `${meta.hash}-${randomUUID()}`;
+    const target = this._objectPathOf(native, file);
+    const temporary = files.join(native.temporary, randomUUID());
+    let intent: FsIntent | undefined;
+    try {
+      intent = await this._intentOf(native, meta.key, file);
+      try {
+        await files.copyFile(source, temporary);
+        await files.rename(temporary, target, false);
+      } finally {
+        await files.unlink(temporary).catch(() => undefined);
+      }
+      await this._swapMeta(native, meta, { ...meta, file });
+      await this._settle(native, intent);
+      const now = await this._readMeta(native, meta.key);
+      return now === undefined || now.file !== undefined;
+    } catch (e) {
+      log.warn('an object of the old layout could not move; the next pass tries again', e, {
+        bucket: this.name,
+        key: meta.key,
+      });
+      if (intent !== undefined) {
+        await this._settleAfter(native, intent, e);
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Puts `next` in place of the metadata of an object only while it is still `meta`, so a write or
+   * a delete of the key at the same moment always wins (the file systems have no compare-and-swap):
+   * `next` is put aside as `<h>.new`, which only one move of the key can create; the metadata is
+   * taken out of place as `<h>.old` (one atomic rename) and compared; then `next` goes into place,
+   * or what was taken goes back when it changed before, both with a rename that never replaces, so
+   * a write that came in the meantime stays. A delete in the meantime removes `<h>.new` and
+   * `<h>.old` (`deleteObjects`), so nothing comes back; reads and deletes look at `<h>.old` while
+   * the metadata is away (`_readMeta`). A move that fails while the metadata is away puts it back;
+   * when even that fails, the next pass does (`_recoverMoves`).
+   */
+  private async _swapMeta(native: BucketFsNative, meta: FsMeta, next: FsMeta): Promise<void> {
+    const { files } = native;
+    const target = this._metaPathOf(native, meta.key);
+    const { old, fresh } = this._movePathsOf(native, meta.key);
+    const temporary = files.join(native.temporary, randomUUID());
+    await files.mkdir(this._movesOf(native), true);
+    try {
+      await files.writeFile(temporary, JSON.stringify(next));
+      if ((await this._move(files, temporary, fresh, false)) !== 'moved') {
+        // Another move of the key is under way, or one left by a crash: a later pass looks again.
+        return;
+      }
+    } finally {
+      await files.unlink(temporary).catch(() => undefined);
+    }
+    let isAway = false;
+    try {
+      // `<h>.new` is this move's alone, so no other `<h>.old` of the key is in use.
+      if ((await this._move(files, target, old, true)) !== 'moved') {
+        return;
+      }
+      isAway = true;
+      const taken = await this._readMetaAt(native, old, meta.key);
+      const isSame =
+        taken !== undefined &&
+        taken.file === undefined &&
+        taken.etag === meta.etag &&
+        taken.lastModified === meta.lastModified;
+      // `exists`: a write came in, it stays; `missing`: a delete came in, nothing comes back.
+      await this._move(files, isSame ? fresh : old, target, false);
+      isAway = false;
+    } finally {
+      if (isAway) {
+        const back = await this._move(files, old, target, false).catch((e: unknown) => {
+          log.warn('moved metadata could not go back; the next pass puts it back', e, {
+            bucket: this.name,
+            key: meta.key,
+          });
+          return 'failed';
+        });
+        isAway = back === 'failed';
+      }
+      await files.unlink(fresh).catch(() => undefined);
+      if (!isAway) {
+        await files.unlink(old).catch(() => undefined);
+      }
+    }
+  }
+
+  /**
+   * Renames a file, telling a target that exists and a source that is gone apart from a failure.
+   * A folder of the target removed in the meantime (a delete prunes empty folders) is created
+   * again once.
+   */
+  private async _move(
+    files: BucketFsFiles,
+    from: string,
+    to: string,
+    canOverwrite: boolean,
+    isRetry = false,
+  ): Promise<'moved' | 'exists' | 'missing'> {
+    try {
+      await files.rename(from, to, canOverwrite);
+      return 'moved';
+    } catch (e) {
+      if (files.errorClassOf(e) === BucketConflictError) {
+        return 'exists';
+      }
+      if ((await files.stat(from)) === undefined) {
+        return 'missing';
+      }
+      if (isRetry || (await files.stat(files.dirname(to))) !== undefined) {
+        throw e;
+      }
+      await files.mkdir(files.dirname(to), true);
+      return this._move(files, from, to, canOverwrite, true);
+    }
+  }
+
+  /**
+   * Settles what moves of the old layout left behind (`_swapMeta`): metadata left out of place
+   * goes back unless the key was written since; moved metadata that never went into place goes
+   * once older than `maxAgeMs` (a move under way is younger).
+   * @returns whether metadata stays out of place (it could not go back).
+   */
+  private async _recoverMoves(native: BucketFsNative, maxAgeMs: number): Promise<boolean> {
+    const { files } = native;
+    const folder = this._movesOf(native);
+    let isLeft = false;
+    for (const entry of (await files.readdir(folder)) ?? []) {
+      const path = files.join(folder, entry.name);
+      if (!entry.isFile) {
+        continue;
+      }
+      if (entry.name.endsWith(MOVE_NEW)) {
+        const found = await files.stat(path);
+        if (found !== undefined && Date.now() - found.mtime.getTime() >= maxAgeMs) {
+          await files.unlink(path);
+        }
+        continue;
+      }
+      if (!entry.name.endsWith(MOVE_OLD)) {
+        continue;
+      }
+      let key: unknown;
+      try {
+        ({ key } = JSON.parse((await files.readFile(path)) ?? '') as { key?: unknown });
+      } catch {
+        key = undefined;
+      }
+      const meta = typeof key === 'string' ? await this._readMetaAt(native, path, key) : undefined;
+      if (meta === undefined || `${meta.hash}${MOVE_OLD}` !== entry.name) {
+        // Not metadata of the bucket (cut by a crash): nothing to put back.
+        await files.unlink(path);
+        continue;
+      }
+      try {
+        if (
+          (await this._move(files, path, this._metaPathOf(native, meta.key), false)) === 'moved'
+        ) {
+          log.info('metadata left out of place by a move went back', {
+            bucket: this.name,
+            key: meta.key,
+          });
+        } else {
+          await files.unlink(path);
+        }
+      } catch (e) {
+        log.warn('metadata left out of place by a move could not go back', e, {
+          bucket: this.name,
+          key: meta.key,
+        });
+        isLeft = true;
+      }
+    }
+    return isLeft;
+  }
+
+  /** The folder of the moves of the bucket: `<root>/.leyyo-moves/<bucket>`. */
+  private _movesOf(native: BucketFsNative): string {
+    return native.files.join(native.root, MOVES, this.bucketName);
+  }
+
+  /** The files of a move of a key's metadata: `<h>.old` and `<h>.new`. */
+  private _movePathsOf(native: BucketFsNative, key: string): { old: string; fresh: string } {
+    const folder = this._movesOf(native);
+    const hash = this._hashOf(key);
+    return {
+      old: native.files.join(folder, `${hash}${MOVE_OLD}`),
+      fresh: native.files.join(folder, `${hash}${MOVE_NEW}`),
+    };
+  }
+
+  /**
+   * The keys of the metadata files under a folder of the metadata tree, recursively.
+   * @yields {string} a key, its segments joined with `/`.
+   */
+  private async *_metaKeys(
+    native: BucketFsNative,
+    segments: readonly string[],
+  ): AsyncGenerator<string> {
+    const entries = (await native.files.readdir(this._metaFolderOf(native, segments))) ?? [];
+    for (const entry of entries) {
+      if (entry.isDirectory) {
+        const name = ESCAPED_FOLDER.test(entry.name) ? entry.name.slice(0, -1) : entry.name;
+        yield* this._metaKeys(native, [...segments, name]);
+      } else if (entry.isFile && entry.name.endsWith(META_SUFFIX)) {
+        yield [...segments, entry.name.slice(0, -META_SUFFIX.length)].join('/');
+      }
+    }
+  }
+
+  /**
+   * The files of the data tree (`<bucket>/<h[0..3]>/<h[3..6]>/`).
+   * @yields {FsDataFile} a file with its path and whether it is of the old layout.
+   */
+  private async *_dataFiles(native: BucketFsNative): AsyncGenerator<FsDataFile> {
+    const { files } = native;
+    for (const first of (await files.readdir(native.objects)) ?? []) {
+      if (!first.isDirectory || !DATA_FOLDER.test(first.name)) {
+        continue;
+      }
+      const outer = files.join(native.objects, first.name);
+      for (const second of (await files.readdir(outer)) ?? []) {
+        if (!second.isDirectory || !DATA_FOLDER.test(second.name)) {
+          continue;
+        }
+        const inner = files.join(outer, second.name);
+        for (const entry of (await files.readdir(inner)) ?? []) {
+          if (entry.isFile) {
+            yield { path: files.join(inner, entry.name), isOld: OLD_DATA_FILE.test(entry.name) };
+          }
+        }
+      }
+    }
   }
 
   /** An intent read from its file, or `undefined` when it is not one (cut by a crash). */
@@ -1041,28 +1544,39 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     };
   }
 
-  /** Collects the objects under a folder of the metadata tree, recursively, with full keys. */
-  private async _walk(
+  /**
+   * The keys of the metadata files under a folder of the metadata tree, recursively, in key order
+   * (the order of `bucketPager`), read one folder at a time. A folder is ordered by the token of
+   * each entry, its key or the key of its folder with `/`: every key under a folder starts with
+   * that token and no other entry falls between them. `isSkipped` (asked again for every entry)
+   * leaves out a key or a whole folder.
+   * @yields {string} a key, its segments joined with `/`.
+   */
+  private async *_sortedKeys(
     native: BucketFsNative,
     segments: readonly string[],
-    items: BucketListItem[],
-  ): Promise<void> {
-    const entries = (await native.files.readdir(this._metaFolderOf(native, segments))) ?? [];
-    for (const entry of entries) {
-      if (entry.isDirectory) {
-        const name = ESCAPED_FOLDER.test(entry.name) ? entry.name.slice(0, -1) : entry.name;
-        await this._walk(native, [...segments, name], items);
-      } else if (entry.isFile && entry.name.endsWith(META_SUFFIX)) {
-        const name = entry.name.slice(0, -META_SUFFIX.length);
-        const meta = await this._readMeta(native, [...segments, name].join('/'));
-        if (meta !== undefined) {
-          items.push({
-            key: meta.key,
-            size: meta.size,
-            etag: meta.etag,
-            lastModified: new Date(meta.lastModified),
-          });
+    isSkipped: (token: string, isFolder: boolean) => boolean,
+  ): AsyncGenerator<string> {
+    const base = segments.length === 0 ? '' : `${segments.join('/')}/`;
+    const entries = ((await native.files.readdir(this._metaFolderOf(native, segments))) ?? [])
+      .flatMap((entry): { token: string; folder?: string }[] => {
+        if (entry.isDirectory) {
+          const name = ESCAPED_FOLDER.test(entry.name) ? entry.name.slice(0, -1) : entry.name;
+          return [{ token: `${base}${name}/`, folder: name }];
         }
+        return entry.isFile && entry.name.endsWith(META_SUFFIX)
+          ? [{ token: `${base}${entry.name.slice(0, -META_SUFFIX.length)}` }]
+          : [];
+      })
+      .sort((a, b) => (a.token < b.token ? -1 : a.token > b.token ? 1 : 0));
+    for (const entry of entries) {
+      if (isSkipped(entry.token, entry.folder !== undefined)) {
+        continue;
+      }
+      if (entry.folder === undefined) {
+        yield entry.token;
+      } else {
+        yield* this._sortedKeys(native, [...segments, entry.folder], isSkipped);
       }
     }
   }
@@ -1078,6 +1592,14 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   ): Promise<void> {
     const { files } = native;
     const target = this._metaPathOf(native, meta.key);
+    if (
+      !canOverwrite &&
+      !this._isLayoutCurrent &&
+      (await files.stat(this._movePathsOf(native, meta.key).old)) !== undefined
+    ) {
+      // The object is out of place for a moment while it moves (`_swapMeta`): it exists.
+      throw new BucketReportedError(BucketConflictError, 'The key is an object');
+    }
     const temporary = files.join(native.temporary, randomUUID());
     try {
       await files.mkdir(files.dirname(target), true);
@@ -1088,9 +1610,28 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
   }
 
-  /** The metadata of a key, or `undefined` when it is not an object. */
+  /**
+   * The metadata of a key, or `undefined` when it is not an object. Until the old layout is gone,
+   * metadata a move took out of place for a moment (`_swapMeta`) is found too.
+   */
   private async _readMeta(native: BucketFsNative, key: string): Promise<FsMeta | undefined> {
-    const text = await native.files.readFile(this._metaPathOf(native, key));
+    const path = this._metaPathOf(native, key);
+    const meta = await this._readMetaAt(native, path, key);
+    if (meta !== undefined || this._isLayoutCurrent) {
+      return meta;
+    }
+    // Out of place, or already back (or replaced) once the move ended.
+    const away = await this._readMetaAt(native, this._movePathsOf(native, key).old, key);
+    return away ?? (await this._readMetaAt(native, path, key));
+  }
+
+  /** The metadata of a key in a file, or `undefined` when it is missing or not of the key. */
+  private async _readMetaAt(
+    native: BucketFsNative,
+    path: string,
+    key: string,
+  ): Promise<FsMeta | undefined> {
+    const text = await native.files.readFile(path);
     if (text === undefined) {
       return undefined;
     }

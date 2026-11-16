@@ -1,10 +1,11 @@
-import { PassThrough, Readable } from 'node:stream';
+import { PassThrough, pipeline, Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
   connections,
   DeveloperError,
   logger,
+  networkErrors,
   sourceHookTool,
   sourceSettings,
   type ErrorParams,
@@ -20,7 +21,7 @@ import { BucketStorageError } from './bucket-storage.error.ts';
 import { BucketTimeoutError } from './bucket-timeout.error.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
 import { bucketHooks, type BucketHook } from './hooks.ts';
-import { IdleGuard } from './idle-guard.ts';
+import { IdleGuard, UnreadGuard } from './idle-guard.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
 import type { BucketAuthenticationError } from './bucket-authentication.error.ts';
 import type { BucketNotFoundError } from './bucket-not-found.error.ts';
@@ -40,17 +41,6 @@ export type BucketErrorClass =
   | typeof BucketInputError
   | typeof BucketObjectTooLargeError
   | typeof BucketStorageError;
-
-/** Error codes of Node.js sockets that could not connect or broke. */
-const NETWORK_CODES: ReadonlySet<string> = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-  'EAI_AGAIN',
-]);
 
 /** What `put` writes: text (UTF-8), bytes or a Node.js stream. */
 export type BucketBody = string | Uint8Array | Readable;
@@ -273,6 +263,13 @@ export interface BucketOptions {
    * seconds for the file system and SFTP drivers); `0` turns the limit off.
    */
   readonly requestTimeoutMs?: number | undefined;
+  /**
+   * How long the body of `get` may go unread (no bytes taken by its reader) before it fails with
+   * `BucketTimeoutError` and gives back what holds it open (a connection, a file, a cursor):
+   * 60 seconds by default; `0` turns it off. A reader that keeps taking bytes, however slowly, is
+   * never cut.
+   */
+  readonly downloadIdleTimeoutMs?: number | undefined;
 }
 
 /**
@@ -343,6 +340,10 @@ const DEFAULT_LINK_SECONDS = 3600;
  * a stalled storage, never a slow but working one.
  */
 const DEFAULT_REQUEST_MS = 300_000;
+/** How long a download may go unread without `downloadIdleTimeoutMs`. */
+const DEFAULT_DOWNLOAD_IDLE_MS = 60_000;
+/** The longest time a Node.js timer keeps; a longer one would fire at once. */
+const MAX_TIMER_MS = 2_147_483_647;
 const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_READ_BYTES = 64 * 1024 * 1024;
 
@@ -943,9 +944,12 @@ export abstract class BucketBase<
       : undefined;
   }
 
-  /** Whether `code` is an error code of a Node.js socket that could not connect or broke. */
+  /**
+   * Whether `code` is an error code of a Node.js socket that could not connect or broke: one of
+   * `networkErrors.codes` of `@leyyo/core`, the one table of leyyo.
+   */
   protected isNetworkCode(code: unknown): boolean {
-    return typeof code === 'string' && NETWORK_CODES.has(code);
+    return typeof code === 'string' && networkErrors.codes.has(code);
   }
 
   /**
@@ -1015,10 +1019,15 @@ export abstract class BucketBase<
       // Still uploading, the error stops the pipeline of the driver and the storage's stream.
       guard.destroy(e);
     });
-    body.on('error', (e: unknown) => {
-      guard.destroy(this._streamError(e));
+    // A pipeline, not a pipe: a body that failed before (a file that does not exist, read only
+    // after the driver's own awaits) fails the guard at once instead of leaving it waiting.
+    // Node gives `undefined`, not the `null` of its types, when the body ended well.
+    pipeline(body, guard, (e: unknown) => {
+      if (e !== undefined && e !== null) {
+        guard.destroy(this._streamError(e));
+      }
     });
-    const work = write(body.pipe(guard));
+    const work = write(guard);
     // The work of a stalled storage may settle later; its error then has nobody to go to.
     work.catch(() => undefined);
     try {
@@ -1097,9 +1106,14 @@ export abstract class BucketBase<
     return info === undefined ? undefined : { ...info, key };
   }
 
-  /** The stream of a body whose errors are the error classes of the package. */
+  /**
+   * The stream of a body whose errors are the error classes of the package. A body whose reader
+   * takes no bytes for `downloadIdleTimeoutMs` while bytes wait for it fails with
+   * `BucketTimeoutError`, which destroys the source and gives back what holds it open.
+   */
   private _bodyOf(source: Readable, key: string): Readable {
-    const body = new PassThrough();
+    const ms = this.resolved().downloadIdleTimeoutMs ?? DEFAULT_DOWNLOAD_IDLE_MS;
+    const body = ms > 0 ? new UnreadGuard(ms, () => this._unreadError(ms, key)) : new PassThrough();
     source.on('error', (e: unknown) => {
       body.destroy(this.mapError(e, 'get', key));
     });
@@ -1108,6 +1122,18 @@ export abstract class BucketBase<
     });
     source.pipe(body);
     return body;
+  }
+
+  /** The failure of a download its reader left unread. */
+  private _unreadError(ms: number, key: string): BaseError {
+    return this.mapError(
+      new BucketReportedError(
+        BucketTimeoutError,
+        `The download was not read for more than ${String(ms)} ms`,
+      ),
+      'get',
+      key,
+    );
   }
 
   /** An error of a stream as it is, for `mapError` later; a thrown value that is no error, wrapped. */
@@ -1319,23 +1345,30 @@ export abstract class BucketBase<
    * @throws {DeveloperError} `leyyo.bucket.invalid-options`.
    */
   private _checkOptions(options: O): void {
-    const { name, linkTtlSeconds, requestTimeoutMs } = options;
+    const { name, linkTtlSeconds, requestTimeoutMs, downloadIdleTimeoutMs } = options;
     const wrong =
       name !== undefined && (typeof name !== 'string' || name === '')
         ? 'name'
         : linkTtlSeconds !== undefined && !this._isLinkTime(linkTtlSeconds)
           ? 'linkTtlSeconds'
-          : requestTimeoutMs !== undefined && !(requestTimeoutMs >= 0)
+          : requestTimeoutMs !== undefined && !this._isTimerTime(requestTimeoutMs)
             ? 'requestTimeoutMs'
-            : undefined;
+            : downloadIdleTimeoutMs !== undefined && !this._isTimerTime(downloadIdleTimeoutMs)
+              ? 'downloadIdleTimeoutMs'
+              : undefined;
     if (wrong !== undefined) {
       throw new DeveloperError('leyyo.bucket.invalid-options', 'An option of the bucket is wrong', {
         bucket: this.name,
         option: wrong,
-        hint: 'name is the bucket of the storage, linkTtlSeconds the lifetime of a signed link and requestTimeoutMs the limit of a call (0 for none); each has a range the drivers rely on.',
-        fix: `Correct ${wrong} of the "${this.name}" bucket: name a non-empty text, linkTtlSeconds a whole number of seconds from 1 to 604800 (7 days; 3600 by default), requestTimeoutMs a number of 0 (no limit) or more; or leave the optional ones out.`,
+        hint: 'name is the bucket of the storage, linkTtlSeconds the lifetime of a signed link, requestTimeoutMs the limit of a call and downloadIdleTimeoutMs how long a download may go unread (0 for none); each has a range the drivers rely on, and a timer longer than 2147483647 ms would fire at once.',
+        fix: `Correct ${wrong} of the "${this.name}" bucket: name a non-empty text, linkTtlSeconds a whole number of seconds from 1 to 604800 (7 days; 3600 by default), requestTimeoutMs and downloadIdleTimeoutMs whole numbers of milliseconds from 0 (no limit) to 2147483647; or leave the optional ones out.`,
       });
     }
+  }
+
+  /** Whether a time in milliseconds fits a timer: a whole number from 0 to 2147483647. */
+  private _isTimerTime(ms: number): boolean {
+    return Number.isSafeInteger(ms) && ms >= 0 && ms <= MAX_TIMER_MS;
   }
 
   /**

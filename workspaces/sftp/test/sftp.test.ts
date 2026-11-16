@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
@@ -19,13 +20,14 @@ import {
   BucketConflictError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
+  BucketReportedError,
   buckets,
   BucketStorageError,
   BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite, type BucketSuiteFetch } from '@leyyo/bucket/testing';
-import { BucketFs } from '@leyyo/bucket-fs';
+import { BucketFs, type BucketFsFiles } from '@leyyo/bucket-fs';
 import { legacies } from '@leyyo/legacy';
 import { LEGACY_SFTP_CONFIG, LegacySftp, type LegacySftpOptions } from '@leyyo/legacy-sftp';
 import {
@@ -294,6 +296,47 @@ describe('[5.1] root', () => {
     } finally {
       server.hang(false);
     }
+    await bucket.delete('a.txt');
+    await bucket.close();
+  });
+
+  test('[5.1.10] a file that does not open in time and a copy that stalls fail with BucketTimeoutError', async () => {
+    const bucket = BucketSftp.create('stalling-copy')
+      .configure({
+        ...serverOf(),
+        name: 'stalling-copy',
+        shouldCreate: true,
+        requestTimeoutMs: 100,
+      })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'abc');
+    // The files of the bucket, with a read that opens, sends a byte and then nothing more.
+    const files = (bucket as unknown as { _sftpFiles: BucketFsFiles })._sftpFiles;
+    const kindOf = (e: unknown): unknown =>
+      e instanceof BucketReportedError ? e.kind : (e as Error | undefined)?.name;
+    server.hang(true);
+    try {
+      const opening = files.createReadStream(`${ROOT}/a-missing-file`);
+      const error = await new Promise<unknown>((resolve) => opening.once('error', resolve));
+      assert.equal(kindOf(error), BucketTimeoutError);
+    } finally {
+      server.hang(false);
+    }
+    const stalled = Object.assign(Object.create(files) as BucketFsFiles, {
+      createReadStream: (): Readable => {
+        const stream = new Readable({ read: () => undefined });
+        stream.push(Buffer.from('x'));
+        return stream;
+      },
+    });
+    const startedAt = Date.now();
+    const copy = await testTool.rejectionOf(
+      stalled.copyFile(`${ROOT}/a-file`, `${ROOT}/.leyyo-tmp/stalled-copy`),
+    );
+    assert.equal(kindOf(copy), BucketTimeoutError);
+    assert.ok(Date.now() - startedAt < 2000);
+    await rm(join(server.folder, ROOT, '.leyyo-tmp', 'stalled-copy'), { force: true });
     await bucket.delete('a.txt');
     await bucket.close();
   });
@@ -689,8 +732,12 @@ describe('[5.8] sweep', () => {
       .configure({ ...serverOf(), name: 'sweep', shouldCreate: true, sweep: { intervalMs: 0 } })
       .attach();
     await bucket.connect();
-    // The sweep of connect runs in the background.
-    for (let index = 0; index < 50 && (await readdir(temporary)).length > 1; index++) {
+    // The sweep of connect runs in the background; it ends with the pass over the old layout.
+    const marker = join(server.folder, ROOT, '.leyyo-meta', 'sweep', '.leyyo-layout');
+    const isSwept = async (): Promise<boolean> =>
+      (await readdir(temporary)).length === 1 &&
+      (await stat(marker).catch(() => undefined)) !== undefined;
+    for (let index = 0; index < 50 && !(await isSwept()); index++) {
       await testTool.settle(20);
     }
     testMatch.same(await readdir(temporary), ['fresh-upload']);
@@ -698,6 +745,7 @@ describe('[5.8] sweep', () => {
       temporaryFiles: 0,
       intents: 0,
       dataFiles: 0,
+      migratedObjects: 0,
       hasMore: false,
     });
     await bucket.close();

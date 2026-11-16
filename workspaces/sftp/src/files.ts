@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
-import { Readable, Writable } from 'node:stream';
+import { Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { BaseError, DeveloperError } from '@leyyo/core';
+import { BaseError, DeveloperError, networkErrors } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -42,19 +42,6 @@ const UNAVAILABLE_LEVELS: ReadonlySet<string> = new Set([
   'client-timeout',
   'client-dns',
   'protocol',
-]);
-
-/** Codes of Node's sockets for a server that cannot be reached. */
-const NET_CODES: ReadonlySet<string> = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ECONNABORTED',
-  'ETIMEDOUT',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-  'ENOTFOUND',
-  'EAI_AGAIN',
-  'EPIPE',
 ]);
 
 /** Messages of ssh2 for a connection or a channel that is gone. */
@@ -220,7 +207,7 @@ export class BucketSftpFiles implements BucketFsFiles {
     }
     if (
       (typeof level === 'string' && UNAVAILABLE_LEVELS.has(level)) ||
-      (typeof code === 'string' && NET_CODES.has(code)) ||
+      (typeof code === 'string' && networkErrors.codes.has(code)) ||
       GONE.test(e.message)
     ) {
       return BucketUnavailableError;
@@ -358,9 +345,38 @@ export class BucketSftpFiles implements BucketFsFiles {
     }
   }
 
-  /** Copies a file into a new path, read and written through the connection. */
+  /**
+   * Copies a file into a new path, read and written through the connection. Both ends are the
+   * server, so a copy during which it sends or takes nothing for `requestTimeoutMs` (when given)
+   * fails with `BucketTimeoutError`; a long copy that keeps moving is never cut.
+   */
   async copyFile(from: string, to: string): Promise<void> {
-    await pipeline(this.createReadStream(from), this.createWriteStream(to));
+    const source = this.createReadStream(from);
+    const target = this.createWriteStream(to);
+    const ms = this._timeoutMs;
+    if (ms === undefined) {
+      await pipeline(source, target);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const e = new BucketReportedError(
+        BucketTimeoutError,
+        `The copy stalled for more than ${String(ms)} ms`,
+      );
+      source.destroy(e);
+      target.destroy(e);
+    }, ms);
+    const watch = new Transform({
+      transform(chunk: Buffer, _encoding, done): void {
+        timer.refresh();
+        done(null, chunk);
+      },
+    });
+    try {
+      await pipeline(source, watch, target);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Deletes a file; `false` when it did not exist. */
@@ -501,11 +517,9 @@ export class BucketSftpFiles implements BucketFsFiles {
     let timer: NodeJS.Timeout | undefined;
     const expired = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
+        // A slow open is a timeout of that call, never a server that is gone (dsr.10.2).
         reject(
-          new BucketReportedError(
-            BucketUnavailableError,
-            `Opening took more than ${String(ms)} ms`,
-          ),
+          new BucketReportedError(BucketTimeoutError, `Opening took more than ${String(ms)} ms`),
         );
         void opening.then(
           (late) => late.destroy(),

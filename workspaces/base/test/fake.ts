@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import type { HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
@@ -7,7 +8,9 @@ import {
   BucketUnavailableError,
   type BucketErrorClass,
   BucketSetup,
+  type BucketObject,
   type BucketOptions,
+  type BucketRange,
   type BucketSettings,
   type BucketWrite,
   type BucketHook,
@@ -56,6 +59,8 @@ export class FakeBucket extends BucketMemory {
   shuts = 0;
   /** When set, `shut` fails with it. */
   failClose: Error | undefined;
+  /** When set, the next read gives it as the body, with the info of the stored object. */
+  nextBody: Readable | undefined;
 
   static override create(name?: string): BucketSetup<FakeBucket, BucketOptions> {
     return new BucketSetup<FakeBucket, BucketOptions>(
@@ -96,6 +101,21 @@ export class FakeBucket extends BucketMemory {
     const failure = this.failWrite;
     this.failWrite = undefined;
     return failure === undefined ? super.writeObject(native, key, write) : Promise.reject(failure);
+  }
+
+  protected override async readObject(
+    native: MemoryObjects,
+    key: string,
+    range?: BucketRange,
+  ): Promise<BucketObject> {
+    const object = await super.readObject(native, key, range);
+    const body = this.nextBody;
+    this.nextBody = undefined;
+    if (body === undefined) {
+      return object;
+    }
+    object.body.destroy();
+    return { info: object.info, body };
   }
 
   protected override errorClassOf(e: unknown): BucketErrorClass | undefined {

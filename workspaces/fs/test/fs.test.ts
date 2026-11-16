@@ -425,6 +425,48 @@ describe('[2.5] request time', () => {
     await bucket.delete('slow.txt');
     await bucket.close();
   });
+
+  test('[2.5.3] a transfer the file system stalls after the open fails with BucketTimeoutError', async () => {
+    let isStalled = false;
+    const stalling = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      // Opens, gives a byte, then nothing more.
+      createReadStream: (path: string, range?: { start: number; end?: number }) => {
+        if (!isStalled) {
+          return bucketFsLocalFiles.createReadStream(path, range);
+        }
+        const stream = new Readable({ read: () => undefined });
+        setImmediate(() => {
+          stream.emit('ready');
+          stream.push(Buffer.from('x'));
+        });
+        return stream;
+      },
+      // Opens, then takes no byte.
+      createWriteStream: (path: string) => {
+        if (!isStalled) {
+          return bucketFsLocalFiles.createWriteStream(path);
+        }
+        const stream = new Writable({ highWaterMark: 1, write: () => undefined });
+        setImmediate(() => stream.emit('ready'));
+        return stream;
+      },
+    });
+    const bucket = FilesFs.over('stalled-transfers', stalling)
+      .configure({ name: 'stalled', root, shouldCreate: true, requestTimeoutMs: 100 })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'abc');
+    isStalled = true;
+    assert.ok((await testTool.rejectionOf(bucket.read('a.txt'))) instanceof BucketTimeoutError);
+    const body = Readable.from(Array.from({ length: 8 }, () => Buffer.alloc(65_536)));
+    assert.ok(
+      (await testTool.rejectionOf(bucket.put('b.bin', body))) instanceof BucketTimeoutError,
+    );
+    isStalled = false;
+    assert.equal(await bucket.exists('b.bin'), false);
+    await bucket.delete('a.txt');
+    await bucket.close();
+  });
 });
 
 describe('[2.6] sealed fields', () => {
@@ -522,6 +564,7 @@ describe('[2.8] sweep', () => {
       temporaryFiles: 1,
       intents: 0,
       dataFiles: 0,
+      migratedObjects: 0,
       hasMore: false,
     });
     await bucket.close();
@@ -542,7 +585,13 @@ describe('[2.8] sweep', () => {
   });
 
   test('[2.8.4] a wrong sweep option stops the start', async () => {
-    for (const sweep of [{ maxAgeMs: 0 }, { intervalMs: -1 }, { limit: 0 }, { limit: 1.5 }]) {
+    for (const sweep of [
+      { maxAgeMs: 0 },
+      { intervalMs: -1 },
+      { intervalMs: 2_147_483_648 },
+      { limit: 0 },
+      { limit: 1.5 },
+    ]) {
       const bucket = BucketFs.create('sweep-wrong')
         .configure({ name: 'files', root, shouldCreate: true, sweep })
         .attach();
@@ -567,6 +616,52 @@ describe('[2.8] sweep', () => {
     });
     const sealed = registry.decoratorsOf(BucketFsSweepConfig, { def: registry.get(Sealed) });
     testMatch.same(sealed, []);
+  });
+
+  test('[2.8.6] close waits for a sweep held by a file system that does not answer at most requestTimeoutMs', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    const hash = createHash('sha1').update('a.txt').digest('hex');
+    await mkdir(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6)), { recursive: true });
+    await writeFile(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6), hash), 'old');
+    await mkdir(join(own, '.leyyo-meta', 'files'), { recursive: true });
+    await writeFile(
+      join(own, '.leyyo-meta', 'files', 'a.txt.json'),
+      JSON.stringify({
+        key: 'a.txt',
+        hash,
+        size: 3,
+        lastModified: new Date().toISOString(),
+        etag: 'e',
+        contentType: 'text/plain',
+        metadata: {},
+      }),
+    );
+    let copies = 0;
+    // The copy of the move of the old layout never ends (a hung mount); it is not limited.
+    const hanging = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      copyFile: () => {
+        copies++;
+        return new Promise<void>(() => undefined);
+      },
+    });
+    const bucket = FilesFs.over('sweep-hung', hanging)
+      .configure({
+        name: 'files',
+        root: own,
+        shouldCreate: true,
+        requestTimeoutMs: 100,
+        sweep: { intervalMs: 0 },
+      })
+      .attach();
+    await bucket.connect();
+    for (let index = 0; index < 50 && copies === 0; index++) {
+      await testTool.settle(10);
+    }
+    assert.equal(copies, 1);
+    const startedAt = Date.now();
+    await bucket.close();
+    assert.ok(Date.now() - startedAt < 1000);
+    assert.equal(bucket.isConnected, false);
   });
 });
 
@@ -733,6 +828,331 @@ describe('[2.9] metadata and data', () => {
     assert.ok(!(await dataFilesOf('legacy', 'a.txt')).includes(hash));
     await bucket.delete('a.txt');
     testMatch.same(await dataFilesOf('legacy', 'a.txt'), []);
+    await bucket.close();
+  });
+
+  test('[2.9.7] the sweep moves objects of the old layout to their own data file and deletes old data files no metadata points to', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    const hashOf = (key: string): string => createHash('sha1').update(key).digest('hex');
+    const pathOf = (hash: string): string =>
+      join(own, 'files', hash.slice(0, 3), hash.slice(3, 6), hash);
+    // An object of the old layout, and the data of a key whose metadata never came (old, so it goes).
+    const live = hashOf('a.txt');
+    const orphan = hashOf('gone.txt');
+    for (const hash of [live, orphan]) {
+      await mkdir(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6)), { recursive: true });
+    }
+    await writeFile(pathOf(live), 'old');
+    await writeFile(pathOf(orphan), 'lost');
+    await age(pathOf(orphan));
+    await mkdir(join(own, '.leyyo-meta', 'files'), { recursive: true });
+    await writeFile(
+      join(own, '.leyyo-meta', 'files', 'a.txt.json'),
+      JSON.stringify({
+        key: 'a.txt',
+        hash: live,
+        size: 3,
+        lastModified: new Date().toISOString(),
+        etag: 'e',
+        contentType: 'text/plain',
+        metadata: {},
+      }),
+    );
+    const bucket = BucketFs.create('old-layout')
+      .configure({ name: 'files', root: own, shouldCreate: true, sweep: { intervalMs: 0 } })
+      .attach();
+    await bucket.connect();
+    const marker = join(own, '.leyyo-meta', 'files', '.leyyo-layout');
+    // The sweep of connect runs in the background.
+    await until(async () => (await stat(marker).catch(() => undefined)) !== undefined);
+    const meta = JSON.parse(
+      await readFile(join(own, '.leyyo-meta', 'files', 'a.txt.json'), 'utf8'),
+    ) as { file?: string; etag: string };
+    assert.ok(meta.file?.startsWith(`${live}-`));
+    assert.equal(meta.etag, 'e');
+    testMatch.same(await readdir(join(own, 'files', live.slice(0, 3), live.slice(3, 6))), [
+      meta.file,
+    ]);
+    testMatch.same(await readdir(join(own, 'files', orphan.slice(0, 3), orphan.slice(3, 6))), []);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
+    testMatch.same(await readdir(join(own, '.leyyo-intents', 'files')), []);
+    // Done once: the marker stops the pass.
+    testMatch.like(await bucket.sweep(), { migratedObjects: 0, dataFiles: 0, hasMore: false });
+    await bucket.close();
+  });
+
+  test('[2.9.8] the pass over the old layout goes limit entries a sweep and keeps a young old data file for a later pass', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    const hashOf = (key: string): string => createHash('sha1').update(key).digest('hex');
+    const pathOf = (hash: string): string =>
+      join(own, 'files', hash.slice(0, 3), hash.slice(3, 6), hash);
+    await mkdir(join(own, '.leyyo-meta', 'files'), { recursive: true });
+    for (const key of ['a.txt', 'b.txt']) {
+      const hash = hashOf(key);
+      await mkdir(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6)), { recursive: true });
+      await writeFile(pathOf(hash), key);
+      await writeFile(
+        join(own, '.leyyo-meta', 'files', `${key}.json`),
+        JSON.stringify({
+          key,
+          hash,
+          size: key.length,
+          lastModified: new Date().toISOString(),
+          etag: key,
+          contentType: 'text/plain',
+          metadata: {},
+        }),
+      );
+    }
+    // Young: maybe a write of the old code still under way, so it stays.
+    const young = hashOf('young.txt');
+    await mkdir(join(own, 'files', young.slice(0, 3), young.slice(3, 6)), { recursive: true });
+    await writeFile(pathOf(young), 'under way');
+    const bucket = BucketFs.create('old-layout-steps')
+      .configure({
+        name: 'files',
+        root: own,
+        shouldCreate: true,
+        sweep: { intervalMs: 0, limit: 1 },
+      })
+      .attach();
+    await bucket.connect();
+    // Every sweep looks at one entry at most: one object moved or one data file deleted.
+    const sweepAll = async (): Promise<void> => {
+      for (let index = 0; index < 50; index++) {
+        const result = await bucket.sweep();
+        assert.ok(result.migratedObjects + result.dataFiles <= 1);
+        if (!result.hasMore) {
+          return;
+        }
+        await testTool.settle(5);
+      }
+    };
+    await sweepAll();
+    for (const key of ['a.txt', 'b.txt']) {
+      assert.equal(new TextDecoder().decode(await bucket.read(key)), key);
+      assert.ok(
+        !(
+          await readdir(join(own, 'files', hashOf(key).slice(0, 3), hashOf(key).slice(3, 6)))
+        ).includes(hashOf(key)),
+      );
+    }
+    assert.equal(await readFile(pathOf(young), 'utf8'), 'under way');
+    const marker = join(own, '.leyyo-meta', 'files', '.leyyo-layout');
+    assert.equal(await stat(marker).catch(() => undefined), undefined);
+    // Once old enough, the next pass deletes it and the marker ends the passes.
+    await age(pathOf(young));
+    await sweepAll();
+    assert.equal(await stat(pathOf(young)).catch(() => undefined), undefined);
+    assert.notEqual(await stat(marker).catch(() => undefined), undefined);
+    await bucket.close();
+  });
+
+  test('[2.9.9] a write or a delete that lands while the sweep moves an object of the old layout wins', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    const hashOf = (key: string): string => createHash('sha1').update(key).digest('hex');
+    const metaOf = (key: string): string => join(own, '.leyyo-meta', 'files', `${key}.json`);
+    await mkdir(join(own, '.leyyo-meta', 'files'), { recursive: true });
+    for (const key of ['a.txt', 'b.txt', 'c.txt']) {
+      const hash = hashOf(key);
+      await mkdir(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6)), { recursive: true });
+      await writeFile(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6), hash), 'old');
+      await writeFile(
+        metaOf(key),
+        JSON.stringify({
+          key,
+          hash,
+          size: 3,
+          lastModified: new Date().toISOString(),
+          etag: key,
+          contentType: 'text/plain',
+          metadata: {},
+        }),
+      );
+    }
+    // The bucket, once attached; the files call it from inside a rename.
+    const ref: { bucket?: BucketFs } = {};
+    // What lands in the window, once per key: a.txt is written before its metadata is taken
+    // aside (the sweep's first rename of it), b.txt written and c.txt deleted before the moved
+    // metadata goes into place.
+    const races = new Map<string, (from: string, to: string) => boolean>([
+      ['a.txt', (from, to) => from === metaOf('a.txt') || to === metaOf('a.txt')],
+      ['b.txt', (_from, to) => to === metaOf('b.txt')],
+      ['c.txt', (_from, to) => to === metaOf('c.txt')],
+    ]);
+    const files: BucketFsFiles = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      rename: async (from: string, to: string, canOverwrite: boolean): Promise<void> => {
+        for (const [key, isWindow] of races) {
+          const bucket = ref.bucket;
+          if (bucket !== undefined && isWindow(from, to)) {
+            races.delete(key);
+            if (key === 'c.txt') {
+              await bucket.delete(key);
+            } else {
+              await bucket.put(key, 'new');
+            }
+          }
+        }
+        await bucketFsLocalFiles.rename(from, to, canOverwrite);
+      },
+    });
+    const setup = FilesFs.over('old-layout-race', files).configure({
+      name: 'files',
+      root: own,
+      shouldCreate: true,
+      sweep: { intervalMs: 0 },
+    });
+    const bucket = setup.attach();
+    ref.bucket = bucket;
+    await bucket.connect();
+    const marker = join(own, '.leyyo-meta', 'files', '.leyyo-layout');
+    await until(async () => (await stat(marker).catch(() => undefined)) !== undefined);
+    assert.equal(races.size, 0);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'new');
+    assert.equal(new TextDecoder().decode(await bucket.read('b.txt')), 'new');
+    assert.equal(await bucket.exists('c.txt'), false);
+    for (const key of ['a.txt', 'b.txt']) {
+      const meta = JSON.parse(await readFile(metaOf(key), 'utf8')) as { file: string };
+      const hash = hashOf(key);
+      testMatch.same(await readdir(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6))), [
+        meta.file,
+      ]);
+    }
+    testMatch.same(await readdir(join(own, '.leyyo-moves', 'files')), []);
+    await bucket.close();
+  });
+
+  test('[2.9.10] metadata a crashed move left out of place goes back with the next pass, which then moves the object', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    const hash = createHash('sha1').update('a.txt').digest('hex');
+    const folder = join(own, 'files', hash.slice(0, 3), hash.slice(3, 6));
+    await mkdir(folder, { recursive: true });
+    await mkdir(join(own, '.leyyo-meta', 'files'), { recursive: true });
+    await mkdir(join(own, '.leyyo-moves', 'files'), { recursive: true });
+    await writeFile(join(folder, hash), 'old');
+    const meta = {
+      key: 'a.txt',
+      hash,
+      size: 3,
+      lastModified: new Date().toISOString(),
+      etag: 'e',
+      contentType: 'text/plain',
+      metadata: {},
+    };
+    // A move that ended between taking the metadata out of place and putting it back.
+    await writeFile(join(own, '.leyyo-moves', 'files', `${hash}.old`), JSON.stringify(meta));
+    await writeFile(
+      join(own, '.leyyo-moves', 'files', `${hash}.new`),
+      JSON.stringify({ ...meta, file: `${hash}-00000000-0000-4000-8000-000000000000` }),
+    );
+    await age(join(own, '.leyyo-moves', 'files', `${hash}.new`));
+    const bucket = BucketFs.create('old-layout-crash')
+      .configure({ name: 'files', root: own, shouldCreate: true, sweep: { intervalMs: 0 } })
+      .attach();
+    await bucket.connect();
+    const marker = join(own, '.leyyo-meta', 'files', '.leyyo-layout');
+    await until(async () => (await stat(marker).catch(() => undefined)) !== undefined);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
+    const now = JSON.parse(
+      await readFile(join(own, '.leyyo-meta', 'files', 'a.txt.json'), 'utf8'),
+    ) as { file?: string };
+    assert.ok(now.file?.startsWith(`${hash}-`));
+    testMatch.same(await readdir(join(own, '.leyyo-moves', 'files')), []);
+    testMatch.same(await readdir(folder), [now.file]);
+    await bucket.close();
+  });
+});
+
+describe('[2.10] list', () => {
+  /** A bucket over the local files that counts the metadata files it reads. */
+  async function counted(name: string): Promise<{ bucket: BucketFs; reads: () => number }> {
+    let count = 0;
+    const files: BucketFsFiles = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      readFile: (path: string) => {
+        if (path.endsWith('.json')) {
+          count += 1;
+        }
+        return bucketFsLocalFiles.readFile(path);
+      },
+    });
+    const bucket = FilesFs.over(name, files)
+      .configure({ name: 'files', root: vitestKit.tempFolder({}).path, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    return { bucket, reads: () => count };
+  }
+
+  /** Every page of a list, joined: its keys and groups in order, and the number of pages. */
+  async function pagesOf(
+    bucket: BucketFs,
+    options: { prefix?: string; delimiter?: string; limit: number },
+  ): Promise<{ entries: string[]; pages: number }> {
+    const entries: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await bucket.list({ ...options, ...(cursor === undefined ? {} : { cursor }) });
+      pages += 1;
+      entries.push(...page.items.map((i) => i.key), ...page.prefixes.map((p) => `[${p}]`));
+      cursor = page.cursor;
+    } while (cursor !== undefined && pages < 100);
+    return { entries, pages };
+  }
+
+  test('[2.10.1] a page walks the folders in key order and reads only the metadata it needs', async () => {
+    const { bucket, reads } = await counted('list-lazy');
+    for (let index = 0; index < 30; index += 1) {
+      await bucket.put(`z/${String(index).padStart(2, '0')}.txt`, 'x');
+    }
+    await bucket.put('a.txt', 'x');
+    await bucket.put('b/c.txt', 'x');
+    const before = reads();
+    const page = await bucket.list({ limit: 2 });
+    testMatch.same(
+      page.items.map((i) => i.key),
+      ['a.txt', 'b/c.txt'],
+    );
+    assert.ok(page.cursor !== undefined);
+    // The two keys of the page and the one that tells there is more; never the 30 under z/.
+    assert.ok(reads() - before <= 3);
+    const grouped = await bucket.list({ delimiter: '/', limit: 10 });
+    testMatch.same(grouped.prefixes, ['b/', 'z/']);
+    await bucket.close();
+  });
+
+  test('[2.10.2] pages keep the order and cursors of the pager for keys that sort around folders', async () => {
+    const { bucket } = await counted('list-order');
+    const keys = [
+      'a',
+      'a!b',
+      'a/b',
+      'a/b/c',
+      'a/c',
+      'a0',
+      'a.json/x',
+      'a.json',
+      'a.json~/y',
+      'b/x/1',
+      'b/x/2',
+      'b/y',
+      'c',
+    ];
+    for (const key of keys) {
+      await bucket.put(key, 'x');
+    }
+    const sorted = [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const limit of [1, 2, 3, 1000]) {
+      testMatch.same((await pagesOf(bucket, { limit })).entries, sorted);
+      testMatch.same((await pagesOf(bucket, { prefix: 'a', limit })).entries, sorted.slice(0, 9));
+      testMatch.same(
+        (await pagesOf(bucket, { delimiter: '/', limit })).entries.sort(),
+        ['a', 'a!b', 'a.json', 'a0', 'c', '[a.json/]', '[a.json~/]', '[a/]', '[b/]'].sort(),
+      );
+      testMatch.same(
+        (await pagesOf(bucket, { prefix: 'b/', delimiter: '/', limit })).entries.sort(),
+        ['b/y', '[b/x/]'].sort(),
+      );
+    }
     await bucket.close();
   });
 });

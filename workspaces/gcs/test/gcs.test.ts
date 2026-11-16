@@ -94,6 +94,26 @@ describe('[2.2] errors', () => {
       assert.ok(bucket.mapError(error, 'get') instanceof cls);
     }
   });
+  test('[2.2.2] the time limit of the library is BucketTimeoutError, never unavailable', () => {
+    const bucket = BucketGcs.create('timeouts').configure({ name: 'x' }).attach();
+    const cases: unknown[] = [
+      // gaxios: the DOMException of its AbortSignal.timeout, by name.
+      Object.assign(new Error('The operation was aborted due to timeout'), {
+        code: 'TimeoutError',
+      }),
+      // teeny-request: the idle timer of a stream.
+      Object.assign(new Error('network timeout at: http://x'), {
+        name: 'AbortError',
+        type: 'request-timeout',
+        code: 'ETIMEDOUT',
+      }),
+    ];
+    for (const error of cases) {
+      assert.ok(bucket.mapError(error, 'get') instanceof BucketTimeoutError);
+    }
+    const lost = Object.assign(new Error('connect'), { code: 'ETIMEDOUT' });
+    assert.ok(bucket.mapError(lost, 'get') instanceof BucketUnavailableError);
+  });
 });
 
 // The suite runs when BUCKET_GCS_API_ENDPOINT is set, with _PROJECT_ID and _NAME (locally

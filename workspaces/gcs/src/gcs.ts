@@ -273,6 +273,12 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     if (typeof code === 'number') {
       return this._isRateLimit(e) ? BucketQuotaError : STATUSES[code];
     }
+    // The library's own time limit, never a server that cannot be reached: gaxios names the
+    // DOMException of its timer (`TimeoutError`), teeny-request (streams) gives `ETIMEDOUT` with
+    // the type `request-timeout`.
+    if (code === 'TimeoutError' || this.fieldOf(e, 'type') === 'request-timeout') {
+      return BucketTimeoutError;
+    }
     return this.isNetworkCode(code) ? BucketUnavailableError : undefined;
   }
 
