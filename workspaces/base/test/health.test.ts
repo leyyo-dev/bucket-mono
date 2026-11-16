@@ -1,9 +1,7 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, TooManyRequestsError } from '@leyyo/core';
+import { config, connections, TooManyRequestsError, testResets } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import '@leyyo/app-infra';
-import { health } from '@leyyo/app-infra';
 import {
   BucketAuthenticationError,
   BucketHost,
@@ -16,12 +14,12 @@ import {
 } from '@leyyo/bucket';
 import { FakeBucket, fakeLibraryError, type FakeLibraryError } from './fake.ts';
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
   connections.$testReset();
   buckets.$testReset();
-  health.$testReset();
   config.$testReset();
+  await testResets.$testRun();
 });
 
 describe('[5.1] health checks', () => {

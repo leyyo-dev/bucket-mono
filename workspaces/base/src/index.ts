@@ -1,4 +1,5 @@
 import './guard.ts';
+import type { MetricBackend } from '@leyyo/core';
 
 export {
   BUCKET_DEFAULT_NAME,
@@ -46,9 +47,14 @@ export {
   bucketMetrics,
   type BucketMetrics,
   type BucketOperation,
-  type MetricFactory,
   type OperationResult,
 } from './metrics.ts';
+
+/**
+ * @deprecated The bucket base creates its metrics through `metricFactory` of `@leyyo/core` and takes no
+ * factory any more; use `MetricBackend` of `@leyyo/core`. This alias goes away in the next release.
+ */
+export type MetricFactory = MetricBackend;
 export { bucketPager, type BucketPager } from './pager.ts';
 export { buckets, type BucketBaseClass, type BucketPool } from './pool.ts';
 export { BucketCommonConfig } from './config/common-config.dto.ts';

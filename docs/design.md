@@ -134,8 +134,9 @@ the AWS SDK's variables as aliases.
 
 ## Health and metrics
 
-With `@leyyo/app-infra` imported, every connection gets a non-critical health check
-`bucket-<name>` and the operations are measured: `bucket_operations_total{connection, op, result}`
+Every connection gets a non-critical health check `bucket-<name>` (`healthChecks` of
+`@leyyo/core`) and the operations are measured through `metricFactory` of `@leyyo/core`; both reach
+the endpoints once the application imports `@leyyo/app-infra`: `bucket_operations_total{connection, op, result}`
 and `bucket_operation_duration_seconds{connection, op}`. `op` is `connect`, `put`, `get`, `stat`,
 `list`, `copy`, `delete`, `sign` or `ping`; `result` is `ok`, `not-found`, `conflict` or `error`.
 No key, prefix or metadata in a label.

@@ -1,6 +1,4 @@
 import { connections } from '@leyyo/core';
-import '@leyyo/app-infra';
-import { health, metrics, MetricsService } from '@leyyo/app-infra';
 import {
   BucketHost,
   bucketMetrics,
@@ -26,20 +24,11 @@ dataSourceContractSuite(10, {
       ? fakeLibraryError('network', 'refused')
       : undefined;
   },
-  health,
   inject: (name) => InjectBucket(name),
-  metrics: {
-    service: () => new MetricsService(),
-    attach: (service) => {
-      bucketMetrics.attach(service);
-    },
-    render: (service) => service.render(),
-  },
+  infra: true,
   reset: () => {
     connections.$testReset();
-    health.$testReset();
+    // Forgets the metrics; they are created again at their first use.
     bucketMetrics.$testReset();
-    // The host attaches the metrics to the service of the process; a new attach needs it empty.
-    metrics.registry.clear();
   },
 });

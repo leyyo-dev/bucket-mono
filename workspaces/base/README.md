@@ -148,9 +148,9 @@ name; the others still close.
 
 ## Health and metrics
 
-When the application has imported `@leyyo/app-infra`, `BucketHost` gives every connection a
-non-critical health check, `bucket-<name>` (`ping()`), and `bucketMetrics` measures the
-operations on the metrics endpoint:
+`BucketHost` gives every connection a non-critical health check, `bucket-<name>` (`ping()`),
+through `healthChecks` of `@leyyo/core`, and `bucketMetrics` measures the operations through
+`metricFactory` of `@leyyo/core`:
 
 | Metric                              | Labels                       |
 | ----------------------------------- | ---------------------------- |
@@ -162,7 +162,8 @@ counts as `get`, `exists` as `stat`); `result` is `ok`, `not-found`, `conflict` 
 are measured in the base, so every driver has them. A `get` is measured, and reported to the
 health of the connection, when its body ends or fails (2026-11-15): a download that breaks halfway
 counts as an `error`, a body the caller stops reading early as `ok`. The labels never hold a key, a prefix or
-metadata. Without `@leyyo/app-infra` nothing is measured.
+metadata. The checks run and the metrics reach the metrics endpoint once the application imports
+`@leyyo/app-infra`, which plugs into these contracts; without it nothing is checked or measured.
 
 ## Testing
 

@@ -10,8 +10,9 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
 ## Dependencies
 
 - `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
-  of every package, and a dev dependency for its own tests. `@leyyo/app-infra` (health and
-  metrics) and `vitest` (the shared suite) are optional peers of the base.
+  of every package, and a dev dependency for its own tests. `vitest` (the shared suite) is an
+  optional peer of the base. Health and metrics go through the contracts of `@leyyo/core`; the
+  packages never depend on `@leyyo/app-infra`.
 - `@leyyo/bucket` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
 - The library of a driver is installed by that driver only and re-exported from it: `s3`,
   `Upload` and `getSignedUrl` (AWS SDK), `gcs` (`@google-cloud/storage`), `azure` and
@@ -53,9 +54,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   carrying the class (`new BucketReportedError(BucketConflictError)`), which `mapError` turns into
   that class with the connection, the operation and the key. The base also gives `fieldOf`,
   `isNetworkCode`, `etagOf` and `warnOverridden`, so drivers keep no copies of them.
-- When the application has imported `@leyyo/app-infra`, `BucketHost` registers a non-critical
-  health check per connection (`bucket-<name>`); the package never loads it itself. The host also
-  attaches `bucketMetrics` (`bucket_operations_total{connection, op, result}`,
+- `BucketHost` registers a non-critical health check per connection (`bucket-<name>`) with
+  `healthChecks` of `@leyyo/core`; `@leyyo/app-infra` plugs into it when the application imports
+  it, and the package never loads it itself. `bucketMetrics` creates its metrics through
+  `metricFactory` of `@leyyo/core` at their first use (`bucket_operations_total{connection, op, result}`,
   `bucket_operation_duration_seconds{connection, op}`), measured in the base for every driver;
   labels never hold a key, a prefix or metadata (`inf.4.3`).
 - The base sends the hooks of `buckets.hook(...)` (`docs/hooks.md` of leyyo/common-mono):

@@ -2,13 +2,10 @@ import { Readable } from 'node:stream';
 import { afterEach, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import type { HookSet } from '@leyyo/core';
-import { config, connections } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
-import '@leyyo/app-infra';
-import { health, MetricsService } from '@leyyo/app-infra';
+import { config, connections, testResets } from '@leyyo/core';
+import { testTool, type RecordingInfra } from '@leyyo/core/testing';
 import {
   BucketHost,
-  bucketMetrics,
   buckets,
   BucketSetup,
   BucketUnavailableError,
@@ -56,20 +53,32 @@ class BreakingBucket extends FakeBucket {
   }
 }
 
-afterEach(() => {
-  bucketMetrics.$testReset();
+afterEach(async () => {
   buckets.$testReset();
   connections.$testReset();
-  health.$testReset();
   config.$testReset();
+  await testResets.$testRun();
 });
+
+/** How many measurements of `metric` carry these labels. */
+function countOf(
+  infra: RecordingInfra,
+  metric: string,
+  labels: Readonly<Record<string, string>>,
+): number {
+  const calls = infra.metrics.get(metric)?.calls ?? [];
+  return calls.filter((c) => Object.entries(labels).every(([k, v]) => c.labels[k] === v)).length;
+}
+
+/** The labels of every measurement of the recorder, as one string. */
+function labelsOf(infra: RecordingInfra): string {
+  return JSON.stringify([...infra.metrics.values()].flatMap((m) => m.calls.map((c) => c.labels)));
+}
 
 describe('[7.1] metrics', () => {
   test('[7.1.1] operations are counted by result and timed, labelled by connection and op', async () => {
     config.load({ sources: [testTool.source()] });
-    const service = new MetricsService();
-    bucketMetrics.attach(service);
-    bucketMetrics.attach(service);
+    const infra = testTool.infra();
     const bucket = BucketMemory.create('avatars').configure({}).attach();
     await bucket.connect();
     await bucket.put('users/u-42/photo.png', 'x', { metadata: { owner_id: 'u-42' } });
@@ -78,22 +87,25 @@ describe('[7.1] metrics', () => {
     await assert.rejects(bucket.put('bad//key', 'x'));
     await bucket.exists('users/u-42/photo.png');
     await bucket.ping();
-    const text = await service.render();
-    for (const line of [
-      'bucket_operations_total{connection="avatars",op="connect",result="ok"} 1',
-      'bucket_operations_total{connection="avatars",op="put",result="ok"} 1',
-      'bucket_operations_total{connection="avatars",op="put",result="conflict"} 1',
-      'bucket_operations_total{connection="avatars",op="put",result="error"} 1',
-      'bucket_operations_total{connection="avatars",op="get",result="not-found"} 1',
-      'bucket_operations_total{connection="avatars",op="stat",result="ok"} 1',
-      'bucket_operations_total{connection="avatars",op="ping",result="ok"} 1',
-      'bucket_operation_duration_seconds_count{connection="avatars",op="put"} 3',
-    ]) {
-      assert.ok(text.includes(line));
+    const ops = 'bucket_operations_total';
+    for (const [op, result] of [
+      ['connect', 'ok'],
+      ['put', 'ok'],
+      ['put', 'conflict'],
+      ['put', 'error'],
+      ['get', 'not-found'],
+      ['stat', 'ok'],
+      ['ping', 'ok'],
+    ] as const) {
+      assert.equal(countOf(infra, ops, { connection: 'avatars', op, result }), 1);
     }
+    assert.equal(
+      countOf(infra, 'bucket_operation_duration_seconds', { connection: 'avatars', op: 'put' }),
+      3,
+    );
     // Never a key, a prefix or metadata (inf.4.3).
-    assert.ok(!text.includes('u-42'));
-    assert.ok(!text.includes('photo'));
+    assert.ok(!labelsOf(infra).includes('u-42'));
+    assert.ok(!labelsOf(infra).includes('photo'));
     await bucket.close();
   });
 });
@@ -101,8 +113,7 @@ describe('[7.1] metrics', () => {
 describe('[7.2] get', () => {
   test('[7.2.1] a body that breaks halfway counts as a failed get and reaches the health of the connection', async () => {
     config.load({ sources: [testTool.source()] });
-    const service = new MetricsService();
-    bucketMetrics.attach(service);
+    const infra = testTool.infra();
     const bucket = BreakingBucket.create('downloads').configure({}).optional().attach();
     const host = new BucketHost();
     await host.connect();
@@ -110,21 +121,18 @@ describe('[7.2] get', () => {
     await bucket.put('a.bin', 'whole body');
     const object = await bucket.get('a.bin');
     // Nothing is recorded while the body is still being read.
-    assert.ok(!(await service.render()).includes('op="get"'));
+    assert.equal(countOf(infra, 'bucket_operations_total', { op: 'get' }), 0);
     const failure = await object.body.toArray().catch((e: unknown) => e);
     assert.ok(failure instanceof BucketUnavailableError);
-    const text = await service.render();
-    assert.ok(
-      text.includes('bucket_operations_total{connection="downloads",op="get",result="error"} 1'),
-    );
-    assert.ok(!text.includes('op="get",result="ok"'));
+    const ops = 'bucket_operations_total';
+    assert.equal(countOf(infra, ops, { connection: 'downloads', op: 'get', result: 'error' }), 1);
+    assert.equal(countOf(infra, ops, { op: 'get', result: 'ok' }), 0);
     assert.equal(connections.find('bucket', 'downloads')?.isUp, false);
   });
 
   test('[7.2.2] a body read to the end, or left early by the caller, counts as a done get', async () => {
     config.load({ sources: [testTool.source()] });
-    const service = new MetricsService();
-    bucketMetrics.attach(service);
+    const infra = testTool.infra();
     const bucket = BucketMemory.create('reads').configure({}).attach();
     await bucket.connect();
     await bucket.put('a.txt', 'x'.repeat(10));
@@ -136,10 +144,9 @@ describe('[7.2] get', () => {
     const left = await bucket.get('a.txt');
     left.body.destroy();
     await testTool.settle(5);
-    assert.ok(
-      (await service.render()).includes(
-        'bucket_operations_total{connection="reads",op="get",result="ok"} 2',
-      ),
+    assert.equal(
+      countOf(infra, 'bucket_operations_total', { connection: 'reads', op: 'get', result: 'ok' }),
+      2,
     );
     await bucket.close();
   });
