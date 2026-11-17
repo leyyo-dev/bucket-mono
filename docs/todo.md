@@ -20,3 +20,9 @@
   `.bucket({ partSizeBytes })` option when an application needs more.
 - [6][mid] **CDN.** Links point at the storage itself; a CDN in front of public objects (signed
   CDN URLs) is not in the first phase. Left for the end of the leyyo work (the user, 2026-11-13).
+
+## From the notes (user, 2026-11-17)
+
+- [8][low] sftp: `_final` of the writer waits for the remote `'close'` without a time limit
+  (`sftp/src/files.ts` near 137); gridfs never sweeps the chunks of a killed upload (audit 3, L2,
+  L9).
