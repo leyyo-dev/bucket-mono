@@ -31,8 +31,9 @@ export interface BucketGcsOptions extends BucketOptions {
 @Config(BUCKET_GCS_CONFIG, { prefix: 'BUCKET_GCS', onDemand: true })
 export class BucketGcsConfig extends BucketCommonConfig implements BucketGcsOptions {
   /** `BUCKET_GCS_PROJECT_ID`, else `GOOGLE_CLOUD_PROJECT`: the Google Cloud project. */
-  @Field('text | undefined') @Alias('GOOGLE_CLOUD_PROJECT') @Sealed() projectId: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Alias('GOOGLE_CLOUD_PROJECT') @Sealed() projectId:
+    string | undefined;
   /** `BUCKET_GCS_API_ENDPOINT`, else `STORAGE_EMULATOR_HOST`: another endpoint. */
-  @Field('text | undefined') @Alias('STORAGE_EMULATOR_HOST') @Sealed() apiEndpoint:
+  @Field('leyyo.core.PlainText | undefined') @Alias('STORAGE_EMULATOR_HOST') @Sealed() apiEndpoint:
     string | undefined;
 }

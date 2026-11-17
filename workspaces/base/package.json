@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "The object storage base of the Leyyo platform for Node.js: named buckets, one API for objects and signed links, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",

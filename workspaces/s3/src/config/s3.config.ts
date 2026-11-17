@@ -34,13 +34,14 @@ export interface BucketS3Options extends BucketOptions {
  */
 export class BucketS3CommonConfig extends BucketCommonConfig implements BucketS3Options {
   /** The address of the S3 API. */
-  @Field('text | undefined') @Sealed() endpoint: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() endpoint: string | undefined;
   /** The region; the vendor's default when missing. */
-  @Field('text | undefined') @Sealed() region: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() region: string | undefined;
   /** The access key; the SDK's default chain without it. */
-  @Field('text | undefined') @Sealed() accessKeyId: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() accessKeyId: string | undefined;
   /** The secret of the access key. */
-  @Field('text | undefined') @Secret() @Sealed() secretAccessKey: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() secretAccessKey:
+    string | undefined;
   /** Path-style addresses; the vendor's default when missing. */
   @Field('boolean | undefined') @Sealed() forcePathStyle: boolean | undefined;
 }

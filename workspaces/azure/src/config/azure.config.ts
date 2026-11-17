@@ -46,7 +46,8 @@ export interface BucketAzureOptions extends BucketAzureConf {
 @Config(BUCKET_AZURE_CONFIG, { prefix: 'BUCKET_AZURE', onDemand: true })
 export class BucketAzureConfig extends BucketCommonConfig implements BucketAzureConf {
   /** `BUCKET_AZURE_CONNECTION_STRING`: the connection string of the account. */
-  @Field('text | undefined') @Secret() @Sealed() connectionString: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() connectionString:
+    string | undefined;
   /** `BUCKET_AZURE_URL`: the blob endpoint, instead of a connection string; it may hold a SAS. */
-  @Field('text | undefined') @Secret() @Sealed() url: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() url: string | undefined;
 }
