@@ -1,0 +1,236 @@
+# Use cases
+
+The reasons behind the features of leyyo/bucket-mono, written down so the examples, the tutorials
+and the getting-started guide (Phase 6 of `todo.md` in leyyo/common-mono) can tell the story behind
+each API. One section per feature: the situation a team meets, what a NestJS team does about it
+today, what Leyyo offers, and what it brings. The design is in `design.md`.
+
+## Fifteen storages behind one API (2026-11-08)
+
+**Situation.** The product stores uploads on AWS S3 in the cloud, on MinIO in a customer's data
+center, on Azure Blob Storage for another customer and on a plain NFS share for a small
+installation. Each SDK has its own calls, errors, metadata rules and signed URLs.
+
+**In NestJS.** There is no official storage module. Teams use the AWS SDK directly (which also
+reaches S3-compatible storages, with vendor quirks), `@google-cloud/storage` and
+`@azure/storage-blob` in custom providers, or a community abstraction such as Flydrive, which
+covers several disks.
+
+**What Leyyo offers.** `@leyyo/bucket` gives every connection the same calls (`put`, `get`, `read`,
+`stat`, `exists`, `list`, `copy`, `delete`, `deleteMany`, `signUrl`), and drivers for a folder,
+SFTP, generic S3, AWS, MinIO, Ceph RGW, Garage, SeaweedFS, Cloudflare R2, Backblaze B2, Wasabi,
+DigitalOcean Spaces, Google Cloud Storage, Azure Blob Storage and MongoDB GridFS.
+
+```ts
+BucketMinio.create('avatars').configure(BUCKET_MINIO_CONFIG).attach(); // BUCKET_MINIO_AVATARS_*
+
+@Injectable()
+class AvatarService {
+  @InjectBucket('avatars') accessor bucket!: BucketBase;
+
+  async save(userId: string, image: Uint8Array): Promise<void> {
+    await this.bucket.put(`users/${userId}.png`, image, { contentType: 'image/png' });
+  }
+}
+```
+
+**What it brings.**
+
+- Moving from one storage to another is a setup line: keys, metadata and errors follow the same
+  rules everywhere.
+- Each S3 vendor has its own package with the presets it needs (path-style addresses, region,
+  checksums only where required), so SDK defaults that break MinIO or Garage are handled once.
+- The drivers have run on local MinIO, Garage, SeaweedFS, Ceph RGW, fake-gcs-server and Azurite;
+  the suites on real AWS, R2, B2, Wasabi, Spaces, GCS and Azure accounts are still to run
+  (todo [1]).
+
+## Signed links that cannot carry stored XSS (2026-11-08)
+
+**Situation.** A browser uploads a file through a signed URL and others download it the same way.
+If the uploader can choose the media type, an HTML or SVG file with a script is served from the
+storage's domain and runs in the reader's browser.
+
+**In NestJS.** The SDK presigners (`@aws-sdk/s3-request-presigner`, GCS V4 signing, Azure SAS)
+sign whatever the code asks for; binding the content type and forcing a download are details each
+team has to know.
+
+**What Leyyo offers.** `signUrl(key, options)` makes a link that reads or writes one object for 1
+second to 7 days. A `put` link binds the media type (`application/octet-stream` when none is
+given); a `get` link answers with `Content-Disposition: attachment` unless the caller asks for
+another.
+
+```ts
+const upload = await bucket.signUrl('docs/report.pdf', {
+  method: 'put',
+  contentType: 'application/pdf',
+  expiresInSeconds: 600,
+});
+const download = await bucket.signUrl('docs/report.pdf'); // a download, never rendered inline
+```
+
+**What it brings.**
+
+- Safe defaults on every storage: an uploaded HTML file is downloaded, not rendered.
+- Browsers move the bytes directly; the service only signs.
+
+**Why it is shaped this way.** Azure's SAS cannot bind the media type of an upload, so there the
+`get` side is the guard.
+
+## Signed links on a plain folder (2026-11-08)
+
+**Situation.** A small installation keeps files on a disk or an NFS share, but the front end is
+written for signed links.
+
+**In NestJS.** A download route with its own token scheme, written per project.
+
+**What Leyyo offers.** The file system driver signs links with HMAC to a route of the application
+(`link.baseUrl`, `link.secret`); the route checks them with `checkLink` and answers with `get` or
+`put`, with `X-Content-Type-Options: nosniff` added.
+
+```ts
+const link = files.checkLink(request.url, request.method === 'PUT' ? 'put' : 'get');
+if (link === undefined) {
+  // answer 403
+}
+```
+
+**What it brings.**
+
+- The same front-end code for a folder and a cloud storage.
+- The signature covers the full key and the route's path, so a link of one tenant never opens
+  another's objects, even with a shared secret.
+
+## Create-only writes (2026-11-08)
+
+**Situation.** Two requests upload the same invoice number at once; the second must not overwrite
+the first.
+
+**In NestJS.** Check-then-write in service code, which races, or the storage's conditional headers
+set by hand per SDK.
+
+**What Leyyo offers.** `canOverwrite: false` on `put` and `copy` fails with `BucketConflictError`
+(409) when the key exists. It is atomic where the storage keeps a condition (S3 `If-None-Match: *`
+on AWS, MinIO, SeaweedFS and R2; GCS `ifGenerationMatch: 0`; Azure `If-None-Match: *`); elsewhere
+the driver checks first, and says so.
+
+```ts
+await bucket.put(`invoices/${number}.pdf`, pdf, { canOverwrite: false });
+```
+
+**What it brings.**
+
+- One option instead of three SDK-specific conditions.
+- Whether the other S3 vendors (Wasabi, Spaces, Ceph, B2) keep the condition is still to be seen
+  on accounts (todo [2]); until then they check first.
+
+## One key rule, and tenants sharing a bucket with a prefix
+
+**Situation.** S3 accepts keys that Azure or a file system refuses; a key with `..` is a path
+traversal on a folder. Several services or tenants should share one bucket without seeing each
+other's objects.
+
+**In NestJS.** Each storage's own rules, learned when a migration fails.
+
+**What Leyyo offers.** One key rule on every storage (not empty, at most 1024 bytes, no leading or
+trailing `/`, no `.` or `..` segment, no `\`); metadata names and values limited to what every
+storage keeps unchanged. `prefix` is a folder every key is written under and comes back without.
+
+**What it brings.**
+
+- An application can move between storages without renaming objects.
+- Lists, links and errors show keys without the prefix, so tenant code never sees it.
+
+## A folder that behaves like object storage (2026-11-08, 2026-11-15)
+
+**Situation.** On a disk or an NFS share, a process killed halfway leaves half-written files, a lost
+mount silently fills the node's disk, and a million keys in one folder slow every listing.
+
+**In NestJS.** `fs` calls in service code, or a storage library's local disk driver, which writes
+files at their key's path.
+
+**What Leyyo offers.** The file system driver spreads objects over SHA-1 folders, keeps metadata by
+key, commits every write with an atomic rename, records intents and sweeps leftovers; it checks
+at start and on every `ping` that the root exists (and with `requireMount` that it is a mount). The
+same layout runs on SFTP (`@leyyo/bucket-sftp`).
+
+**What it brings.**
+
+- A failed write never pairs new bytes with an old size or etag.
+- A lost mount fails the start and the health check instead of filling the disk.
+- `list` walks in key order by prefix and stops once its page is full.
+
+## GridFS for installations that already run MongoDB (2026-11-13)
+
+**Situation.** A small installation has MongoDB and nothing else; adding an object storage is one
+more server to run.
+
+**In NestJS.** `GridFSBucket` of the MongoDB driver used directly.
+
+**What Leyyo offers.** `@leyyo/bucket-gridfs` keeps objects in GridFS behind the same API, sharing
+the client of an attached `@leyyo/document-mongodb` store with the same parameters. It has no
+links; downloads go through the service.
+
+**What it brings.**
+
+- The same code as on S3 until the installation grows; then a setup line changes.
+- A write uploads a new revision and deletes the older ones, so a reader sees the old or the new
+  object, never a mix.
+
+## One error class set, throttling as 429 (2026-11-14, 2026-11-15)
+
+**Situation.** S3's `SlowDown`, Azure's `ServerBusy` and GCS's `rateLimitExceeded` mean the same; a
+missing bucket is a setup mistake, not a 404 for the user.
+
+**In NestJS.** Each SDK's errors pass through and are mapped by hand.
+
+**What Leyyo offers.** Every library error comes out as one class with `bucket`, `op` and `key` in
+its params: `BucketObjectNotFoundError` (404), `BucketConflictError` (409), `BucketQuotaError`
+(429), `BucketTimeoutError` (504), `BucketUnavailableError` (503, the only one that marks a
+connection down), `BucketNotFoundError` (500, the bucket itself), and more.
+
+**What it brings.**
+
+- Callers recognize errors by class on fifteen storages.
+- Throttling fails one call; it never marks the connection down.
+
+## Downloads that cannot hold a connection forever (2026-11-16)
+
+**Situation.** A client opens a download and stops reading. The stream holds a socket, a file
+handle or a cursor until something gives up.
+
+**In NestJS.** Usually nothing gives up.
+
+**What Leyyo offers.** A download whose reader takes no bytes for `downloadIdleTimeoutMs` (60 s by
+default) fails with `BucketTimeoutError` and gives back its connection, file or cursor;
+`requestTimeoutMs` bounds the storage side without cutting a large transfer.
+
+**What it brings.**
+
+- Slow or vanished clients cannot exhaust the pool.
+
+## A memory bucket, a shared suite, health and metrics
+
+**Situation.** Tests need a bucket with the same rules, fifteen drivers must not drift apart, and
+operations should be visible.
+
+**In NestJS.** Mocks of the SDK, or MinIO in a container for every test run.
+
+**What Leyyo offers.** `BucketMemory` and `bucketSuite` of `@leyyo/bucket/testing` (the memory
+bucket passes the suite too); a health check `bucket-<name>` per connection and
+`bucket_operations_total`, `bucket_operation_duration_seconds` metrics.
+
+**What it brings.**
+
+- Unit tests without a storage server, with production rules.
+
+## Signed CDN links (planned, todo [6])
+
+Links point at the storage itself today. A CDN in front of public objects, with signed CDN URLs,
+is planned for the end of the leyyo work (the user, 2026-11-13).
+
+## At parity with NestJS
+
+- Reading and writing objects on one storage with its SDK: the same SDKs are underneath, and
+  `native` gives their clients for anything the base does not cover.
+- Several disks behind one API: Flydrive offers that too, with fewer drivers and without the link
+  and error rules above.
