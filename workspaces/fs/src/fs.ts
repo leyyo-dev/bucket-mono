@@ -178,7 +178,7 @@ const DEFAULT_SWEEP_LIMIT = 1000;
 const MAX_TIMER_MS = 2_147_483_647;
 // A data file: the SHA-1 hex of its key, then a UUID per write (only the hash before 2026-11-15).
 const DATA_FILE = /^[0-9a-f]{40}(-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/;
-const log = logger.named('leyyo.bucket.fs');
+const log = logger.named('leyyo.bucket.BucketFs');
 
 /**
  * A folder of a disk or of a network file system (NFS, SMB, a Kubernetes volume) as a bucket:

@@ -28,6 +28,8 @@ import {
 } from '@leyyo/bucket';
 import { BucketGcsConfig, type BucketGcsOptions } from './config/gcs.config.ts';
 
+const log = logger.named('leyyo.bucket.BucketGcs');
+
 /**
  * The library's own options of `.native(...)`: the options of `@google-cloud/storage`'s `Storage`
  * (`authClient`, `credentials`, `retryOptions`, `universeDomain`, ...). The project and the
@@ -300,7 +302,6 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   /** The options of the client: `.native(...)`, the options over it. */
   private _optionsOf(): StorageOptions {
     const { projectId, apiEndpoint, requestTimeoutMs } = this.resolved();
-    const log = logger.named(this);
     this.warnOverridden(this._library, OWN_KEYS);
     if (requestTimeoutMs !== undefined && this._library.timeout !== undefined) {
       log.warn('The timeout of .native(...) is replaced by requestTimeoutMs', {

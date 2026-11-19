@@ -300,7 +300,7 @@ export interface BucketRoot {
   readonly $leyyo: { options(): object; readonly library: unknown };
 }
 
-const log = logger.named('leyyo.bucket');
+const log = logger.named('leyyo.bucket.BucketBase');
 
 /**
  * The values of options as plain data, to compare them: no class, no `undefined` field and no
@@ -522,6 +522,7 @@ export abstract class BucketBase<
     if (shared !== undefined) {
       log.info('a bucket connection shares a connection', {
         bucket: this.name,
+        driver: this.tech,
         connection: shared.name,
       });
     }
@@ -959,9 +960,10 @@ export abstract class BucketBase<
   protected warnOverridden(library: object, keys: readonly string[]): void {
     for (const key of keys) {
       if ((library as Record<string, unknown>)[key] !== undefined) {
-        logger
-          .named(this)
-          .warn(`${key} of .native(...) is overridden by the options`, { bucket: this.name });
+        log.warn(`${key} of .native(...) is overridden by the options`, {
+          bucket: this.name,
+          driver: this.tech,
+        });
       }
     }
   }

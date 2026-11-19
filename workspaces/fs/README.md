@@ -117,7 +117,7 @@ it), then every `sweep.intervalMs` (1 hour) on an unref'd timer, at most `sweep.
 entries a run, it deletes the files of `.leyyo-tmp` older than `sweep.maxAgeMs` (24 hours; shared
 by the buckets of the root) and settles the intents of the bucket older than that. A timed-out
 operation leaves its intent to the sweep, since the file system may still finish it. Every sweep
-that removes something logs the counts at `info` (`leyyo.bucket.fs`); a failed one logs a
+that removes something logs the counts at `info` (`leyyo.bucket.BucketFs`); a failed one logs a
 warning and the next one tries again. `bucket.sweep()` runs one now and gives
 `{ temporaryFiles, intents, dataFiles, migratedObjects, hasMore }`. `close()` stops the timer and waits for a
 running sweep, which stops early. A file being written keeps a fresh time, so it is never swept;

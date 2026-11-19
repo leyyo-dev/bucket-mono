@@ -48,6 +48,8 @@ import {
   type BucketAzureOptions,
 } from './config/azure.config.ts';
 
+const log = logger.named('leyyo.bucket.BucketAzure');
+
 /**
  * The library's own options of `.native(...)`: the pipeline options of the client (retries,
  * proxy, user agent, ...). The account and its credential are the options'.
@@ -334,7 +336,7 @@ export class BucketAzure extends BucketBase<
       timer = setTimeout(() => {
         poller.stopPolling();
         poller.cancelOperation().catch((e: unknown) => {
-          logger.named(this).warn('a copy that ran out of time could not be stopped', e, {
+          log.warn('a copy that ran out of time could not be stopped', e, {
             bucket: this.name,
           });
         });
@@ -431,11 +433,9 @@ export class BucketAzure extends BucketBase<
       return own;
     }
     if (own.retryOptions?.tryTimeoutInMs !== undefined) {
-      logger
-        .named(this)
-        .warn('The tryTimeoutInMs of .native(...) is replaced by requestTimeoutMs', {
-          bucket: this.name,
-        });
+      log.warn('The tryTimeoutInMs of .native(...) is replaced by requestTimeoutMs', {
+        bucket: this.name,
+      });
     }
     return {
       ...own,

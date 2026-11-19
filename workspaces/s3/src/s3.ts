@@ -40,6 +40,8 @@ import {
 } from '@leyyo/bucket';
 import { BucketS3Config, type BucketS3Options } from './config/s3.config.ts';
 
+const log = logger.named('leyyo.bucket.BucketS3');
+
 /**
  * The library's own options of `.native(...)`: the AWS SDK's client options (`requestHandler`,
  * `maxAttempts`, a credential provider, ...). The endpoint, the region, the access key and the path
@@ -439,7 +441,6 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         },
       );
     }
-    const log = logger.named(this);
     this.warnOverridden(this._library, OWN_KEYS);
     if (requestTimeoutMs !== undefined && this._library.requestHandler !== undefined) {
       log.warn('The requestHandler of .native(...) is replaced by requestTimeoutMs', {

@@ -12,7 +12,7 @@ import { buckets, type BucketPoolImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const bucketPool = buckets as BucketPoolImpl;
-const log = logger.named('leyyo.bucket');
+const log = logger.named('leyyo.bucket.BucketHost');
 
 /**
  * Puts the buckets into the lifecycle: they open at bootstrap and close at shutdown.
