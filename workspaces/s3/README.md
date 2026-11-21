@@ -45,7 +45,10 @@ BucketS3.create('avatars')
 
 `.configure(...)` takes `name` (the bucket in the storage), `endpoint` (required here), `region`
 (`us-east-1` when missing), `accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every
-bucket has; without an access key the SDK's default chain gives the credentials. `.native(...)`
+bucket has; without an access key the SDK's default chain gives the credentials. The keys reach
+the client through `@leyyo/cloud-aws`, which `@leyyo/bucket-aws` also uses for profiles, roles and
+web identities; half a key pair fails at connect (`leyyo.cloud.aws.partial-credentials`), and
+`accessKeyId` is a secret like `secretAccessKey`. `.native(...)`
 takes the rest of the `S3Client` config; the options win over it, with a warning.
 `requestTimeoutMs` replaces a `requestHandler` of `.native(...)`: it limits the connect and a socket
 that stays idle (5 minutes by default, `0` none), so a stalled storage fails with
@@ -95,7 +98,7 @@ What the storages do differently, and the driver cannot change:
 | ----------------------------- | -------------------- | ---------- | ------ | ------- |
 | `BUCKET_S3_ENDPOINT`          | text \| undefined    | (optional) |        |         |
 | `BUCKET_S3_REGION`            | text \| undefined    | (optional) |        |         |
-| `BUCKET_S3_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_ACCESS_KEY_ID`     | text \| undefined    | (optional) | secret |         |
 | `BUCKET_S3_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
 | `BUCKET_S3_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
 

@@ -62,7 +62,7 @@ AWS SDK. Without an access key the SDK's default chain gives the credentials.
 | ------------------------------- | -------------------- | ---------- | ------ | ------- |
 | `BUCKET_CEPH_ENDPOINT`          | text \| undefined    | (optional) |        |         |
 | `BUCKET_CEPH_REGION`            | text \| undefined    | (optional) |        |         |
-| `BUCKET_CEPH_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_CEPH_ACCESS_KEY_ID`     | text \| undefined    | (optional) | secret |         |
 | `BUCKET_CEPH_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
 | `BUCKET_CEPH_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
 

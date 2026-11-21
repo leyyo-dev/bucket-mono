@@ -67,8 +67,28 @@ describe('[2.1] setup', () => {
       region: 'eu-1',
       maxAttempts: 2,
       requestChecksumCalculation: 'WHEN_REQUIRED',
-      credentials: { accessKeyId: 'id', secretAccessKey: 'secret' },
     });
+  });
+
+  test('[2.1.3] the keys reach the client through a provider of @leyyo/cloud-aws; none without them', async () => {
+    const keyed = BucketS3.create('keyed')
+      .configure({ ...OPTIONS, accessKeyId: 'id', secretAccessKey: 'secret' })
+      .attach();
+    const credentials = clientConfigOf(keyed)['credentials'] as () => Promise<unknown>;
+    testMatch.same(await credentials(), { accessKeyId: 'id', secretAccessKey: 'secret' });
+    const chained = BucketS3.create('chained').configure(OPTIONS).attach();
+    assert.equal('credentials' in clientConfigOf(chained), false);
+  });
+
+  test('[2.1.4] half a key pair fails at connect with a developer error', async () => {
+    const bucket = BucketS3.create('half')
+      .configure({ ...OPTIONS, accessKeyId: 'id' })
+      .attach();
+    const error = await testTool.rejectionOf(bucket.connect());
+    assert.equal(
+      error instanceof DeveloperError ? error.code : undefined,
+      'leyyo.cloud.aws.partial-credentials',
+    );
   });
 });
 
@@ -213,6 +233,20 @@ describe('[4.3] sealed fields', () => {
       'secretAccessKey',
       'shouldCreate',
     ]);
+  });
+
+  test('[4.3.2] the access key is a secret: its key leaves the environment after the load', () => {
+    vi.stubEnv('BUCKET_S3_NAME', 'files');
+    vi.stubEnv('BUCKET_S3_ACCESS_KEY_ID', 'id');
+    vi.stubEnv('BUCKET_S3_SECRET_ACCESS_KEY', 'secret');
+    const bucket = BucketS3.create().configure(BUCKET_S3_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    testMatch.like(bucket.$leyyo.options(), { accessKeyId: 'id', secretAccessKey: 'secret' });
+    assert.equal(process.env['BUCKET_S3_ACCESS_KEY_ID'], undefined);
+    assert.equal(process.env['BUCKET_S3_SECRET_ACCESS_KEY'], undefined);
+    buckets.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
   });
 });
 

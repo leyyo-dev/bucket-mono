@@ -1,5 +1,4 @@
 import { Readable } from 'node:stream';
-import { DefaultAzureCredential } from '@azure/identity';
 import {
   AnonymousCredential,
   BlobSASPermissions,
@@ -42,6 +41,7 @@ import {
   type BucketWrite,
   type BucketHook,
 } from '@leyyo/bucket';
+import { azureCredentials } from '@leyyo/cloud-azure';
 import {
   BucketAzureConfig,
   type BucketAzureConf,
@@ -156,8 +156,12 @@ export class BucketAzure extends BucketBase<
   }
 
   /**
-   * Creates the service client from the connection string, or from the URL and its credential.
-   * @throws {DeveloperError} `leyyo.bucket.azure.missing-account` without either.
+   * Creates the service client: from the `credential` of the code with the URL, else the connection
+   * string, else a URL with a SAS as it is, else the URL with the Entra ID credentials of
+   * `@leyyo/cloud-azure` (`DefaultAzureCredential` without a source).
+   * @throws {DeveloperError} `leyyo.bucket.azure.missing-account` without a connection string and a
+   * URL; `leyyo.bucket.azure.repeated-credential` with more than one way to authenticate;
+   * `leyyo.cloud.azure.*` when the Entra ID options don't fit together.
    */
   protected open(): Promise<BlobServiceClient> {
     const pipeline = this._pipelineOf();
@@ -170,7 +174,9 @@ export class BucketAzure extends BucketBase<
       client = new BlobServiceClient(
         url,
         credential ??
-          (this._hasSas(url) ? new AnonymousCredential() : new DefaultAzureCredential()),
+          (this._hasSas(url)
+            ? new AnonymousCredential()
+            : azureCredentials.credentialOf(this.resolved())),
         pipeline,
       );
     }
@@ -445,7 +451,9 @@ export class BucketAzure extends BucketBase<
 
   /**
    * The account of the options: a connection string, or a URL with its credential.
-   * @throws {DeveloperError} `leyyo.bucket.azure.missing-account` without either.
+   * @throws {DeveloperError} `leyyo.bucket.azure.missing-account` without either;
+   * `leyyo.bucket.azure.repeated-credential` with more than one of a code credential, a connection
+   * string, a SAS in the URL and an Entra ID source.
    */
   private _account():
     | { connectionString: string; url?: undefined; credential?: undefined }
@@ -454,8 +462,28 @@ export class BucketAzure extends BucketBase<
         url: string;
         credential: BucketAzureOptions['credential'];
       } {
-    const { connectionString, url, credential } = this.resolved();
-    if (connectionString !== undefined && connectionString !== '') {
+    const options = this.resolved();
+    const { connectionString, url, credential } = options;
+    const hasConnection = connectionString !== undefined && connectionString !== '';
+    const given = [
+      credential === undefined ? undefined : 'credential',
+      hasConnection ? 'connectionString' : undefined,
+      !hasConnection && url !== undefined && this._hasSas(url) ? 'sas' : undefined,
+      azureCredentials.hasSource(options) ? 'entra-id' : undefined,
+    ].filter((i) => i !== undefined);
+    if (given.length > 1) {
+      throw new DeveloperError(
+        'leyyo.bucket.azure.repeated-credential',
+        'An Azure bucket takes one way to authenticate',
+        {
+          bucket: this.name,
+          given,
+          hint: 'The Blob client authenticates one way: a credential of the code, a connection string, a SAS in the URL or the Entra ID options; with more it would be unclear which one the calls use.',
+          fix: `Keep one on the "${this.name}" bucket: credential in .configure(...), BUCKET_AZURE_CONNECTION_STRING, a BUCKET_AZURE_URL with a SAS, or the Entra ID options (BUCKET_AZURE_CLIENT_SECRET, _CLIENT_CERTIFICATE_PATH, _FEDERATED_TOKEN_FILE, _MANAGED_IDENTITY_CLIENT_ID).`,
+        },
+      );
+    }
+    if (hasConnection) {
       return { connectionString };
     }
     if (url === undefined || url === '') {
@@ -465,7 +493,7 @@ export class BucketAzure extends BucketBase<
         {
           bucket: this.name,
           hint: 'The Blob client reaches the account either through a connection string or through its URL (with a SAS or a credential); the bucket has neither.',
-          fix: `Give the "${this.name}" bucket one of them: BUCKET_AZURE_CONNECTION_STRING or BUCKET_AZURE_URL in the config (BUCKET_AZURE_<NAME>_* for a named bucket), or .configure({ name, url, credential: new DefaultAzureCredential() }) in code.`,
+          fix: `Give the "${this.name}" bucket one of them: BUCKET_AZURE_CONNECTION_STRING or BUCKET_AZURE_URL in the config (BUCKET_AZURE_<NAME>_* for a named bucket), or .configure({ name, url }) in code with the Entra ID options or DefaultAzureCredential.`,
         },
       );
     }

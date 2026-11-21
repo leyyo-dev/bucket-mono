@@ -17,6 +17,7 @@ import {
   BucketUnavailableError,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
+import { azureCredentials } from '@leyyo/cloud-azure';
 import {
   azure,
   BUCKET_AZURE_CONFIG,
@@ -82,7 +83,7 @@ describe('[2.1] setup', () => {
     assert.ok(client.credential instanceof azure.StorageSharedKeyCredential);
   });
 
-  test('[2.1.4] a url with a SAS is used as it is, any other with DefaultAzureCredential', async () => {
+  test('[2.1.4] a url with a SAS is used as it is, any other with the Entra ID credential', async () => {
     const sas = await clientOf(
       BucketAzure.create('sas')
         .configure({ name: 'x', url: `${URL_ONLY.url}?sv=2024-01-01&sig=abc` })
@@ -101,6 +102,50 @@ describe('[2.1] setup', () => {
         .attach(),
     );
     assert.equal(given.credential, key);
+  });
+
+  test('[2.1.5] a url without a SAS takes the credential of @leyyo/cloud-azure for the Entra ID options', async () => {
+    const token = {
+      getToken: () => Promise.resolve({ token: 't', expiresOnTimestamp: Date.now() + 3_600_000 }),
+    };
+    const asked: unknown[] = [];
+    const credentialOf = vi.spyOn(azureCredentials, 'credentialOf').mockImplementation((o) => {
+      asked.push(o.managedIdentityClientId);
+      return token;
+    });
+    try {
+      const client = await clientOf(
+        BucketAzure.create('entra')
+          .configure({ ...URL_ONLY, managedIdentityClientId: 'files-identity' })
+          .attach(),
+      );
+      assert.deepEqual(asked, ['files-identity']);
+      assert.ok(!(client.credential instanceof azure.AnonymousCredential));
+    } finally {
+      credentialOf.mockRestore();
+    }
+  });
+
+  test('[2.1.6] one way to authenticate: a credential, a connection string, a SAS or Entra ID', async () => {
+    const key = new azure.StorageSharedKeyCredential(
+      'account',
+      Buffer.from('key').toString('base64'),
+    );
+    for (const options of [
+      { ...URL_ONLY, credential: key, clientId: 'c', tenantId: 't', clientSecret: 's' },
+      { name: 'x', connectionString: 'UseDevelopmentStorage=true', managedIdentityClientId: 'mi' },
+      { name: 'x', url: `${URL_ONLY.url}?sv=2024-01-01&sig=abc`, managedIdentityClientId: 'mi' },
+      { name: 'x', connectionString: 'UseDevelopmentStorage=true', credential: key },
+    ]) {
+      const error = await testTool.rejectionOf(() =>
+        clientOf(BucketAzure.create('repeated').configure(options).attach()),
+      );
+      assert.equal(
+        error instanceof DeveloperError ? error.code : undefined,
+        'leyyo.bucket.azure.repeated-credential',
+      );
+      buckets.$testReset();
+    }
   });
 });
 
@@ -203,6 +248,21 @@ describe('[4.1] config', () => {
       'leyyo.bucket.azure.missing-account',
     );
   });
+
+  test('[4.1.3] the Entra ID fields of @leyyo/cloud-azure are read under BUCKET_AZURE_*', () => {
+    vi.stubEnv('BUCKET_AZURE_NAME', 'files');
+    vi.stubEnv('BUCKET_AZURE_URL', 'https://acme.blob.core.windows.net');
+    vi.stubEnv('BUCKET_AZURE_TENANT_ID', 'tenant');
+    vi.stubEnv('BUCKET_AZURE_CLIENT_ID', 'app');
+    vi.stubEnv('BUCKET_AZURE_CLIENT_CERTIFICATE_PATH', '/certs/app.pem');
+    const bucket = BucketAzure.create().configure(BUCKET_AZURE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    testMatch.like(bucket.$leyyo.options(), {
+      tenantId: 'tenant',
+      clientId: 'app',
+      clientCertificatePath: '/certs/app.pem',
+    });
+  });
 });
 
 describe('[4.2] sealed fields', () => {
@@ -211,7 +271,21 @@ describe('[4.2] sealed fields', () => {
       .decoratorsOf(BucketAzureConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    testMatch.same(sealed, ['connectionString', 'name', 'prefix', 'shouldCreate', 'url']);
+    testMatch.same(sealed, [
+      'authorityHost',
+      'clientCertificatePassword',
+      'clientCertificatePath',
+      'clientId',
+      'clientSecret',
+      'connectionString',
+      'federatedTokenFile',
+      'managedIdentityClientId',
+      'name',
+      'prefix',
+      'shouldCreate',
+      'tenantId',
+      'url',
+    ]);
   });
 });
 

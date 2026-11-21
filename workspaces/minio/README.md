@@ -59,7 +59,7 @@ AWS SDK. Without an access key the SDK's default chain gives the credentials.
 | -------------------------------- | -------------------- | ---------- | ------ | ------- |
 | `BUCKET_MINIO_ENDPOINT`          | text \| undefined    | (optional) |        |         |
 | `BUCKET_MINIO_REGION`            | text \| undefined    | (optional) |        |         |
-| `BUCKET_MINIO_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_MINIO_ACCESS_KEY_ID`     | text \| undefined    | (optional) | secret |         |
 | `BUCKET_MINIO_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
 | `BUCKET_MINIO_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
 

@@ -16,7 +16,13 @@ import {
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
 import type { Storage } from '@google-cloud/storage';
-import { BUCKET_GCS_CONFIG, BucketGcs, BucketGcsConfig } from '@leyyo/bucket-gcs';
+import {
+  BUCKET_GCS_CONFIG,
+  BucketGcs,
+  BucketGcsConfig,
+  type BucketGcsNative,
+} from '@leyyo/bucket-gcs';
+import { gcpCredentials } from '@leyyo/cloud-gcp';
 
 afterAll(() => {
   buckets.$testReset();
@@ -64,6 +70,49 @@ describe('[2.1] setup', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  test('[2.1.4] the credentials of @leyyo/cloud-gcp log in only with a source and no login of .native()', async () => {
+    const auth = { marker: 'cloud-gcp' };
+    const authOf = vi
+      .spyOn(gcpCredentials, 'authOf')
+      .mockResolvedValue(auth as unknown as Awaited<ReturnType<typeof gcpCredentials.authOf>>);
+    try {
+      const opened = async (bucket: BucketGcs): Promise<Storage> =>
+        (bucket as unknown as { open(): Promise<Storage> }).open();
+      const withSource = BucketGcs.create('source')
+        .configure({ name: 'x', impersonateServiceAccount: 'sa@p.iam.gserviceaccount.com' })
+        .attach();
+      const storage = await opened(withSource);
+      assert.equal(authOf.mock.calls.length, 1);
+      assert.equal(
+        authOf.mock.calls[0]?.[0].impersonateServiceAccount,
+        'sa@p.iam.gserviceaccount.com',
+      );
+      // The library wraps a login that is not its own GoogleAuth into one that holds it.
+      assert.equal(
+        (storage.authClient as unknown as { cachedCredential?: unknown }).cachedCredential,
+        auth,
+      );
+      await opened(BucketGcs.create('adc').configure({ name: 'x', projectId: 'p' }).attach());
+      await opened(
+        BucketGcs.create('native')
+          .configure({ name: 'x', credentialsJson: '{}' })
+          .native({ authClient: auth as unknown as NonNullable<BucketGcsNative['authClient']> })
+          .attach(),
+      );
+      assert.equal(authOf.mock.calls.length, 1);
+    } finally {
+      authOf.mockRestore();
+    }
+  });
+
+  test('[2.1.5] a credentials JSON that is not an object fails at connect', async () => {
+    const bucket = BucketGcs.create('bad-json')
+      .configure({ name: 'x', credentialsJson: 'not json' })
+      .attach();
+    const error = await testTool.rejectionOf(bucket.connect());
+    assert.equal((error as { code?: string }).code, 'leyyo.cloud.gcp.invalid-credentials');
   });
 });
 
@@ -182,6 +231,18 @@ describe('[4.1] config', () => {
     });
     testMatch.like(clientOptionsOf(main), { apiEndpoint: 'http://localhost:4443' });
   });
+
+  test('[4.1.3] the credential fields of @leyyo/cloud-gcp are read under BUCKET_GCS_*', () => {
+    vi.stubEnv('BUCKET_GCS_NAME', 'files');
+    vi.stubEnv('BUCKET_GCS_CREDENTIALS_JSON', '{"type":"service_account"}');
+    vi.stubEnv('BUCKET_GCS_IMPERSONATE_SERVICE_ACCOUNT', 'sa@p.iam.gserviceaccount.com');
+    const main = BucketGcs.create().configure(BUCKET_GCS_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    testMatch.like(main.$leyyo.options(), {
+      credentialsJson: '{"type":"service_account"}',
+      impersonateServiceAccount: 'sa@p.iam.gserviceaccount.com',
+    });
+  });
 });
 
 describe('[4.2] sealed fields', () => {
@@ -190,7 +251,15 @@ describe('[4.2] sealed fields', () => {
       .decoratorsOf(BucketGcsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    testMatch.same(sealed, ['apiEndpoint', 'name', 'prefix', 'projectId', 'shouldCreate']);
+    testMatch.same(sealed, [
+      'apiEndpoint',
+      'credentialsJson',
+      'impersonateServiceAccount',
+      'name',
+      'prefix',
+      'projectId',
+      'shouldCreate',
+    ]);
   });
 });
 

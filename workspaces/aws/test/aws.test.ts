@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, envSource, registry, Sealed } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing';
@@ -24,6 +24,30 @@ describe('[2.1] setup', () => {
     const config = clientConfigOf(bucket);
     assert.equal(config['endpoint'], undefined);
     testMatch.like(config, { region: 'eu-central-1', forcePathStyle: true });
+  });
+
+  test('[2.1.2] a role is assumed through a provider of @leyyo/cloud-aws', () => {
+    const bucket = BucketAws.create('role')
+      .configure({ name: 'x', region: 'eu-central-1', roleArn: 'arn:aws:iam::1:role/files' })
+      .attach();
+    assert.equal(typeof clientConfigOf(bucket)['credentials'], 'function');
+  });
+
+  test('[2.1.3] credential options that do not fit together fail at connect', async () => {
+    const bucket = BucketAws.create('misfit')
+      .configure({
+        name: 'x',
+        region: 'eu-central-1',
+        profile: 'dev',
+        accessKeyId: 'id',
+        secretAccessKey: 's',
+      })
+      .attach();
+    const error = await testTool.rejectionOf(bucket.connect());
+    assert.equal(
+      error instanceof DeveloperError ? error.code : undefined,
+      'leyyo.cloud.aws.conflicting-credentials',
+    );
   });
 });
 
@@ -68,6 +92,23 @@ describe('[3.1] config', () => {
       endpoint: 'http://localstack:4566',
     });
   });
+
+  test('[3.1.2] reads the credential fields of @leyyo/cloud-aws under BUCKET_AWS_*', () => {
+    vi.stubEnv('BUCKET_AWS_NAME', 'files');
+    vi.stubEnv('BUCKET_AWS_PROFILE', 'dev');
+    vi.stubEnv('BUCKET_AWS_ROLE_ARN', 'arn:aws:iam::1:role/files');
+    vi.stubEnv('BUCKET_AWS_ROLE_SESSION_NAME', 'files');
+    vi.stubEnv('BUCKET_AWS_EXTERNAL_ID', 'ext');
+    vi.stubEnv('BUCKET_AWS_SESSION_TOKEN', undefined);
+    const main = BucketAws.create().configure(BUCKET_AWS_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    testMatch.like(main.$leyyo.options(), {
+      profile: 'dev',
+      roleArn: 'arn:aws:iam::1:role/files',
+      roleSessionName: 'files',
+      externalId: 'ext',
+    });
+  });
 });
 
 describe('[3.2] sealed fields', () => {
@@ -79,12 +120,18 @@ describe('[3.2] sealed fields', () => {
     testMatch.same(sealed, [
       'accessKeyId',
       'endpoint',
+      'externalId',
       'forcePathStyle',
       'name',
       'prefix',
+      'profile',
       'region',
+      'roleArn',
+      'roleSessionName',
       'secretAccessKey',
+      'sessionToken',
       'shouldCreate',
+      'webIdentityTokenFile',
     ]);
   });
 });

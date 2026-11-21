@@ -38,6 +38,7 @@ import {
   type BucketWrite,
   type BucketHook,
 } from '@leyyo/bucket';
+import { awsCredentials } from '@leyyo/cloud-aws';
 import { BucketS3Config, type BucketS3Options } from './config/s3.config.ts';
 
 const log = logger.named('leyyo.bucket.BucketS3');
@@ -422,11 +423,12 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
 
   /**
    * The client config: the preset, `.native(...)` over it, the options over both.
-   * @throws {DeveloperError} `leyyo.bucket.invalid-options` without the endpoint it needs.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-options` without the endpoint it needs;
+   * `leyyo.cloud.aws.*` when the credential options don't fit together (half a key pair, ...).
    */
   private _configOf(): S3ClientConfig {
-    const { endpoint, region, accessKeyId, secretAccessKey, forcePathStyle, requestTimeoutMs } =
-      this.resolved();
+    const options = this.resolved();
+    const { endpoint, region, forcePathStyle, requestTimeoutMs } = options;
     const ms = this.requestTimeoutOf();
     if (this.isEndpointRequired && (endpoint === undefined || endpoint === '')) {
       throw new DeveloperError(
@@ -447,14 +449,16 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         bucket: this.name,
       });
     }
-    const hasKey = accessKeyId !== undefined && secretAccessKey !== undefined;
+    // The keys of every S3 driver; bucket-aws adds a profile, a role and a web identity. Without
+    // them the SDK's default chain.
+    const credentials = awsCredentials.sdkProviderOf(options);
     return {
       ...this.preset,
       ...this._library,
       ...(endpoint === undefined ? {} : { endpoint }),
       ...(region === undefined ? {} : { region }),
       ...(forcePathStyle === undefined ? {} : { forcePathStyle }),
-      ...(hasKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
+      ...(credentials === undefined ? {} : { credentials }),
       // The handler's requestTimeout only logs unless told to throw, and it would limit a whole
       // upload; the limit is on a socket that stays idle (a stalled storage) and on the connect.
       ...(requestTimeoutMs === undefined && this._library.requestHandler !== undefined

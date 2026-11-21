@@ -17,8 +17,8 @@ export interface BucketS3Options extends BucketOptions {
   /** The region; the vendor's default when missing. */
   readonly region?: string | undefined;
   /**
-   * The access key; with `secretAccessKey`. Without both, the SDK's default chain gives the
-   * credentials (environment, profile, instance role).
+   * The access key; with `secretAccessKey` (one without the other is a `DeveloperError`). Without
+   * both, the SDK's default chain gives the credentials (environment, profile, instance role).
    */
   readonly accessKeyId?: string | undefined;
   /** The secret of the access key. */
@@ -37,8 +37,8 @@ export class BucketS3CommonConfig extends BucketCommonConfig implements BucketS3
   @Field('leyyo.core.PlainText | undefined') @Sealed() endpoint: string | undefined;
   /** The region; the vendor's default when missing. */
   @Field('leyyo.core.PlainText | undefined') @Sealed() region: string | undefined;
-  /** The access key; the SDK's default chain without it. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() accessKeyId: string | undefined;
+  /** The access key, a secret; the SDK's default chain without it. */
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() accessKeyId: string | undefined;
   /** The secret of the access key. */
   @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() secretAccessKey:
     string | undefined;

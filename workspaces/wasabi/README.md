@@ -59,7 +59,7 @@ AWS SDK. Without an access key the SDK's default chain gives the credentials.
 | --------------------------------- | -------------------- | ---------- | ------ | ------- |
 | `BUCKET_WASABI_ENDPOINT`          | text \| undefined    | (optional) |        |         |
 | `BUCKET_WASABI_REGION`            | text \| undefined    | (optional) |        |         |
-| `BUCKET_WASABI_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_WASABI_ACCESS_KEY_ID`     | text \| undefined    | (optional) | secret |         |
 | `BUCKET_WASABI_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
 | `BUCKET_WASABI_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
 

@@ -52,7 +52,7 @@ AWS SDK. Without an access key the SDK's default chain gives the credentials.
 | ----------------------------- | -------------------- | ---------- | ------ | ------- |
 | `BUCKET_B2_ENDPOINT`          | text \| undefined    | (optional) |        |         |
 | `BUCKET_B2_REGION`            | text \| undefined    | (optional) |        |         |
-| `BUCKET_B2_ACCESS_KEY_ID`     | text \| undefined    | (optional) |        |         |
+| `BUCKET_B2_ACCESS_KEY_ID`     | text \| undefined    | (optional) | secret |         |
 | `BUCKET_B2_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
 | `BUCKET_B2_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
 

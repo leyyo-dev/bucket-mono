@@ -1,6 +1,7 @@
 import type { TokenCredential } from '@azure/identity';
 import type { AnonymousCredential, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
+import { azureCredentials, type AzureCredentialsOptions } from '@leyyo/cloud-azure';
 import { Config, Field, Sealed, Secret } from '@leyyo/core';
 
 /** The FQN of `BucketAzureConfig`, its token in `.configure(...)`. */
@@ -8,9 +9,10 @@ export const BUCKET_AZURE_CONFIG = 'leyyo.bucket.azure.BucketAzureConfig';
 
 /**
  * The options of an Azure Blob container, as its config carries them: a connection string, or the
- * blob endpoint of the account whose credential only the options give (`BucketAzureOptions`).
+ * blob endpoint of the account with a SAS or the Entra ID credentials of `@leyyo/cloud-azure`. A
+ * credential object comes only from code (`BucketAzureOptions`).
  */
-export interface BucketAzureConf extends BucketOptions {
+export interface BucketAzureConf extends BucketOptions, AzureCredentialsOptions {
   /** The container. */
   readonly name: string;
   /**
@@ -29,8 +31,8 @@ export interface BucketAzureConf extends BucketOptions {
 export interface BucketAzureOptions extends BucketAzureConf {
   /**
    * The credential of `url`: the account key, a token credential of `@azure/identity` or
-   * anonymous. Without it a `url` with a SAS is used as it is, any other `url` with
-   * `DefaultAzureCredential` (environment, workload identity, managed identity).
+   * anonymous. Without it a `url` with a SAS is used as it is, any other `url` with the Entra ID
+   * options of `@leyyo/cloud-azure` (`DefaultAzureCredential` without a source).
    */
   readonly credential?:
     StorageSharedKeyCredential | TokenCredential | AnonymousCredential | undefined;
@@ -41,10 +43,15 @@ export interface BucketAzureOptions extends BucketAzureConf {
  * (`.configure(BUCKET_AZURE_CONFIG)`). The Azure library reads no environment variable of its own
  * and both fields are secrets, so there are no aliases. A credential object cannot come from the
  * environment: with the config, the bucket uses a connection string, a URL with a SAS, or a URL with
- * `DefaultAzureCredential`.
+ * the Entra ID fields of `@leyyo/cloud-azure` (`_TENANT_ID`, `_CLIENT_ID`, `_CLIENT_SECRET`,
+ * `_CLIENT_CERTIFICATE_PATH`, `_CLIENT_CERTIFICATE_PASSWORD`, `_FEDERATED_TOKEN_FILE`,
+ * `_MANAGED_IDENTITY_CLIENT_ID`, `_AUTHORITY_HOST`; `DefaultAzureCredential` without a source).
  */
 @Config(BUCKET_AZURE_CONFIG, { prefix: 'BUCKET_AZURE', onDemand: true })
-export class BucketAzureConfig extends BucketCommonConfig implements BucketAzureConf {
+export class BucketAzureConfig
+  extends azureCredentials.fieldsOf(BucketCommonConfig)
+  implements BucketAzureConf
+{
   /** `BUCKET_AZURE_CONNECTION_STRING`: the connection string of the account. */
   @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() connectionString:
     string | undefined;

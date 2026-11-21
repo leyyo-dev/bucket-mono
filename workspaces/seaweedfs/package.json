@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-seaweedfs",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "The SeaweedFS driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",

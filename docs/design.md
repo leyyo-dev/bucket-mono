@@ -115,14 +115,14 @@ and the SFTP driver read it, with no copy of their own (2026-11-16).
 
 ## Drivers
 
-| Driver   | Library                   | Notes                                                              |
-| -------- | ------------------------- | ------------------------------------------------------------------ |
-| `fs`     | Node.js                   | a mounted folder; objects at SHA-1 paths, metadata by key          |
-| `sftp`   | `@leyyo/legacy-sftp`      | the layout of `fs` on an SFTP server, through legacy-sftp          |
-| `s3`     | AWS SDK v3                | the generic S3 driver; each vendor has its own package built on it |
-| `gcs`    | `@google-cloud/storage`   | default credentials chain without options                          |
-| `azure`  | `@azure/storage-blob`     | connection string, or `url` with `DefaultAzureCredential`          |
-| `gridfs` | `@leyyo/document-mongodb` | MongoDB `GridFSBucket`; no links, no conditional write             |
+| Driver   | Library                   | Notes                                                                                  |
+| -------- | ------------------------- | -------------------------------------------------------------------------------------- |
+| `fs`     | Node.js                   | a mounted folder; objects at SHA-1 paths, metadata by key                              |
+| `sftp`   | `@leyyo/legacy-sftp`      | the layout of `fs` on an SFTP server, through legacy-sftp                              |
+| `s3`     | AWS SDK v3                | the generic S3 driver; each vendor has its own package built on it                     |
+| `gcs`    | `@google-cloud/storage`   | `credentialsJson` or impersonation of `@leyyo/cloud-gcp`, else the default chain       |
+| `azure`  | `@azure/storage-blob`     | connection string, or `url` with a SAS or the Entra ID options of `@leyyo/cloud-azure` |
+| `gridfs` | `@leyyo/document-mongodb` | MongoDB `GridFSBucket`; no links, no conditional write                                 |
 
 Each S3 vendor is a package of its own (decided 2026-11-08), built on `BucketS3` with its own
 config and keys (`dsr.5.7`): `@leyyo/bucket-aws`, `-minio`, `-ceph`, `-garage`, `-seaweedfs`, `-r2`,

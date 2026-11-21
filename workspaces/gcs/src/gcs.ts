@@ -26,6 +26,7 @@ import {
   type BucketWrite,
   type BucketHook,
 } from '@leyyo/bucket';
+import { gcpCredentials } from '@leyyo/cloud-gcp';
 import { BucketGcsConfig, type BucketGcsOptions } from './config/gcs.config.ts';
 
 const log = logger.named('leyyo.bucket.BucketGcs');
@@ -47,6 +48,9 @@ export class BucketGcsSetup extends BucketSetup<
 
 /** The keys of the client's options that the options of the bucket set. */
 const OWN_KEYS = ['projectId', 'apiEndpoint'] as const;
+
+/** The options of `.native(...)` that log in; with one, the credentials of the options are not used. */
+const NATIVE_LOGINS = ['authClient', 'credentials', 'keyFilename'] as const;
 
 /** A scheme at the start of an endpoint. */
 const SCHEME = /^\w+:\/\//;
@@ -107,16 +111,32 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
 
   /**
    * Creates the client: `.native(...)`, the options over it. With an endpoint the client goes to
-   * it also when `STORAGE_EMULATOR_HOST` names another one.
+   * it also when `STORAGE_EMULATOR_HOST` names another one. The login: what `.native(...)` gives
+   * (`authClient`, `credentials`), else the credentials of `@leyyo/cloud-gcp` when the options name
+   * a source (`credentialsJson`, `impersonateServiceAccount`), else the library's own Application
+   * Default Credentials.
+   * @throws {DeveloperError} `leyyo.cloud.gcp.invalid-credentials` when `credentialsJson` is not a
+   * JSON object.
    */
-  protected open(): Promise<Storage> {
+  protected async open(): Promise<Storage> {
     const options = this._optionsOf();
+    const resolved = this.resolved();
+    // `credentials` and `keyFilename` are deprecated by the library, but an application may still
+    // give them; read by name, so they are only noticed, never used here.
+    const library = this._library as Readonly<Record<string, unknown>>;
+    const hasOwnLogin = NATIVE_LOGINS.some((i) => library[i] !== undefined);
+    if (!hasOwnLogin && gcpCredentials.hasSource(resolved)) {
+      // The GoogleAuth of @leyyo/cloud-gcp may come from another copy of google-auth-library,
+      // whose private members TypeScript tells apart; the library only calls its public API.
+      const auth: unknown = await gcpCredentials.authOf(resolved);
+      options.authClient = auth as NonNullable<StorageOptions['authClient']>;
+    }
     const storage = new Storage(options);
     if (options.apiEndpoint !== undefined) {
       // The library takes STORAGE_EMULATOR_HOST over apiEndpoint for its JSON API requests.
       storage.baseUrl = `${storage.apiEndpoint}/storage/v1`;
     }
-    return Promise.resolve(storage);
+    return storage;
   }
 
   protected shut(): Promise<void> {
