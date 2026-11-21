@@ -44,7 +44,7 @@ BucketGcs.configure(BUCKET_GCS_CONFIG); // main: BUCKET_GCS_*
 BucketGcs.named('reports').configure(BUCKET_GCS_CONFIG); // BUCKET_GCS_REPORTS_*
 
 BucketGcs.create('avatars')
-  .configure({ name: 'prod-avatars', projectId: 'acme' }) // the options, no environment
+  .configure({ name: 'prod-avatars', projectId: 'velo' }) // the options, no environment
   .native({ retryOptions: { maxRetries: 5 } }) // the Storage options; optional
   .attach();
 ```

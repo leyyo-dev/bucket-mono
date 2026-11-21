@@ -79,7 +79,7 @@ without it a missing bucket folder is `BucketNotFoundError`.
 ├── .leyyo-intents/uploads/           one file per write or delete under way (below)
 ├── .leyyo-meta/
 │   └── uploads/                      the bucket's metadata, one file per key, by the key's path
-│       └── tenants/acme/docs/
+│       └── tenants/velo/docs/
 │           └── a.txt.json            { key, hash, file, size, lastModified, etag, contentType, ... }
 └── uploads/                          the bucket's objects, by the SHA-1 of the full key
     └── 7c2/

@@ -42,7 +42,7 @@ BucketAzure.configure(BUCKET_AZURE_CONFIG); // main: BUCKET_AZURE_*
 BucketAzure.named('archive').configure(BUCKET_AZURE_CONFIG); // BUCKET_AZURE_ARCHIVE_*
 
 BucketAzure.create('invoices')
-  .configure({ name: 'invoices', url: 'https://acme.blob.core.windows.net' }) // DefaultAzureCredential
+  .configure({ name: 'invoices', url: 'https://velo.blob.core.windows.net' }) // DefaultAzureCredential
   .native({ retryOptions: { maxTries: 3 } }) // the pipeline options; optional
   .attach();
 ```
