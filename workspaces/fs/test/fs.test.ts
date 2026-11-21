@@ -509,11 +509,6 @@ async function intentsOf(bucketName: string): Promise<string[]> {
 }
 
 /** Waits until `isDone` holds, at most a second. */
-async function until(isDone: () => Promise<boolean>): Promise<void> {
-  for (let index = 0; index < 50 && !(await isDone()); index++) {
-    await testTool.settle(20);
-  }
-}
 
 /** Sets the time of a file two days back, older than the default sweep age. */
 async function age(path: string): Promise<void> {
@@ -541,7 +536,10 @@ describe('[2.8] sweep', () => {
       .attach();
     await bucket.connect();
     // The sweep of connect runs in the background; the start does not wait for it.
-    await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 1);
+    await testTool.until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 1, {
+      timeoutMs: 1000,
+      intervalMs: 20,
+    });
     testMatch.same(await readdir(join(own, '.leyyo-tmp')), ['fresh-upload']);
     await bucket.close();
   });
@@ -557,7 +555,10 @@ describe('[2.8] sweep', () => {
       .configure({ name: 'files', root: own, shouldCreate: true, sweep: { limit: 2 } })
       .attach();
     await bucket.connect();
-    await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length < 3);
+    await testTool.until(async () => (await readdir(join(own, '.leyyo-tmp'))).length < 3, {
+      timeoutMs: 1000,
+      intervalMs: 20,
+    });
     await testTool.settle(20);
     assert.equal((await readdir(join(own, '.leyyo-tmp'))).length, 1);
     testMatch.same(await bucket.sweep(), {
@@ -579,7 +580,10 @@ describe('[2.8] sweep', () => {
     const stale = join(own, '.leyyo-tmp', 'stale-upload');
     await writeFile(stale, 'half');
     await age(stale);
-    await until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 0);
+    await testTool.until(async () => (await readdir(join(own, '.leyyo-tmp'))).length === 0, {
+      timeoutMs: 1000,
+      intervalMs: 20,
+    });
     testMatch.same(await readdir(join(own, '.leyyo-tmp')), []);
     await bucket.close();
   });
@@ -864,7 +868,10 @@ describe('[2.9] metadata and data', () => {
     await bucket.connect();
     const marker = join(own, '.leyyo-meta', 'files', '.leyyo-layout');
     // The sweep of connect runs in the background.
-    await until(async () => (await stat(marker).catch(() => undefined)) !== undefined);
+    await testTool.until(async () => (await stat(marker).catch(() => undefined)) !== undefined, {
+      timeoutMs: 1000,
+      intervalMs: 20,
+    });
     const meta = JSON.parse(
       await readFile(join(own, '.leyyo-meta', 'files', 'a.txt.json'), 'utf8'),
     ) as { file?: string; etag: string };
@@ -1006,7 +1013,10 @@ describe('[2.9] metadata and data', () => {
     ref.bucket = bucket;
     await bucket.connect();
     const marker = join(own, '.leyyo-meta', 'files', '.leyyo-layout');
-    await until(async () => (await stat(marker).catch(() => undefined)) !== undefined);
+    await testTool.until(async () => (await stat(marker).catch(() => undefined)) !== undefined, {
+      timeoutMs: 1000,
+      intervalMs: 20,
+    });
     assert.equal(races.size, 0);
     assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'new');
     assert.equal(new TextDecoder().decode(await bucket.read('b.txt')), 'new');
@@ -1051,7 +1061,10 @@ describe('[2.9] metadata and data', () => {
       .attach();
     await bucket.connect();
     const marker = join(own, '.leyyo-meta', 'files', '.leyyo-layout');
-    await until(async () => (await stat(marker).catch(() => undefined)) !== undefined);
+    await testTool.until(async () => (await stat(marker).catch(() => undefined)) !== undefined, {
+      timeoutMs: 1000,
+      intervalMs: 20,
+    });
     assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
     const now = JSON.parse(
       await readFile(join(own, '.leyyo-meta', 'files', 'a.txt.json'), 'utf8'),
