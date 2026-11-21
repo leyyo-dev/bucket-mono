@@ -8,10 +8,9 @@ import {
   OnShutdown,
 } from '@leyyo/core';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
-import { buckets, type BucketPoolImpl } from './pool.ts';
+import { buckets } from './pool.ts';
 
 // The pool with the methods the package uses itself.
-const bucketPool = buckets as BucketPoolImpl;
 const log = logger.named('leyyo.bucket.BucketHost');
 
 /**
@@ -28,9 +27,9 @@ export class BucketHost {
    */
   @OnBootstrap()
   async connect(): Promise<void> {
-    bucketPool.verify();
+    buckets.$leyyo.verify();
     await Promise.all(
-      bucketPool.list().map((b) =>
+      buckets.list().map((b) =>
         connections.open({
           area: 'bucket',
           name: b.name,
@@ -50,7 +49,7 @@ export class BucketHost {
   @OnShutdown()
   async close(): Promise<void> {
     connections.stop('bucket');
-    const list = bucketPool.list();
+    const list = buckets.list();
     const results = await Promise.allSettled(list.map((b) => b.close()));
     results.forEach((r, index) => {
       if (r.status === 'rejected') {
@@ -61,7 +60,7 @@ export class BucketHost {
 
   /** A non-critical check per connection, registered once per process. */
   private _registerChecks(): void {
-    for (const connection of bucketPool.list()) {
+    for (const connection of buckets.list()) {
       const name = `bucket-${connection.name}`;
       if (!healthChecks.has(name)) {
         healthChecks.register({

@@ -11,10 +11,9 @@ import {
 } from '@leyyo/core';
 import { BUCKET_DEFAULT_NAME, type BucketBase, type BucketSettings } from './base.ts';
 import type { BucketHook } from './hooks.ts';
-import { buckets, type BucketPoolImpl } from './pool.ts';
+import { buckets } from './pool.ts';
 
 // The pool with the methods the package uses itself.
-const bucketPool = buckets as BucketPoolImpl;
 
 /**
  * Creates a bucket from where its settings come from, its name, `.native(...)` and its
@@ -75,7 +74,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
       owner: '@leyyo/bucket',
       skipCreator: true,
     });
-    bucketPool.track(this);
+    buckets.$leyyo.track(this);
   }
 
   /**
@@ -150,7 +149,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
       owner: '@leyyo/bucket',
     });
     const bucket = this._build();
-    bucketPool.add(this, bucket);
+    buckets.$leyyo.add(this, bucket);
     return bucket;
   }
 
@@ -163,7 +162,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
       build: () => {
         this._assertOpen();
         const bucket = this._build();
-        bucketPool.untrack(this);
+        buckets.$leyyo.untrack(this);
         return bucket;
       },
     };

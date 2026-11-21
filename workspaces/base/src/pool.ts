@@ -43,10 +43,63 @@ export interface BucketPool {
   hook(hook: BucketHook | HookTransport, options?: HookAddOptions): void;
   /** Only for tests: forgets every connection, setup and hook without closing them. */
   $testReset(): void;
+  /**
+   * Members only leyyo packages use.
+   * @internal
+   */
+  readonly $leyyo: BucketPoolLeyyo;
+}
+
+/**
+ * The members of `BucketPool` only leyyo packages use: its `$leyyo` view.
+ * @internal
+ */
+interface BucketPoolLeyyo {
+  /** Remembers a setup until it is attached. */
+  track(setup: object): void;
+
+  /** Forgets a setup that was built outside the pool (`BucketSetup.$leyyo.build()`). */
+  untrack(setup: object): void;
+
+  /**
+   * Adds an attached connection.
+   * @throws {DeveloperError} `leyyo.bucket.duplicate-name`.
+   */
+  add(setup: object, bucket: BucketBase): void;
+
+  /**
+   * Attaches every setup left without `.attach()`, in the order they were created; the host calls
+   * it before it opens the connections.
+   */
+  verify(): void;
 }
 
 /** The pool with the methods the package uses itself; not exported from the package. */
-export class BucketPoolImpl implements BucketPool {
+class BucketPoolImpl implements BucketPool {
+  private _view: BucketPoolLeyyo | undefined;
+
+  /**
+   * Members only leyyo packages use.
+   * @internal
+   */
+  get $leyyo(): BucketPoolLeyyo {
+    this._view ??= {
+      track: (setup) => {
+        this._track(setup);
+      },
+      untrack: (setup) => {
+        this._untrack(setup);
+      },
+      add: (setup, bucket) => {
+        this._add(setup, bucket);
+      },
+      verify: () => {
+        this._verify();
+      },
+    };
+    return this._view;
+  }
+
   private readonly _buckets = new Map<string, BucketBase>();
   private readonly _pending = new Set<object>();
 
@@ -103,12 +156,12 @@ export class BucketPoolImpl implements BucketPool {
   }
 
   /** Remembers a setup until it is attached. */
-  track(setup: object): void {
+  private _track(setup: object): void {
     this._pending.add(setup);
   }
 
   /** Forgets a setup that was built outside the pool (`BucketSetup.$leyyo.build()`). */
-  untrack(setup: object): void {
+  private _untrack(setup: object): void {
     this._pending.delete(setup);
   }
 
@@ -116,7 +169,7 @@ export class BucketPoolImpl implements BucketPool {
    * Adds an attached connection.
    * @throws {DeveloperError} `leyyo.bucket.duplicate-name`.
    */
-  add(setup: object, bucket: BucketBase): void {
+  private _add(setup: object, bucket: BucketBase): void {
     this._pending.delete(setup);
     if (this._buckets.has(bucket.name)) {
       throw new DeveloperError(
@@ -136,7 +189,7 @@ export class BucketPoolImpl implements BucketPool {
    * Attaches every setup left without `.attach()`, in the order they were created; the host calls
    * it before it opens the connections.
    */
-  verify(): void {
+  private _verify(): void {
     for (const setup of [...this._pending]) {
       (setup as { attach(): unknown }).attach();
     }
