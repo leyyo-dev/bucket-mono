@@ -1,12 +1,13 @@
 import {
   attachGuard,
+  type ConfigClass,
+  type ConfigRef,
   connections,
   DeveloperError,
   HookSet,
-  sourceSettings,
-  type ConfigClass,
-  type ConfigRef,
   type HookTransport,
+  setupChecks,
+  sourceSettings,
   type TransportHookOptions,
 } from '@leyyo/core';
 import { BUCKET_DEFAULT_NAME, type BucketBase, type BucketSettings } from './base.ts';
@@ -35,7 +36,7 @@ export interface BucketSetupLeyyo<D extends BucketBase> {
    * Creates the connection without adding it to the pool, for a package that owns it: no
    * `attachGuard`, no name in `buckets`; the package opens and closes it.
    * @throws {DeveloperError} `leyyo.bucket.missing-options`, `leyyo.bucket.no-config`,
-   * `leyyo.bucket.attached`.
+   * `leyyo.core.setup.attached`.
    */
   build(): D;
 }
@@ -82,7 +83,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
    * at bootstrap from the environment and the config files: the FQN token (`BUCKET_S3_CONFIG`),
    * the config class, or an arrow returning it. A connection named other than `main` reads
    * `<PREFIX>_<NAME>_*` (`BUCKET_S3_AVATARS_NAME`).
-   * @throws {DeveloperError} `leyyo.bucket.repeated-option`, `leyyo.bucket.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   configure(value: O | ConfigRef<C>): this {
     this._assertOpen();
@@ -94,7 +95,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
   /**
    * The library's own options, which no environment variable carries (TLS objects, credential objects,
    * timeouts of the client). Leyyo's own settings win over them; the driver says which.
-   * @throws {DeveloperError} `leyyo.bucket.repeated-option`, `leyyo.bucket.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   native(options: L): this {
     this._assertOpen();
@@ -107,7 +108,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
    * Makes the connection optional: the application starts without it. When it cannot open, it is
    * logged once as down and tried again in the background; its operations fail at once with
    * `BucketUnavailableError` until it is back. Every connection is required otherwise.
-   * @throws {DeveloperError} `leyyo.bucket.repeated-option`, `leyyo.bucket.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   optional(): this {
     this._assertOpen();
@@ -123,7 +124,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
    * method that may be called several times; each call adds a hook. A connection with hooks of its
    * own sends its events only to them, not to the defaults (`sourceHooks.hook` of `@leyyo/core`,
    * `buckets.hook`), unless a default was attached with `override`. Only the application attaches.
-   * @throws {DeveloperError} `leyyo.bucket.attached`, `leyyo.core.pool.attach-in-construction`,
+   * @throws {DeveloperError} `leyyo.core.setup.attached`, `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package`.
    */
   hook(value: BucketHook | HookTransport, options?: TransportHookOptions): this {
@@ -138,7 +139,7 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
    * Creates the connection and adds it to the pool; it opens at bootstrap.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.bucket.missing-options` without
-   * `.configure(...)`, `leyyo.bucket.no-config`, `leyyo.bucket.attached`,
+   * `.configure(...)`, `leyyo.bucket.no-config`, `leyyo.core.setup.attached`,
    * `leyyo.bucket.duplicate-name` and the checks of the connection.
    */
   attach(): D {
@@ -194,29 +195,10 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
   }
 
   private _assertOnce(value: unknown, method: string): void {
-    if (value !== undefined) {
-      throw new DeveloperError(
-        'leyyo.bucket.repeated-option',
-        `.${method}() can be called once on a bucket setup`,
-        {
-          method,
-          hint: 'Each setup method sets one group of options; a second call would silently replace the first.',
-          fix: `Pass everything in one .${method}(...) call on the "${this._name}" setup; for a second connection create another setup with another name.`,
-        },
-      );
-    }
+    setupChecks.once(value, method, { area: 'bucket', name: this._name, className: 'BucketS3' });
   }
 
   private _assertOpen(): void {
-    if (this._isUsed) {
-      throw new DeveloperError(
-        'leyyo.bucket.attached',
-        'This bucket setup is already attached; create a new one',
-        {
-          hint: 'A setup builds its connection once, at .attach() or at bootstrap; changing it afterwards would not reach the connection.',
-          fix: `Call .configure(...), .native(...) and .hook(...) before .attach() on the "${this._name}" setup; for another connection create a new setup, e.g. BucketS3.named('other-name').configure(...).`,
-        },
-      );
-    }
+    setupChecks.open(this._isUsed, { area: 'bucket', name: this._name, className: 'BucketS3' });
   }
 }

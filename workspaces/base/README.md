@@ -210,19 +210,19 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                              | Message                                                      |
-| --------------------------------- | ------------------------------------------------------------ |
-| `leyyo.bucket.attached`           | This bucket setup is already attached; create a new one      |
-| `leyyo.bucket.duplicate-name`     | A bucket of this name is already attached                    |
-| `leyyo.bucket.invalid-name`       | A bucket name is kebab-case                                  |
-| `leyyo.bucket.invalid-options`    | The prefix of a bucket is a key                              |
-| `leyyo.bucket.missing-options`    | A bucket setup needs .configure(...) before .attach()        |
-| `leyyo.bucket.no-links`           | This bucket cannot sign links                                |
-| `leyyo.bucket.not-found`          | No bucket of this name                                       |
-| `leyyo.bucket.not-open`           | The native client exists once the bucket is open             |
-| `leyyo.bucket.repeated-option`    | .${method}() can be called once on a bucket setup            |
-| `leyyo.bucket.stream-create-only` | canOverwrite: false needs a text or bytes body, not a stream |
-| `leyyo.bucket.wrong-class`        | The bucket of this name is of another class                  |
+| Code                               | Message                                                      |
+| ---------------------------------- | ------------------------------------------------------------ |
+| `leyyo.core.setup.attached`        | This bucket setup is already attached; create a new one      |
+| `leyyo.bucket.duplicate-name`      | A bucket of this name is already attached                    |
+| `leyyo.bucket.invalid-name`        | A bucket name is kebab-case                                  |
+| `leyyo.bucket.invalid-options`     | The prefix of a bucket is a key                              |
+| `leyyo.bucket.missing-options`     | A bucket setup needs .configure(...) before .attach()        |
+| `leyyo.bucket.no-links`            | This bucket cannot sign links                                |
+| `leyyo.bucket.not-found`           | No bucket of this name                                       |
+| `leyyo.bucket.not-open`            | The native client exists once the bucket is open             |
+| `leyyo.core.setup.repeated-option` | .${method}() can be called once on a bucket setup            |
+| `leyyo.bucket.stream-create-only`  | canOverwrite: false needs a text or bytes body, not a stream |
+| `leyyo.bucket.wrong-class`         | The bucket of this name is of another class                  |
 
 ## Literals
 

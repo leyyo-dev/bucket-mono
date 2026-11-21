@@ -46,7 +46,7 @@ describe('[3.2] setup', () => {
   test('[3.2.2] .configure() is called once', () => {
     assert.equal(
       testTool.codeOf(() => FakeBucket.create('a').configure(OPTIONS).configure(OPTIONS)),
-      'leyyo.bucket.repeated-option',
+      'leyyo.core.setup.repeated-option',
     );
   });
 
