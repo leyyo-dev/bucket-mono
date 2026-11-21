@@ -35,7 +35,7 @@ export class BucketHost {
           area: 'bucket',
           name: b.name,
           open: () => b.connect(),
-          probe: () => (b.isConnected ? b.ping() : b.connect()),
+          probe: () => connections.probe(b),
           unavailable: () => new BucketUnavailableError({ bucket: b.name, op: 'down' }),
         }),
       ),
