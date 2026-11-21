@@ -960,7 +960,8 @@ export abstract class BucketBase<
   protected warnOverridden(library: object, keys: readonly string[]): void {
     for (const key of keys) {
       if ((library as Record<string, unknown>)[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, {
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: key,
           bucket: this.name,
           driver: this.tech,
         });
