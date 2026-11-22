@@ -15,8 +15,8 @@ function clientConfigOf(bucket: BucketAws): Record<string, unknown> {
   return (bucket as unknown as { _configOf(): Record<string, unknown> })._configOf();
 }
 
-describe('[2.1] setup', () => {
-  test('[2.1.1] no endpoint is needed; the options win over the preset', () => {
+describe('setup', () => {
+  test('[bucket-t24] no endpoint is needed; the options win over the preset', () => {
     const bucket = BucketAws.create('preset')
       .configure({ name: 'x', region: 'eu-central-1', forcePathStyle: true })
       .attach();
@@ -26,14 +26,14 @@ describe('[2.1] setup', () => {
     testMatch.like(config, { region: 'eu-central-1', forcePathStyle: true });
   });
 
-  test('[2.1.2] a role is assumed through a provider of @leyyo/cloud-aws', () => {
+  test('[bucket-t25] a role is assumed through a provider of @leyyo/cloud-aws', () => {
     const bucket = BucketAws.create('role')
       .configure({ name: 'x', region: 'eu-central-1', roleArn: 'arn:aws:iam::1:role/files' })
       .attach();
     assert.equal(typeof clientConfigOf(bucket)['credentials'], 'function');
   });
 
-  test('[2.1.3] credential options that do not fit together fail at connect', async () => {
+  test('[bucket-t26] credential options that do not fit together fail at connect', async () => {
     const bucket = BucketAws.create('misfit')
       .configure({
         name: 'x',
@@ -54,7 +54,7 @@ describe('[2.1] setup', () => {
 // The suite runs when BUCKET_AWS_NAME is set (a bucket the credentials of the environment may
 // create objects in), with _REGION and the access key of the SDK's chain; skipped otherwise.
 const env = testTool.envOf('BUCKET_AWS');
-describe.skipIf(env['name'] === undefined)('[2.2] suite', () => {
+describe.skipIf(env['name'] === undefined)('suite', () => {
   bucketSuite(22, {
     attach: (name, prefix) =>
       BucketAws.create(name)
@@ -71,13 +71,13 @@ describe.skipIf(env['name'] === undefined)('[2.2] suite', () => {
   });
 });
 
-describe('[3.1] config', () => {
+describe('config', () => {
   afterEach(() => {
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.1.1] reads BUCKET_AWS_*, the variables of the AWS SDK as aliases', () => {
+  test('[bucket-t27] reads BUCKET_AWS_*, the variables of the AWS SDK as aliases', () => {
     vi.stubEnv('AWS_REGION', 'eu-west-1');
     vi.stubEnv('AWS_ENDPOINT_URL', 'http://localstack:4566');
     vi.stubEnv('BUCKET_AWS_NAME', 'files');
@@ -93,7 +93,7 @@ describe('[3.1] config', () => {
     });
   });
 
-  test('[3.1.2] reads the credential fields of @leyyo/cloud-aws under BUCKET_AWS_*', () => {
+  test('[bucket-t28] reads the credential fields of @leyyo/cloud-aws under BUCKET_AWS_*', () => {
     vi.stubEnv('BUCKET_AWS_NAME', 'files');
     vi.stubEnv('BUCKET_AWS_PROFILE', 'dev');
     vi.stubEnv('BUCKET_AWS_ROLE_ARN', 'arn:aws:iam::1:role/files');
@@ -111,8 +111,8 @@ describe('[3.1] config', () => {
   });
 });
 
-describe('[3.2] sealed fields', () => {
-  test('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[bucket-t29] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketAwsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)

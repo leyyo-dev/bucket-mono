@@ -51,8 +51,8 @@ function restError(code: string | undefined, status?: number): Error {
 
 const URL_ONLY = { name: 'x', url: 'https://account.blob.core.windows.net' };
 
-describe('[2.1] setup', () => {
-  test('[2.1.1] .configure() is required, and a connection string or a url at open', async () => {
+describe('setup', () => {
+  test('[bucket-t30] .configure() is required, and a connection string or a url at open', async () => {
     assert.equal(
       testTool.codeOf(() => BucketAzure.create('a').attach()),
       'leyyo.bucket.missing-options',
@@ -65,7 +65,7 @@ describe('[2.1] setup', () => {
     );
   });
 
-  test('[2.1.2] requestTimeoutMs of the options becomes the try timeout of the pipeline', () => {
+  test('[bucket-t31] requestTimeoutMs of the options becomes the try timeout of the pipeline', () => {
     const bucket = BucketAzure.create('timeout')
       .configure({ ...URL_ONLY, requestTimeoutMs: 1500 })
       .native({ retryOptions: { maxTries: 2, tryTimeoutInMs: 9000 } })
@@ -73,7 +73,7 @@ describe('[2.1] setup', () => {
     testMatch.same(pipelineOf(bucket), { retryOptions: { maxTries: 2, tryTimeoutInMs: 1500 } });
   });
 
-  test('[2.1.3] the connection string wins over the url and keeps the account key', async () => {
+  test('[bucket-t32] the connection string wins over the url and keeps the account key', async () => {
     const client = await clientOf(
       BucketAzure.create('both')
         .configure({ ...URL_ONLY, connectionString: 'UseDevelopmentStorage=true' })
@@ -83,7 +83,7 @@ describe('[2.1] setup', () => {
     assert.ok(client.credential instanceof azure.StorageSharedKeyCredential);
   });
 
-  test('[2.1.4] a url with a SAS is used as it is, any other with the Entra ID credential', async () => {
+  test('[bucket-t33] a url with a SAS is used as it is, any other with the Entra ID credential', async () => {
     const sas = await clientOf(
       BucketAzure.create('sas')
         .configure({ name: 'x', url: `${URL_ONLY.url}?sv=2024-01-01&sig=abc` })
@@ -104,7 +104,7 @@ describe('[2.1] setup', () => {
     assert.equal(given.credential, key);
   });
 
-  test('[2.1.5] a url without a SAS takes the credential of @leyyo/cloud-azure for the Entra ID options', async () => {
+  test('[bucket-t34] a url without a SAS takes the credential of @leyyo/cloud-azure for the Entra ID options', async () => {
     const token = {
       getToken: () => Promise.resolve({ token: 't', expiresOnTimestamp: Date.now() + 3_600_000 }),
     };
@@ -126,7 +126,7 @@ describe('[2.1] setup', () => {
     }
   });
 
-  test('[2.1.6] one way to authenticate: a credential, a connection string, a SAS or Entra ID', async () => {
+  test('[bucket-t35] one way to authenticate: a credential, a connection string, a SAS or Entra ID', async () => {
     const key = new azure.StorageSharedKeyCredential(
       'account',
       Buffer.from('key').toString('base64'),
@@ -149,8 +149,8 @@ describe('[2.1] setup', () => {
   });
 });
 
-describe('[2.2] errors', () => {
-  test('[2.2.1] maps the errors of the library by code, then by status, then by socket code', () => {
+describe('errors', () => {
+  test('[bucket-t36] maps the errors of the library by code, then by status, then by socket code', () => {
     const bucket = BucketAzure.create('errors').configure(URL_ONLY).attach();
     const cases: [unknown, abstract new (...args: never[]) => object][] = [
       [restError('BlobNotFound', 404), BucketObjectNotFoundError],
@@ -184,7 +184,7 @@ describe('[2.2] errors', () => {
 // my-azurite: UseDevelopmentStorage=true, container leyyo-test); skipped otherwise.
 const env = testTool.envOf('BUCKET_AZURE');
 const connectionString = env['connectionString'];
-describe.skipIf(connectionString === undefined)('[3] suite', () => {
+describe.skipIf(connectionString === undefined)('suite', () => {
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketAzure.create(name)
@@ -207,14 +207,14 @@ describe.skipIf(connectionString === undefined)('[3] suite', () => {
   });
 });
 
-describe('[4.1] config', () => {
+describe('config', () => {
   afterEach(() => {
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[4.1.1] the main bucket reads BUCKET_AZURE_*, another name its own keys', () => {
+  test('[bucket-t37] the main bucket reads BUCKET_AZURE_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_AZURE_NAME', 'files');
     vi.stubEnv('BUCKET_AZURE_CONNECTION_STRING', 'UseDevelopmentStorage=true');
     vi.stubEnv('BUCKET_AZURE_SHOULD_CREATE', 'true');
@@ -238,7 +238,7 @@ describe('[4.1] config', () => {
     assert.equal(invoices.prefix, 'tenants/acme');
   });
 
-  test('[4.1.2] a config without a connection string or a url fails at open', async () => {
+  test('[bucket-t38] a config without a connection string or a url fails at open', async () => {
     vi.stubEnv('BUCKET_AZURE_EMPTY_NAME', 'files');
     const bucket = BucketAzure.create('empty').configure(BUCKET_AZURE_CONFIG).attach();
     config.load({ sources: [envSource()] });
@@ -249,7 +249,7 @@ describe('[4.1] config', () => {
     );
   });
 
-  test('[4.1.3] the Entra ID fields of @leyyo/cloud-azure are read under BUCKET_AZURE_*', () => {
+  test('[bucket-t39] the Entra ID fields of @leyyo/cloud-azure are read under BUCKET_AZURE_*', () => {
     vi.stubEnv('BUCKET_AZURE_NAME', 'files');
     vi.stubEnv('BUCKET_AZURE_URL', 'https://acme.blob.core.windows.net');
     vi.stubEnv('BUCKET_AZURE_TENANT_ID', 'tenant');
@@ -265,8 +265,8 @@ describe('[4.1] config', () => {
   });
 });
 
-describe('[4.2] sealed fields', () => {
-  test('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[bucket-t40] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketAzureConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -289,7 +289,7 @@ describe('[4.2] sealed fields', () => {
   });
 });
 
-describe('[4.3] time limits (dsr.10.3)', () => {
+describe('time limits (dsr.10.3)', () => {
   /** The key of Azurite's well-known development account. */
   const DEV_KEY =
     'Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==';
@@ -336,7 +336,7 @@ describe('[4.3] time limits (dsr.10.3)', () => {
       .factories;
   }
 
-  test('[4.3.1] every request gets a limit, 5 minutes without requestTimeoutMs; 0 turns it off', async () => {
+  test('[bucket-t41] every request gets a limit, 5 minutes without requestTimeoutMs; 0 turns it off', async () => {
     const plain = await clientOf(BucketAzure.create('limit-default').configure(URL_ONLY).attach());
     const [limit] = factoriesOf(plain) as azure.RequestPolicyFactory[];
     let seen: number | undefined;
@@ -358,7 +358,7 @@ describe('[4.3] time limits (dsr.10.3)', () => {
     assert.equal(factoriesOf(off).length, 0);
   });
 
-  test('[4.3.2] a storage that never answers fails the call with BucketTimeoutError', async () => {
+  test('[bucket-t42] a storage that never answers fails the call with BucketTimeoutError', async () => {
     const server = await stallingServer();
     try {
       const bucket = BucketAzure.create('limit-silent')
@@ -374,7 +374,7 @@ describe('[4.3] time limits (dsr.10.3)', () => {
     }
   });
 
-  test('[4.3.3] a download whose body stalls fails with BucketTimeoutError', async () => {
+  test('[bucket-t43] a download whose body stalls fails with BucketTimeoutError', async () => {
     const server = await stallingServer();
     try {
       const bucket = BucketAzure.create('limit-body')
@@ -396,7 +396,7 @@ describe('[4.3] time limits (dsr.10.3)', () => {
       await server.close();
     }
   });
-  test('[4.3.4] a copy the storage keeps pending fails with BucketTimeoutError and is stopped on the storage', async () => {
+  test('[bucket-t44] a copy the storage keeps pending fails with BucketTimeoutError and is stopped on the storage', async () => {
     const seen: string[] = [];
     const server = createServer((request, response) => {
       const url = request.url ?? '';

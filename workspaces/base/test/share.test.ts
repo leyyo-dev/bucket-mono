@@ -39,14 +39,14 @@ afterEach(() => {
   buckets.$testReset();
 });
 
-describe('[8.1] shareOf (dsr.5.5)', () => {
-  test('[8.1.1] shares the attached connection with the same parameters', () => {
+describe('shareOf (dsr.5.5)', () => {
+  test('[bucket-t100] shares the attached connection with the same parameters', () => {
     const attached = new Root('files', { ...server, timeoutMs: undefined });
     const other = new Root('reports', { ...server, user: 'bob' });
     assert.equal(SharingBucket.share(new Root('main', server), [other, attached]), attached);
   });
 
-  test('[8.1.2] opens its own when the parameters, the native or the class differ', () => {
+  test('[bucket-t101] opens its own when the parameters, the native or the class differ', () => {
     const own = new Root('main', server, { keepaliveInterval: 1000 });
     const attached = [
       new Root('password', { ...server, password: 'other' }, { keepaliveInterval: 1000 }),
@@ -58,7 +58,7 @@ describe('[8.1] shareOf (dsr.5.5)', () => {
     assert.equal(SharingBucket.share(own, []), undefined);
   });
 
-  test('[8.1.3] several matches stop the start, naming them but not the values', () => {
+  test('[bucket-t102] several matches stop the start, naming them but not the values', () => {
     const attached = [new Root('one', server), new Root('two', { ...server })];
     let error: unknown;
     try {

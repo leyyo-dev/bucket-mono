@@ -75,8 +75,8 @@ function labelsOf(infra: RecordingInfra): string {
   return JSON.stringify([...infra.metrics.values()].flatMap((m) => m.calls.map((c) => c.labels)));
 }
 
-describe('[7.1] metrics', () => {
-  test('[7.1.1] operations are counted by result and timed, labelled by connection and op', async () => {
+describe('metrics', () => {
+  test('[bucket-t97] operations are counted by result and timed, labelled by connection and op', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const bucket = BucketMemory.create('avatars').configure({}).attach();
@@ -110,8 +110,8 @@ describe('[7.1] metrics', () => {
   });
 });
 
-describe('[7.2] get', () => {
-  test('[7.2.1] a body that breaks halfway counts as a failed get and reaches the health of the connection', async () => {
+describe('get', () => {
+  test('[bucket-t98] a body that breaks halfway counts as a failed get and reaches the health of the connection', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const bucket = BreakingBucket.create('downloads').configure({}).optional().attach();
@@ -130,7 +130,7 @@ describe('[7.2] get', () => {
     assert.equal(connections.find('bucket', 'downloads')?.isUp, false);
   });
 
-  test('[7.2.2] a body read to the end, or left early by the caller, counts as a done get', async () => {
+  test('[bucket-t99] a body read to the end, or left early by the caller, counts as a done get', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const bucket = BucketMemory.create('reads').configure({}).attach();

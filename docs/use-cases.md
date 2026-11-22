@@ -44,6 +44,8 @@ class AvatarService {
   the suites on real AWS, R2, B2, Wasabi, Spaces, GCS and Azure accounts are still to run
   (todo [1]).
 
+**bucket-u9**
+
 ## Signed links that cannot carry stored XSS (2026-11-08)
 
 **Situation.** A browser uploads a file through a signed URL and others download it the same way.
@@ -76,6 +78,8 @@ const download = await bucket.signUrl('docs/report.pdf'); // a download, never r
 **Why it is shaped this way.** Azure's SAS cannot bind the media type of an upload, so there the
 `get` side is the guard.
 
+**bucket-u10**
+
 ## Signed links on a plain folder (2026-11-08)
 
 **Situation.** A small installation keeps files on a disk or an NFS share, but the front end is
@@ -100,6 +104,8 @@ if (link === undefined) {
 - The signature covers the full key and the route's path, so a link of one tenant never opens
   another's objects, even with a shared secret.
 
+**bucket-u11**
+
 ## Create-only writes (2026-11-08)
 
 **Situation.** Two requests upload the same invoice number at once; the second must not overwrite
@@ -123,6 +129,8 @@ await bucket.put(`invoices/${number}.pdf`, pdf, { canOverwrite: false });
 - Whether the other S3 vendors (Wasabi, Spaces, Ceph, B2) keep the condition is still to be seen
   on accounts (todo [2]); until then they check first.
 
+**bucket-u12**
+
 ## One key rule, and tenants sharing a bucket with a prefix
 
 **Situation.** S3 accepts keys that Azure or a file system refuses; a key with `..` is a path
@@ -139,6 +147,8 @@ storage keeps unchanged. `prefix` is a folder every key is written under and com
 
 - An application can move between storages without renaming objects.
 - Lists, links and errors show keys without the prefix, so tenant code never sees it.
+
+**bucket-u13**
 
 ## A folder that behaves like object storage (2026-11-08, 2026-11-15)
 
@@ -159,6 +169,8 @@ same layout runs on SFTP (`@leyyo/bucket-sftp`).
 - A lost mount fails the start and the health check instead of filling the disk.
 - `list` walks in key order by prefix and stops once its page is full.
 
+**bucket-u14**
+
 ## GridFS for installations that already run MongoDB (2026-11-13)
 
 **Situation.** A small installation has MongoDB and nothing else; adding an object storage is one
@@ -175,6 +187,8 @@ links; downloads go through the service.
 - The same code as on S3 until the installation grows; then a setup line changes.
 - A write uploads a new revision and deletes the older ones, so a reader sees the old or the new
   object, never a mix.
+
+**bucket-u15**
 
 ## One error class set, throttling as 429 (2026-11-14, 2026-11-15)
 
@@ -193,6 +207,8 @@ connection down), `BucketNotFoundError` (500, the bucket itself), and more.
 - Callers recognize errors by class on fifteen storages.
 - Throttling fails one call; it never marks the connection down.
 
+**bucket-u16**
+
 ## Downloads that cannot hold a connection forever (2026-11-16)
 
 **Situation.** A client opens a download and stops reading. The stream holds a socket, a file
@@ -207,6 +223,8 @@ default) fails with `BucketTimeoutError` and gives back its connection, file or 
 **What it brings.**
 
 - Slow or vanished clients cannot exhaust the pool.
+
+**bucket-u17**
 
 ## A memory bucket, a shared suite, health and metrics
 
@@ -223,10 +241,14 @@ bucket passes the suite too); a health check `bucket-<name>` per connection and
 
 - Unit tests without a storage server, with production rules.
 
+**bucket-u18**
+
 ## Signed CDN links (planned, todo [6])
 
 Links point at the storage itself today. A CDN in front of public objects, with signed CDN URLs,
 is planned for the end of the leyyo work (the user, 2026-11-13).
+
+**bucket-u19**
 
 ## At parity with NestJS
 
@@ -234,3 +256,5 @@ is planned for the end of the leyyo work (the user, 2026-11-13).
   `native` gives their clients for anything the base does not cover.
 - Several disks behind one API: Flydrive offers that too, with fewer drivers and without the link
   and error rules above.
+
+**bucket-u20**

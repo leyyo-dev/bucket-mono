@@ -22,8 +22,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[5.1] health checks', () => {
-  test('[5.1.5] refused credentials, a missing bucket or a timeout fail that call only; the connection stays up', async () => {
+describe('health checks', () => {
+  test('[bucket-t92] refused credentials, a missing bucket or a timeout fail that call only; the connection stays up', async () => {
     config.load({ sources: [testTool.source()] });
     const cache = FakeBucket.create('cache').configure({}).optional().attach();
     const host = new BucketHost();
@@ -49,7 +49,7 @@ describe('[5.1] health checks', () => {
     await cache.put('a.txt', 'x');
   });
 
-  test('[5.1.6] throttling is BucketQuotaError (429, 2026-11-15); it fails that call only', async () => {
+  test('[bucket-t93] throttling is BucketQuotaError (429, 2026-11-15); it fails that call only', async () => {
     config.load({ sources: [testTool.source()] });
     const cache = FakeBucket.create('cache').configure({}).optional().attach();
     const host = new BucketHost();
@@ -65,7 +65,7 @@ describe('[5.1] health checks', () => {
     await cache.put('a.txt', 'x');
   });
 
-  test('[5.1.7] a driver may report throttling as BucketQuotaError', () => {
+  test('[bucket-t94] a driver may report throttling as BucketQuotaError', () => {
     const bucket = FakeBucket.create('reported').configure({}).attach();
     const reported = BucketReportedError.of(BucketQuotaError, 'throttled', new Error('SlowDown'));
     assert.ok(bucket.mapError(reported, 'put', 'a.txt') instanceof BucketQuotaError);

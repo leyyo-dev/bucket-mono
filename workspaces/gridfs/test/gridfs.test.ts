@@ -43,12 +43,12 @@ function clearKeys(): void {
   }
 }
 
-describe('[2.1] setup', () => {
+describe('setup', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[2.1.1] has no links: signUrl is a developer error', async () => {
+  test('[bucket-t161] has no links: signUrl is a developer error', async () => {
     const bucket = BucketGridfs.create('links')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
@@ -58,14 +58,14 @@ describe('[2.1] setup', () => {
     testMatch.like(error, { code: 'leyyo.bucket.no-links', params: { tech: 'gridfs' } });
   });
 
-  test('[2.1.2] the store exists only while the bucket is open', () => {
+  test('[bucket-t162] the store exists only while the bucket is open', () => {
     const bucket = BucketGridfs.create('store')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
     assert.throws(() => bucket.store, DeveloperError);
   });
 
-  test('[2.1.3] a server that cannot be reached fails the start with BucketUnavailableError', async () => {
+  test('[bucket-t163] a server that cannot be reached fails the start with BucketUnavailableError', async () => {
     const bucket = BucketGridfs.create('unreachable')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .native({ serverSelectionTimeoutMS: 300, connectTimeoutMS: 300 })
@@ -76,7 +76,7 @@ describe('[2.1] setup', () => {
     assert.equal(bucket.isConnected, false);
   }, 20_000);
 
-  test('[2.1.4] a negative or fractional maxListScan stops the start before MongoDB is called', async () => {
+  test('[bucket-t164] a negative or fractional maxListScan stops the start before MongoDB is called', async () => {
     for (const [name, maxListScan] of [
       ['scan-negative', -1],
       ['scan-fraction', 1.5],
@@ -95,12 +95,12 @@ describe('[2.1] setup', () => {
   });
 });
 
-describe('[2.2] errors', () => {
+describe('errors', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[2.2.1] maps the errors of the driver by server code and by class', () => {
+  test('[bucket-t165] maps the errors of the driver by server code and by class', () => {
     const bucket = BucketGridfs.create('errors')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
@@ -122,7 +122,7 @@ describe('[2.2] errors', () => {
       assert.ok(bucket.mapError(error, 'get') instanceof cls);
     }
   });
-  test('[2.2.2] a timed-out socket or pool wait is BucketTimeoutError; a closed server is unavailable', () => {
+  test('[bucket-t166] a timed-out socket or pool wait is BucketTimeoutError; a closed server is unavailable', () => {
     const bucket = BucketGridfs.create('timeouts')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();
@@ -156,20 +156,20 @@ function serverOf(extra: Partial<BucketGridfsOptions> = {}): BucketGridfsOptions
   return { url: url ?? '', database, name: bucketName, shouldCreate: true, ...extra };
 }
 
-describe.skipIf(url === undefined)('[3] suite', () => {
+describe.skipIf(url === undefined)('suite', () => {
   bucketSuite(3, {
     attach: (name, prefix) => BucketGridfs.create(name).configure(serverOf({ prefix })).attach(),
   });
 });
 
-describe('[4.1] config', () => {
+describe('config', () => {
   afterEach(() => {
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[4.1.1] the main bucket reads BUCKET_GRIDFS_*, another name its own keys', () => {
+  test('[bucket-t167] the main bucket reads BUCKET_GRIDFS_*, another name its own keys', () => {
     clearKeys();
     vi.stubEnv('BUCKET_GRIDFS_URL', 'mongodb://one');
     vi.stubEnv('BUCKET_GRIDFS_DATABASE', 'files_db');
@@ -198,7 +198,7 @@ describe('[4.1] config', () => {
     assert.equal(reports.prefix, 'tenants/acme');
   });
 
-  test('[4.1.2] a key that is not set falls back to DOCUMENT_MONGODB_*; secrets never do', () => {
+  test('[bucket-t168] a key that is not set falls back to DOCUMENT_MONGODB_*; secrets never do', () => {
     clearKeys();
     vi.stubEnv('DOCUMENT_MONGODB_URL', 'mongodb://document');
     vi.stubEnv('DOCUMENT_MONGODB_DATABASE', 'shared_db');
@@ -218,7 +218,7 @@ describe('[4.1] config', () => {
     assert.equal(options.password, undefined);
   });
 
-  test('[4.1.3] the URL is required and never falls back', () => {
+  test('[bucket-t169] the URL is required and never falls back', () => {
     clearKeys();
     vi.stubEnv('DOCUMENT_MONGODB_URL', 'mongodb://document');
     vi.stubEnv('BUCKET_GRIDFS_DATABASE', 'files_db');
@@ -238,13 +238,13 @@ describe('[4.1] config', () => {
   });
 });
 
-describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
+describe.skipIf(url === undefined)('sharing (dsr.5.5)', () => {
   afterEach(() => {
     buckets.$testReset();
     documents.$testReset();
   });
 
-  test('[5.1.1] an attached MongoDB store with the same parameters is shared', async () => {
+  test('[bucket-t170] an attached MongoDB store with the same parameters is shared', async () => {
     const root = DocumentMongodb.create('files')
       .configure({ url: url ?? '', database })
       .attach();
@@ -259,7 +259,7 @@ describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
     await root.close();
   });
 
-  test('[5.1.2] other parameters or another .native(...) open a store of its own', async () => {
+  test('[bucket-t171] other parameters or another .native(...) open a store of its own', async () => {
     const other = DocumentMongodb.create('other')
       .configure({ url: url ?? '', database: 'another_db' })
       .attach();
@@ -277,7 +277,7 @@ describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
     assert.equal(own.isConnected, false);
   });
 
-  test('[5.1.3] several matching stores stop the start', async () => {
+  test('[bucket-t172] several matching stores stop the start', async () => {
     DocumentMongodb.create('one')
       .configure({ url: url ?? '', database })
       .attach();
@@ -294,7 +294,7 @@ describe.skipIf(url === undefined)('[5.1] sharing (dsr.5.5)', () => {
   });
 });
 
-describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
+describe.skipIf(url === undefined)('GridFS layout', () => {
   const prefix = `leyyo-gridfs/${String(process.pid)}-${String(Date.now())}`;
   let bucket: BucketGridfs;
 
@@ -312,7 +312,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     buckets.$testReset();
   });
 
-  test('[5.2.1] an object is a file named by its full key, its headers in the metadata', async () => {
+  test('[bucket-t173] an object is a file named by its full key, its headers in the metadata', async () => {
     const written = await bucket.put('a/b.txt', '0123456789', {
       contentType: 'text/plain',
       metadata: { owner_id: 'u-1' },
@@ -330,7 +330,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     );
   });
 
-  test('[5.2.2] a write replaces the object: one revision is left, its chunks too', async () => {
+  test('[bucket-t174] a write replaces the object: one revision is left, its chunks too', async () => {
     const first = await bucket.put('replaced.txt', 'first');
     const second = await bucket.put('replaced.txt', 'second, longer');
     assert.notEqual(second.etag, first.etag);
@@ -347,7 +347,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     );
   });
 
-  test('[5.2.3] reads the newest revision and lists the key once while two exist', async () => {
+  test('[bucket-t175] reads the newest revision and lists the key once while two exist', async () => {
     await bucket.put('two.txt', 'old');
     const upload = bucket.native.gridfs.openUploadStream(`${prefix}/two.txt`, {
       metadata: { contentType: 'text/plain', user: {} },
@@ -366,7 +366,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     assert.equal(await bucket.native.files.countDocuments({ filename: `${prefix}/two.txt` }), 0);
   });
 
-  test('[5.2.4] ranges across chunks, an end past the object, an empty object', async () => {
+  test('[bucket-t176] ranges across chunks, an end past the object, an empty object', async () => {
     const part = await bucket.get('a/b.txt', { range: { start: 3, end: 8 } });
     assert.equal(new TextDecoder().decode(await buffer(part.body)), '345678');
     const tail = await bucket.get('a/b.txt', { range: { start: 8, end: 50 } });
@@ -376,7 +376,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     await assert.rejects(bucket.get('empty.txt', { range: { start: 0 } }), BucketRangeError);
   });
 
-  test('[5.2.5] a stream that fails leaves no chunks', async () => {
+  test('[bucket-t177] a stream that fails leaves no chunks', async () => {
     const before = await bucket.native.chunks.countDocuments();
     const failing = new Readable({
       read() {
@@ -389,7 +389,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     assert.equal(await bucket.native.chunks.countDocuments(), before);
   });
 
-  test('[5.2.6] a transfer longer than requestTimeoutMs is not cut', async () => {
+  test('[bucket-t178] a transfer longer than requestTimeoutMs is not cut', async () => {
     const slow = BucketGridfs.create('slow')
       .configure(
         serverOf({ prefix: `${prefix}-slow`, chunkSizeBytes: 1024, requestTimeoutMs: 100 }),
@@ -435,7 +435,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     return scanning;
   }
 
-  test('[5.2.7] a group is never read through: the next query starts past it', async () => {
+  test('[bucket-t179] a group is never read through: the next query starts past it', async () => {
     const keys = [1, 2, 3, 4, 5].map((n) => `tree/a/${String(n)}.txt`);
     for (const key of [...keys, 'tree/b/1.txt', 'tree/c.txt']) {
       await bucket.put(key, 'x');
@@ -465,7 +465,7 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
     }
   });
 
-  test('[5.2.8] maxListScan ends a page early with a cursor; one key over it is BucketStorageError', async () => {
+  test('[bucket-t180] maxListScan ends a page early with a cursor; one key over it is BucketStorageError', async () => {
     const keys = [1, 2, 3, 4, 5].map((n) => `flat/${String(n)}.txt`);
     for (const key of keys) {
       await bucket.put(key, 'x');
@@ -512,8 +512,8 @@ describe.skipIf(url === undefined)('[5.2] GridFS layout', () => {
   });
 });
 
-describe('[5.3] sealed fields', () => {
-  test('[5.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[bucket-t181] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketGridfsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -526,7 +526,7 @@ describe('[5.3] sealed fields', () => {
   });
 });
 
-describe('[5.4] time limits (dsr.10.3)', () => {
+describe('time limits (dsr.10.3)', () => {
   afterEach(() => {
     buckets.$testReset();
   });
@@ -539,19 +539,19 @@ describe('[5.4] time limits (dsr.10.3)', () => {
     return (bucket as unknown as { _timeoutOf(): object })._timeoutOf();
   }
 
-  test("[5.4.1] every call has a 5-minute limit without requestTimeoutMs; 0 is MongoDB's none", () => {
+  test("[bucket-t182] every call has a 5-minute limit without requestTimeoutMs; 0 is MongoDB's none", () => {
     testMatch.same(callOptionsOf('limit-default', {}), { timeoutMS: 300_000 });
     testMatch.same(callOptionsOf('limit-given', { requestTimeoutMs: 1500 }), { timeoutMS: 1500 });
     testMatch.same(callOptionsOf('limit-off', { requestTimeoutMs: 0 }), { timeoutMS: 0 });
   });
 });
 
-describe('[5.5] resources', () => {
+describe('resources', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[5.5.1] a copy whose upload fails closes the download of its source', async () => {
+  test('[bucket-t183] a copy whose upload fails closes the download of its source', async () => {
     const bucket = BucketGridfs.create('copy-release')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
       .attach();

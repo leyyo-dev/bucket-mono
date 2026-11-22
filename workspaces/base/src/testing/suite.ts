@@ -32,7 +32,7 @@ export interface BucketSuiteTarget {
   /** Sends a signed link; the link tests are skipped without it. */
   readonly fetchLink?: BucketSuiteFetch;
   /**
-   * Tests the storage cannot pass, by their id within the file (`'1.3'` for `[2.1.3]`), with the
+   * Tests the storage cannot pass, by the key the suite gives them (`'1.3'`), with the
    * reason; for storages that differ in a way the driver cannot change. They are skipped.
    */
   readonly gaps?: Readonly<Record<string, string>>;
@@ -45,8 +45,7 @@ const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
  * opens the bucket, works under a prefix of its own, deletes what it wrote and closes the bucket
  * at the end.
  */
-export function bucketSuite(file: number, target: BucketSuiteTarget): void {
-  const n = String(file);
+export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
   const suffix = `${String(process.pid)}-${String(Date.now())}`;
   let bucket: BucketBase;
 
@@ -82,8 +81,8 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
     await bucket.close();
   });
 
-  describe(`[${n}.1] objects`, () => {
-    test(`[${n}.1.1] writes bytes and reads them back`, async () => {
+  describe(`objects`, () => {
+    test(`[bucket-t45] writes bytes and reads them back`, async () => {
       const bytes = new Uint8Array([0, 1, 2, 250, 255]);
       const written = await bucket.put('bytes.bin', bytes);
       assert.equal(written.key, 'bytes.bin');
@@ -91,7 +90,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       testMatch.same(await bucket.read('bytes.bin'), bytes);
     });
 
-    test(`[${n}.1.2] keeps the media type, the headers and the metadata`, async () => {
+    test(`[bucket-t46] keeps the media type, the headers and the metadata`, async () => {
       await bucket.put('docs/report.txt', 'çok güzel', {
         contentType: 'text/plain; charset=utf-8',
         contentDisposition: 'attachment; filename="report.txt"',
@@ -111,14 +110,14 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       assert.equal(text(await bucket.read('docs/report.txt')), 'çok güzel');
     });
 
-    test(`[${n}.1.3] writes a stream, and a type defaults to octet-stream`, async () => {
+    test(`[bucket-t47] writes a stream, and a type defaults to octet-stream`, async () => {
       const chunks = ['part one, ', 'part two, ', 'part three'];
       await bucket.put('stream.txt', Readable.from(chunks.map((c) => Buffer.from(c))));
       assert.equal(text(await bucket.read('stream.txt')), chunks.join(''));
       assert.equal((await bucket.stat('stream.txt')).contentType, 'application/octet-stream');
     });
 
-    test(`[${n}.1.4] reads a range; the size is the whole object's`, async () => {
+    test(`[bucket-t48] reads a range; the size is the whole object's`, async () => {
       await bucket.put('range.txt', '0123456789');
       const part = await bucket.get('range.txt', { range: { start: 2, end: 4 } });
       assert.equal(text(await buffer(part.body)), '234');
@@ -127,12 +126,12 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       assert.equal(text(await buffer(rest.body)), '789');
     });
 
-    test(`[${n}.1.5] tells whether an object exists`, async () => {
+    test(`[bucket-t49] tells whether an object exists`, async () => {
       assert.equal(await bucket.exists('bytes.bin'), true);
       assert.equal(await bucket.exists('missing.bin'), false);
     });
 
-    test(`[${n}.1.6] copies an object with its media type and metadata`, async () => {
+    test(`[bucket-t50] copies an object with its media type and metadata`, async () => {
       const copied = await bucket.copy('docs/report.txt', 'docs/copy.txt');
       assert.equal(copied.key, 'docs/copy.txt');
       testMatch.like(await bucket.stat('docs/copy.txt'), {
@@ -142,14 +141,14 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       assert.equal(text(await bucket.read('docs/copy.txt')), 'çok güzel');
     });
 
-    test(`[${n}.1.7] deletes an object; a missing one is not an error`, async () => {
+    test(`[bucket-t51] deletes an object; a missing one is not an error`, async () => {
       await bucket.put('gone.txt', 'x');
       await bucket.delete('gone.txt');
       assert.equal(await bucket.exists('gone.txt'), false);
       await assert.doesNotReject(bucket.delete('gone.txt'));
     });
 
-    test(`[${n}.1.8] deletes several objects at once`, async () => {
+    test(`[bucket-t52] deletes several objects at once`, async () => {
       await bucket.put('many/1.txt', '1');
       await bucket.put('many/2.txt', '2');
       await bucket.deleteMany(['many/1.txt', 'many/2.txt', 'many/3.txt']);
@@ -157,14 +156,14 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.2] list`, () => {
+  describe(`list`, () => {
     beforeAll(async () => {
       for (const key of ['list/c.txt', 'list/a.txt', 'list/b/2.txt', 'list/b/1.txt']) {
         await bucket.put(key, key);
       }
     });
 
-    test(`[${n}.2.1] lists by prefix in key order, without the prefix of the connection`, async () => {
+    test(`[bucket-t53] lists by prefix in key order, without the prefix of the connection`, async () => {
       const page = await bucket.list({ prefix: 'list/' });
       testMatch.same(
         page.items.map((i) => i.key),
@@ -175,7 +174,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       assert.equal(page.cursor, undefined);
     });
 
-    test(`[${n}.2.2] groups keys under a delimiter`, async () => {
+    test(`[bucket-t54] groups keys under a delimiter`, async () => {
       const page = await bucket.list({ prefix: 'list/', delimiter: '/' });
       testMatch.same(
         page.items.map((i) => i.key),
@@ -184,7 +183,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       testMatch.same(page.prefixes, ['list/b/']);
     });
 
-    test(`[${n}.2.3] pages with a limit and a cursor, every key once`, async () => {
+    test(`[bucket-t55] pages with a limit and a cursor, every key once`, async () => {
       const keys: string[] = [];
       let cursor: string | undefined;
       let pages = 0;
@@ -204,8 +203,8 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.3] errors`, () => {
-    test(`[${n}.3.1] a missing object is BucketObjectNotFoundError with the bucket, op and key`, async () => {
+  describe(`errors`, () => {
+    test(`[bucket-t56] a missing object is BucketObjectNotFoundError with the bucket, op and key`, async () => {
       const error = await bucket.get('missing.bin').then(
         () => undefined,
         (e: unknown) => e,
@@ -220,7 +219,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       await assert.rejects(bucket.stat('missing.bin'), BucketObjectNotFoundError);
     });
 
-    test(`[${n}.3.2] canOverwrite: false refuses an existing key`, async () => {
+    test(`[bucket-t57] canOverwrite: false refuses an existing key`, async () => {
       await bucket.put('once.txt', 'first', { canOverwrite: false });
       await assert.rejects(
         bucket.put('once.txt', 'second', { canOverwrite: false }),
@@ -229,7 +228,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       assert.equal(text(await bucket.read('once.txt')), 'first');
     });
 
-    test(`[${n}.3.3] a copy to an existing key with canOverwrite: false, or of a missing key, fails`, async () => {
+    test(`[bucket-t58] a copy to an existing key with canOverwrite: false, or of a missing key, fails`, async () => {
       await assert.rejects(
         bucket.copy('bytes.bin', 'once.txt', { canOverwrite: false }),
         BucketConflictError,
@@ -237,11 +236,11 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       await assert.rejects(bucket.copy('missing.bin', 'other.bin'), BucketObjectNotFoundError);
     });
 
-    test(`[${n}.3.4] a range after the end is BucketRangeError`, async () => {
+    test(`[bucket-t59] a range after the end is BucketRangeError`, async () => {
       await assert.rejects(bucket.get('range.txt', { range: { start: 50 } }), BucketRangeError);
     });
 
-    test(`[${n}.3.5] a wrong key is BucketInputError naming the field`, async () => {
+    test(`[bucket-t60] a wrong key is BucketInputError naming the field`, async () => {
       for (const key of ['', '/a', 'a/', 'a//b', 'a/../b', 'a\\b', 'a\nb']) {
         const error = await bucket.put(key, 'x').then(
           () => undefined,
@@ -256,7 +255,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       );
     });
 
-    test(`[${n}.3.6] a stream that fails before it is read never ends the process; put rejects`, async () => {
+    test(`[bucket-t61] a stream that fails before it is read never ends the process; put rejects`, async () => {
       const missing = createReadStream(
         join(tmpdir(), `leyyo-bucket-missing-${String(Date.now())}`),
       );
@@ -267,10 +266,10 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.4] links`, () => {
+  describe(`links`, () => {
     const fetchLink = target.fetchLink;
 
-    test.skipIf(fetchLink === undefined)(`[${n}.4.1] a get link reads the object`, async () => {
+    test.skipIf(fetchLink === undefined)(`[bucket-t62] a get link reads the object`, async () => {
       if (fetchLink === undefined) {
         return;
       }
@@ -283,7 +282,7 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
       );
     });
 
-    test.skipIf(fetchLink === undefined)(`[${n}.4.2] a put link writes the object`, async () => {
+    test.skipIf(fetchLink === undefined)(`[bucket-t63] a put link writes the object`, async () => {
       if (fetchLink === undefined) {
         return;
       }
@@ -301,14 +300,14 @@ export function bucketSuite(file: number, target: BucketSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.5] connection`, () => {
-    test(`[${n}.5.1] answers the ping and gives the native client while open`, async () => {
+  describe(`connection`, () => {
+    test(`[bucket-t64] answers the ping and gives the native client while open`, async () => {
       await assert.doesNotReject(bucket.ping());
       assert.equal(bucket.isConnected, true);
       assert.notEqual(bucket.native, undefined);
     });
 
-    test(`[${n}.5.2] a closed bucket does nothing and has no native client`, async () => {
+    test(`[bucket-t65] a closed bucket does nothing and has no native client`, async () => {
       const other = target.attach(`suite-${suffix}-closed`, `leyyo-suite/${suffix}`);
       await other.connect();
       await other.close();

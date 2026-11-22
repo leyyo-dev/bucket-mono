@@ -127,7 +127,7 @@ function suiteOver(file: number, options: () => BucketSftpOptions, baseUrl: stri
 
 suiteOver(2, () => ({ ...serverOf(), name: 'suite' }), 'https://files.example.com/fake');
 
-describe.skipIf(host === undefined)('[3] SFTP server', () => {
+describe.skipIf(host === undefined)('SFTP server', () => {
   suiteOver(
     3,
     () => ({
@@ -143,7 +143,7 @@ describe.skipIf(host === undefined)('[3] SFTP server', () => {
   );
 });
 
-describe.skipIf(!isFallback)('[4] SFTP server through LEGACY_SFTP_*', () => {
+describe.skipIf(!isFallback)('SFTP server through LEGACY_SFTP_*', () => {
   let options: BucketSftpOptions | undefined;
   // The keys are read once, through the config of the main bucket; the suite names its buckets.
   const resolve = (): BucketSftpOptions => {
@@ -172,12 +172,12 @@ describe.skipIf(!isFallback)('[4] SFTP server through LEGACY_SFTP_*', () => {
   suiteOver(4, resolve, 'https://files.example.com/fallback');
 });
 
-describe('[5.1] root', () => {
+describe('root', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[5.1.1] a missing root fails the start and is never created', async () => {
+  test('[bucket-t200] a missing root fails the start and is never created', async () => {
     const bucket = BucketSftp.create('missing')
       .configure({ ...serverOf('not-there'), name: 'files', shouldCreate: true })
       .attach();
@@ -185,14 +185,14 @@ describe('[5.1] root', () => {
     assert.equal(await stat(join(server.folder, 'not-there')).catch(() => undefined), undefined);
   });
 
-  test('[5.1.2] a root that is a file fails the start', async () => {
+  test('[bucket-t201] a root that is a file fails the start', async () => {
     const bucket = BucketSftp.create('file-root')
       .configure({ ...serverOf('a-file'), name: 'files', shouldCreate: true })
       .attach();
     assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketNotFoundError);
   });
 
-  test('[5.1.3] a root that is not writable fails the start', async () => {
+  test('[bucket-t202] a root that is not writable fails the start', async () => {
     const locked = join(server.folder, 'locked');
     await mkdir(locked);
     await chmod(locked, 0o555);
@@ -208,7 +208,7 @@ describe('[5.1] root', () => {
     }
   });
 
-  test('[5.1.4] without shouldCreate a missing bucket folder fails the start', async () => {
+  test('[bucket-t203] without shouldCreate a missing bucket folder fails the start', async () => {
     const bucket = BucketSftp.create('no-bucket')
       .configure({ ...serverOf(), name: 'nothing' })
       .attach();
@@ -219,7 +219,7 @@ describe('[5.1] root', () => {
     );
   });
 
-  test('[5.1.5] the checks leave only .leyyo-tmp and the bucket folders in the root', async () => {
+  test('[bucket-t204] the checks leave only .leyyo-tmp and the bucket folders in the root', async () => {
     await mkdir(join(server.folder, 'own'));
     const bucket = BucketSftp.create('own')
       .configure({ ...serverOf('own'), name: 'files', shouldCreate: true })
@@ -232,7 +232,7 @@ describe('[5.1] root', () => {
     await bucket.close();
   });
 
-  test('[5.1.6] ping checks the root again: it takes a file and exists', async () => {
+  test('[bucket-t205] ping checks the root again: it takes a file and exists', async () => {
     const folder = join(server.folder, 'gone');
     await mkdir(folder);
     const bucket = BucketSftp.create('gone')
@@ -252,7 +252,7 @@ describe('[5.1] root', () => {
     await bucket.close();
   });
 
-  test('[5.1.7] ping and requests fail within requestTimeoutMs when the server hangs', async () => {
+  test('[bucket-t206] ping and requests fail within requestTimeoutMs when the server hangs', async () => {
     const bucket = BucketSftp.create('hanging')
       .configure({ ...serverOf(), name: 'hanging', shouldCreate: true, requestTimeoutMs: 100 })
       .attach();
@@ -267,7 +267,7 @@ describe('[5.1] root', () => {
     await bucket.close();
   });
 
-  test('[5.1.8] requireMount does not apply', async () => {
+  test('[bucket-t207] requireMount does not apply', async () => {
     const options = { ...serverOf(), name: 'mount', shouldCreate: true, requireMount: true };
     const bucket = BucketSftp.create('mount').configure(options).attach();
     await bucket.connect();
@@ -276,7 +276,7 @@ describe('[5.1] root', () => {
     await bucket.close();
   });
 
-  test('[5.1.9] put, get, list, copy and delete fail within requestTimeoutMs when the server hangs', async () => {
+  test('[bucket-t208] put, get, list, copy and delete fail within requestTimeoutMs when the server hangs', async () => {
     const bucket = BucketSftp.create('hanging-data')
       .configure({ ...serverOf(), name: 'hanging-data', shouldCreate: true, requestTimeoutMs: 100 })
       .attach();
@@ -300,7 +300,7 @@ describe('[5.1] root', () => {
     await bucket.close();
   });
 
-  test('[5.1.10] a file that does not open in time and a copy that stalls fail with BucketTimeoutError', async () => {
+  test('[bucket-t209] a file that does not open in time and a copy that stalls fail with BucketTimeoutError', async () => {
     const bucket = BucketSftp.create('stalling-copy')
       .configure({
         ...serverOf(),
@@ -342,12 +342,12 @@ describe('[5.1] root', () => {
   });
 });
 
-describe('[5.2] layout', () => {
+describe('layout', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[5.2.1] an object is at the hash path of its full key, its metadata at the key', async () => {
+  test('[bucket-t210] an object is at the hash path of its full key, its metadata at the key', async () => {
     const bucket = BucketSftp.create('layout')
       .configure({ ...serverOf(), name: 'layout', prefix: 'tenants/acme', shouldCreate: true })
       .attach();
@@ -369,7 +369,7 @@ describe('[5.2] layout', () => {
     await bucket.close();
   });
 
-  test('[5.2.2] without posix-rename an object is replaced; canOverwrite: false refuses', async () => {
+  test('[bucket-t211] without posix-rename an object is replaced; canOverwrite: false refuses', async () => {
     const bucket = BucketSftp.create('replace')
       .configure({ ...serverOf(), name: 'replace', shouldCreate: true })
       .attach();
@@ -390,7 +390,7 @@ describe('[5.2] layout', () => {
   });
 });
 
-describe('[5.3] config', () => {
+describe('config', () => {
   beforeEach(() => {
     clearKeys();
   });
@@ -401,7 +401,7 @@ describe('[5.3] config', () => {
     vi.unstubAllEnvs();
   });
 
-  test('[5.3.1] the main bucket reads BUCKET_SFTP_*, another name its own keys', () => {
+  test('[bucket-t212] the main bucket reads BUCKET_SFTP_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_SFTP_HOST', 'one');
     vi.stubEnv('BUCKET_SFTP_USER', 'ada');
     vi.stubEnv('BUCKET_SFTP_PASSWORD', 'secret');
@@ -443,7 +443,7 @@ describe('[5.3] config', () => {
     assert.equal(reports.hasLinks, false);
   });
 
-  test('[5.3.2] a key that is not set falls back to LEGACY_SFTP_*, its own key wins', () => {
+  test('[bucket-t213] a key that is not set falls back to LEGACY_SFTP_*, its own key wins', () => {
     vi.stubEnv('LEGACY_SFTP_HOST', 'legacy-host');
     vi.stubEnv('LEGACY_SFTP_PORT', '2222');
     vi.stubEnv('LEGACY_SFTP_USER', 'legacy-user');
@@ -465,7 +465,7 @@ describe('[5.3] config', () => {
     });
   });
 
-  test('[5.3.3] secrets never fall back', () => {
+  test('[bucket-t214] secrets never fall back', () => {
     vi.stubEnv('LEGACY_SFTP_HOST', 'legacy-host');
     vi.stubEnv('LEGACY_SFTP_USER', 'legacy-user');
     vi.stubEnv('LEGACY_SFTP_ROOT', 'legacy-root');
@@ -484,7 +484,7 @@ describe('[5.3] config', () => {
     assert.equal(options.link?.secret, undefined);
   });
 
-  test('[5.3.4] a named bucket does not fall back', () => {
+  test('[bucket-t215] a named bucket does not fall back', () => {
     vi.stubEnv('LEGACY_SFTP_HOST', 'legacy-host');
     vi.stubEnv('LEGACY_SFTP_USER', 'legacy-user');
     vi.stubEnv('LEGACY_SFTP_ROOT', 'legacy-root');
@@ -494,7 +494,7 @@ describe('[5.3] config', () => {
     assert.throws(() => reports.$leyyo.options());
   });
 
-  test('[5.3.5] the root is required', () => {
+  test('[bucket-t216] the root is required', () => {
     vi.stubEnv('BUCKET_SFTP_HOST', 'one');
     vi.stubEnv('BUCKET_SFTP_USER', 'ada');
     vi.stubEnv('BUCKET_SFTP_NAME', 'files');
@@ -513,7 +513,7 @@ describe('[5.3] config', () => {
   });
 });
 
-describe('[5.4] sharing (dsr.5.5)', () => {
+describe('sharing (dsr.5.5)', () => {
   afterEach(() => {
     buckets.$testReset();
     legacies.$testReset();
@@ -521,7 +521,7 @@ describe('[5.4] sharing (dsr.5.5)', () => {
     vi.unstubAllEnvs();
   });
 
-  test('[5.4.1] an attached SFTP connection with the same parameters is shared', async () => {
+  test('[bucket-t217] an attached SFTP connection with the same parameters is shared', async () => {
     const root = LegacySftp.create('files').configure(serverOf()).attach();
     const bucket = BucketSftp.create('shared')
       .configure({ ...serverOf(), name: 'shared', shouldCreate: true, requestTimeoutMs: 5000 })
@@ -543,7 +543,7 @@ describe('[5.4] sharing (dsr.5.5)', () => {
     await root.close();
   });
 
-  test('[5.4.2] other parameters or another .native(...) open a connection of its own', async () => {
+  test('[bucket-t218] other parameters or another .native(...) open a connection of its own', async () => {
     const other = LegacySftp.create('other')
       .configure({ ...serverOf(), password: 'another' })
       .attach();
@@ -564,7 +564,7 @@ describe('[5.4] sharing (dsr.5.5)', () => {
     assert.equal(other.isConnected, false);
   });
 
-  test('[5.4.3] several matching connections stop the start', async () => {
+  test('[bucket-t219] several matching connections stop the start', async () => {
     LegacySftp.create('one').configure(serverOf()).attach();
     LegacySftp.create('two').configure(serverOf()).attach();
     const bucket = BucketSftp.create('ambiguous')
@@ -578,7 +578,7 @@ describe('[5.4] sharing (dsr.5.5)', () => {
     });
   });
 
-  test('[5.4.4] one set of LEGACY_SFTP_* keys and BUCKET_SFTP_PASSWORD share the connection', async () => {
+  test('[bucket-t220] one set of LEGACY_SFTP_* keys and BUCKET_SFTP_PASSWORD share the connection', async () => {
     clearKeys();
     vi.stubEnv('LEGACY_SFTP_HOST', '127.0.0.1');
     vi.stubEnv('LEGACY_SFTP_PORT', String(server.port));
@@ -600,12 +600,12 @@ describe('[5.4] sharing (dsr.5.5)', () => {
   });
 });
 
-describe('[5.5] connection', () => {
+describe('connection', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[5.5.1] works again after a drop', async () => {
+  test('[bucket-t221] works again after a drop', async () => {
     const bucket = BucketSftp.create('drop')
       .configure({ ...serverOf(), name: 'drop', shouldCreate: true })
       .attach();
@@ -619,7 +619,7 @@ describe('[5.5] connection', () => {
     await bucket.close();
   });
 
-  test('[5.5.2] a closed connection is BucketUnavailableError, a wrong password the credentials', async () => {
+  test('[bucket-t222] a closed connection is BucketUnavailableError, a wrong password the credentials', async () => {
     const bucket = BucketSftp.create('closed')
       .configure({ ...serverOf(), name: 'closed', shouldCreate: true })
       .attach();
@@ -633,7 +633,7 @@ describe('[5.5] connection', () => {
     assert.ok((await testTool.rejectionOf(wrong.connect())) instanceof BucketAuthenticationError);
   });
 
-  test('[5.5.3] maps the SFTP status codes', () => {
+  test('[bucket-t223] maps the SFTP status codes', () => {
     const bucket = BucketSftp.create('errors')
       .configure({ ...serverOf(), name: 'errors' })
       .attach();
@@ -651,7 +651,7 @@ describe('[5.5] connection', () => {
     }
   });
 
-  test('[5.5.4] sftp exists only while the bucket is open', () => {
+  test('[bucket-t224] sftp exists only while the bucket is open', () => {
     const bucket = BucketSftp.create('unopened')
       .configure({ ...serverOf(), name: 'unopened' })
       .attach();
@@ -659,13 +659,13 @@ describe('[5.5] connection', () => {
   });
 });
 
-describe('[5.6] hooks', () => {
+describe('hooks', () => {
   afterEach(() => {
     buckets.$testReset();
     legacies.$testReset();
   });
 
-  test('[5.6.1] a shared connection is named in sharedWith, the password goes out as a digest', async () => {
+  test('[bucket-t225] a shared connection is named in sharedWith, the password goes out as a digest', async () => {
     const key = { id: 'k1', secret: 'hook-key' };
     const opened: SourceOpened[] = [];
     buckets.hook({ opened: (e) => void opened.push(e) }, { digestKey: key });
@@ -702,8 +702,8 @@ function hashOf(key: string): string {
   return createHash('sha1').update(key).digest('hex');
 }
 
-describe('[5.7] sealed fields', () => {
-  test('[5.7.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[bucket-t226] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketSftpConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -716,12 +716,12 @@ describe('[5.7] sealed fields', () => {
   });
 });
 
-describe('[5.8] sweep', () => {
+describe('sweep', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[5.8.1] connect sweeps temporary files older than maxAgeMs over SFTP and keeps newer ones', async () => {
+  test('[bucket-t227] connect sweeps temporary files older than maxAgeMs over SFTP and keeps newer ones', async () => {
     const temporary = join(server.folder, ROOT, '.leyyo-tmp');
     await mkdir(temporary, { recursive: true });
     await writeFile(join(temporary, 'stale-upload'), 'half');

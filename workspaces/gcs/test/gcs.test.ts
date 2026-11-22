@@ -38,8 +38,8 @@ function apiError(status: number): Error {
   return Object.assign(new Error(`status ${String(status)}`), { code: status });
 }
 
-describe('[2.1] setup', () => {
-  test('[2.1.1] requestTimeoutMs of the options wins over the timeout of .native()', () => {
+describe('setup', () => {
+  test('[bucket-t146] requestTimeoutMs of the options wins over the timeout of .native()', () => {
     const bucket = BucketGcs.create('timeout')
       .configure({ name: 'x', projectId: 'p', requestTimeoutMs: 1500 })
       .native({ timeout: 9000, retryOptions: { maxRetries: 1 } })
@@ -51,14 +51,14 @@ describe('[2.1] setup', () => {
     });
   });
 
-  test('[2.1.2] an endpoint without a scheme is reached over http', () => {
+  test('[bucket-t147] an endpoint without a scheme is reached over http', () => {
     const bucket = BucketGcs.create('scheme')
       .configure({ name: 'x', apiEndpoint: 'localhost:4443' })
       .attach();
     testMatch.like(clientOptionsOf(bucket), { apiEndpoint: 'http://localhost:4443' });
   });
 
-  test('[2.1.3] the endpoint of the options wins over STORAGE_EMULATOR_HOST', async () => {
+  test('[bucket-t148] the endpoint of the options wins over STORAGE_EMULATOR_HOST', async () => {
     vi.stubEnv('STORAGE_EMULATOR_HOST', 'http://elsewhere:1');
     try {
       const bucket = BucketGcs.create('endpoint')
@@ -72,7 +72,7 @@ describe('[2.1] setup', () => {
     }
   });
 
-  test('[2.1.4] the credentials of @leyyo/cloud-gcp log in only with a source and no login of .native()', async () => {
+  test('[bucket-t149] the credentials of @leyyo/cloud-gcp log in only with a source and no login of .native()', async () => {
     const auth = { marker: 'cloud-gcp' };
     const authOf = vi
       .spyOn(gcpCredentials, 'authOf')
@@ -107,7 +107,7 @@ describe('[2.1] setup', () => {
     }
   });
 
-  test('[2.1.5] a credentials JSON that is not an object fails at connect', async () => {
+  test('[bucket-t150] a credentials JSON that is not an object fails at connect', async () => {
     const bucket = BucketGcs.create('bad-json')
       .configure({ name: 'x', credentialsJson: 'not json' })
       .attach();
@@ -116,8 +116,8 @@ describe('[2.1] setup', () => {
   });
 });
 
-describe('[2.2] errors', () => {
-  test('[2.2.1] maps the errors of the library by status, then by socket code', () => {
+describe('errors', () => {
+  test('[bucket-t151] maps the errors of the library by status, then by socket code', () => {
     const bucket = BucketGcs.create('errors').configure({ name: 'x' }).attach();
     const cases: [unknown, abstract new (...args: never[]) => object][] = [
       [apiError(404), BucketObjectNotFoundError],
@@ -143,7 +143,7 @@ describe('[2.2] errors', () => {
       assert.ok(bucket.mapError(error, 'get') instanceof cls);
     }
   });
-  test('[2.2.2] the time limit of the library is BucketTimeoutError, never unavailable', () => {
+  test('[bucket-t152] the time limit of the library is BucketTimeoutError, never unavailable', () => {
     const bucket = BucketGcs.create('timeouts').configure({ name: 'x' }).attach();
     const cases: unknown[] = [
       // gaxios: the DOMException of its AbortSignal.timeout, by name.
@@ -170,7 +170,7 @@ describe('[2.2] errors', () => {
 // Links need a service account key, so they run only with GOOGLE_APPLICATION_CREDENTIALS.
 const env = testTool.envOf('BUCKET_GCS');
 const apiEndpoint = env['apiEndpoint'];
-describe.skipIf(apiEndpoint === undefined)('[3] suite', () => {
+describe.skipIf(apiEndpoint === undefined)('suite', () => {
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketGcs.create(name)
@@ -186,14 +186,14 @@ describe.skipIf(apiEndpoint === undefined)('[3] suite', () => {
   });
 });
 
-describe('[4.1] config', () => {
+describe('config', () => {
   afterEach(() => {
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[4.1.1] the main bucket reads BUCKET_GCS_*, another name its own keys', () => {
+  test('[bucket-t153] the main bucket reads BUCKET_GCS_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_GCS_NAME', 'files');
     vi.stubEnv('BUCKET_GCS_PROJECT_ID', 'acme');
     vi.stubEnv('BUCKET_GCS_API_ENDPOINT', 'http://gcs:4443');
@@ -217,7 +217,7 @@ describe('[4.1] config', () => {
     assert.equal(avatars.prefix, 'tenants/acme');
   });
 
-  test('[4.1.2] the variables of the Google libraries are aliases', () => {
+  test('[bucket-t154] the variables of the Google libraries are aliases', () => {
     vi.stubEnv('BUCKET_GCS_NAME', 'files');
     vi.stubEnv('BUCKET_GCS_PROJECT_ID', undefined);
     vi.stubEnv('BUCKET_GCS_API_ENDPOINT', undefined);
@@ -232,7 +232,7 @@ describe('[4.1] config', () => {
     testMatch.like(clientOptionsOf(main), { apiEndpoint: 'http://localhost:4443' });
   });
 
-  test('[4.1.3] the credential fields of @leyyo/cloud-gcp are read under BUCKET_GCS_*', () => {
+  test('[bucket-t155] the credential fields of @leyyo/cloud-gcp are read under BUCKET_GCS_*', () => {
     vi.stubEnv('BUCKET_GCS_NAME', 'files');
     vi.stubEnv('BUCKET_GCS_CREDENTIALS_JSON', '{"type":"service_account"}');
     vi.stubEnv('BUCKET_GCS_IMPERSONATE_SERVICE_ACCOUNT', 'sa@p.iam.gserviceaccount.com');
@@ -245,8 +245,8 @@ describe('[4.1] config', () => {
   });
 });
 
-describe('[4.2] sealed fields', () => {
-  test('[4.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[bucket-t156] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketGcsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -263,8 +263,8 @@ describe('[4.2] sealed fields', () => {
   });
 });
 
-describe('[4.3] reads', () => {
-  test('[4.3.1] the bytes are read from the generation of the metadata, so an overwrite in between never mixes them', async () => {
+describe('reads', () => {
+  test('[bucket-t157] the bytes are read from the generation of the metadata, so an overwrite in between never mixes them', async () => {
     // Generation 7 was current at getMetadata; generation 8 replaced it before the body was read.
     const asked: unknown[] = [];
     const fake = {
@@ -301,7 +301,7 @@ describe('[4.3] reads', () => {
   });
 });
 
-describe('[4.4] time limits (dsr.10.3)', () => {
+describe('time limits (dsr.10.3)', () => {
   /** Writes `body` through `writeObject` with a fake storage whose upload stream is `sink`. */
   async function writeTo(bucket: BucketGcs, sink: Writable, body: Readable): Promise<string> {
     const fake = {
@@ -333,7 +333,7 @@ describe('[4.4] time limits (dsr.10.3)', () => {
     );
   }
 
-  test('[4.4.1] without requestTimeoutMs the client has a 5-minute limit; 0 turns it off', () => {
+  test('[bucket-t158] without requestTimeoutMs the client has a 5-minute limit; 0 turns it off', () => {
     const plain = BucketGcs.create('limit-default').configure({ name: 'x' }).attach();
     testMatch.like(clientOptionsOf(plain), { timeout: 300_000 });
     const off = BucketGcs.create('limit-off')
@@ -342,7 +342,7 @@ describe('[4.4] time limits (dsr.10.3)', () => {
     testMatch.like(clientOptionsOf(off), { timeout: 0 });
   });
 
-  test('[4.4.2] an upload the storage stops taking, or never answers at its end, fails with BucketTimeoutError', async () => {
+  test('[bucket-t159] an upload the storage stops taking, or never answers at its end, fails with BucketTimeoutError', async () => {
     const bucket = BucketGcs.create('limit-upload')
       .configure({ name: 'x', requestTimeoutMs: 100 })
       .attach();
@@ -365,7 +365,7 @@ describe('[4.4] time limits (dsr.10.3)', () => {
     }
   });
 
-  test('[4.4.3] a source slower than the limit is not cut', async () => {
+  test('[bucket-t160] a source slower than the limit is not cut', async () => {
     const bucket = BucketGcs.create('limit-slow')
       .configure({ name: 'x', requestTimeoutMs: 100 })
       .attach();

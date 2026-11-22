@@ -37,10 +37,9 @@ function clientConfigOf(bucket: BucketS3): Record<string, unknown> {
 }
 
 /**
- * The tests every vendor driver on the S3 driver shares, by their ids: the preset [2.1], the
- * shared suite [2.2] when `{prefix}_ENDPOINT` is set (with `_NAME`, `_REGION`, `_ACCESS_KEY_ID`
- * and `_SECRET_ACCESS_KEY`, the Docker catalog's "Env" block of the container), the config [3.1],
- * the sealed fields [3.2].
+ * The tests every vendor driver on the S3 driver shares: the preset, the shared suite when
+ * `{prefix}_ENDPOINT` is set (with `_NAME`, `_REGION`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY`,
+ * the Docker catalog's "Env" block of the container), the config and the sealed fields.
  */
 export function s3VendorSuite(target: S3VendorTarget): void {
   const { driver, prefix } = target;
@@ -49,8 +48,8 @@ export function s3VendorSuite(target: S3VendorTarget): void {
     buckets.$testReset();
   });
 
-  describe('[2.1] setup', () => {
-    test(`[2.1.1] the preset of ${target.label}, the options over it; an endpoint is needed`, async () => {
+  describe('setup', () => {
+    test(`[bucket-t197] the preset of ${target.label}, the options over it; an endpoint is needed`, async () => {
       const bucket = driver
         .create('preset')
         .configure({ name: 'x', endpoint: 'http://s3:9000', region: 'eu-1' })
@@ -67,7 +66,7 @@ export function s3VendorSuite(target: S3VendorTarget): void {
   });
 
   const env = testTool.envOf(prefix);
-  describe.skipIf(env['endpoint'] === undefined)('[2.2] suite', () => {
+  describe.skipIf(env['endpoint'] === undefined)('suite', () => {
     bucketSuite(22, {
       attach: (name, objectPrefix) =>
         driver
@@ -87,13 +86,13 @@ export function s3VendorSuite(target: S3VendorTarget): void {
     });
   });
 
-  describe('[3.1] config', () => {
+  describe('config', () => {
     afterEach(() => {
       config.$testReset();
       vi.unstubAllEnvs();
     });
 
-    test(`[3.1.1] the main bucket reads ${prefix}_*, another name its own keys`, () => {
+    test(`[bucket-t198] the main bucket reads ${prefix}_*, another name its own keys`, () => {
       vi.stubEnv(`${prefix}_NAME`, 'files');
       vi.stubEnv(`${prefix}_ENDPOINT`, 'http://s3:9000');
       vi.stubEnv(`${prefix}_ACCESS_KEY_ID`, 'id');
@@ -114,8 +113,8 @@ export function s3VendorSuite(target: S3VendorTarget): void {
     });
   });
 
-  describe('[3.2] sealed fields', () => {
-    test('[3.2.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  describe('sealed fields', () => {
+    test('[bucket-t199] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
       const sealed = registry
         .decoratorsOf(target.configClass, { def: registry.get(Sealed) })
         .map((e) => e.member)

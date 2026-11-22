@@ -10,8 +10,8 @@ afterEach(() => {
   sourceHooks.$testReset();
 });
 
-describe('[9.1] hooks (docs/hooks.md)', () => {
-  test('[9.1.1] a hook object and a transport get opened and closed', async () => {
+describe('hooks (docs/hooks.md)', () => {
+  test('[bucket-t95] a hook object and a transport get opened and closed', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const transport = testTool.transport();
@@ -44,7 +44,7 @@ describe('[9.1] hooks (docs/hooks.md)', () => {
     testMatch.same(transport.sent[0]?.data, opened[0]);
   });
 
-  test('[9.1.2] without a hook nothing is built', async () => {
+  test('[bucket-t96] without a hook nothing is built', async () => {
     let reads = 0;
     // A field only the hook's event reads, counting its reads.
     const probe = {

@@ -42,8 +42,8 @@ const OPTIONS: BucketS3Options = {
   region: 'us-east-1',
 };
 
-describe('[2.1] setup', () => {
-  test('[2.1.1] .configure() is required, and the generic driver needs an endpoint', async () => {
+describe('setup', () => {
+  test('[bucket-t184] .configure() is required, and the generic driver needs an endpoint', async () => {
     assert.equal(
       testTool.codeOf(() => BucketS3.create('a').attach()),
       'leyyo.bucket.missing-options',
@@ -56,7 +56,7 @@ describe('[2.1] setup', () => {
     );
   });
 
-  test('[2.1.2] the preset, .native() over it and the options over both', () => {
+  test('[bucket-t185] the preset, .native() over it and the options over both', () => {
     const bucket = BucketS3.create('preset')
       .configure({ ...OPTIONS, region: 'eu-1', accessKeyId: 'id', secretAccessKey: 'secret' })
       .native({ maxAttempts: 2 })
@@ -70,7 +70,7 @@ describe('[2.1] setup', () => {
     });
   });
 
-  test('[2.1.3] the keys reach the client through a provider of @leyyo/cloud-aws; none without them', async () => {
+  test('[bucket-t186] the keys reach the client through a provider of @leyyo/cloud-aws; none without them', async () => {
     const keyed = BucketS3.create('keyed')
       .configure({ ...OPTIONS, accessKeyId: 'id', secretAccessKey: 'secret' })
       .attach();
@@ -80,7 +80,7 @@ describe('[2.1] setup', () => {
     assert.equal('credentials' in clientConfigOf(chained), false);
   });
 
-  test('[2.1.4] half a key pair fails at connect with a developer error', async () => {
+  test('[bucket-t187] half a key pair fails at connect with a developer error', async () => {
     const bucket = BucketS3.create('half')
       .configure({ ...OPTIONS, accessKeyId: 'id' })
       .attach();
@@ -92,8 +92,8 @@ describe('[2.1] setup', () => {
   });
 });
 
-describe('[2.2] errors', () => {
-  test('[2.2.1] maps the errors of the SDK by name, then by status, then by socket code', () => {
+describe('errors', () => {
+  test('[bucket-t188] maps the errors of the SDK by name, then by status, then by socket code', () => {
     const bucket = BucketS3.create('errors').configure(OPTIONS).attach();
     const cases: [unknown, abstract new (...args: never[]) => object][] = [
       [sdkError('NoSuchKey', 404), BucketObjectNotFoundError],
@@ -125,7 +125,7 @@ describe('[2.2] errors', () => {
 // generic driver checks the target before a put with canOverwrite: false.
 const env = testTool.envOf('BUCKET_S3');
 const endpoint = env['endpoint'];
-describe.skipIf(endpoint === undefined)('[3] suite', () => {
+describe.skipIf(endpoint === undefined)('suite', () => {
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketS3.create(name)
@@ -144,14 +144,14 @@ describe.skipIf(endpoint === undefined)('[3] suite', () => {
   });
 });
 
-describe('[4.1] config', () => {
+describe('config', () => {
   afterEach(() => {
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[4.1.1] the main bucket reads BUCKET_S3_*, another name its own keys', () => {
+  test('[bucket-t189] the main bucket reads BUCKET_S3_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_S3_NAME', 'files');
     vi.stubEnv('BUCKET_S3_ENDPOINT', 'http://s3:9000');
     vi.stubEnv('BUCKET_S3_FORCE_PATH_STYLE', 'true');
@@ -176,7 +176,7 @@ describe('[4.1] config', () => {
   });
 });
 
-describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
+describe.skipIf(endpoint === undefined)('links on the server', () => {
   // Read while collecting: the config tests stub and clear the keys.
   const server: BucketS3Options = {
     name: env['name'] ?? 'leyyo-test',
@@ -189,7 +189,7 @@ describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
     forcePathStyle: env['forcePathStyle'] !== 'false',
   };
 
-  test('[4.2.1] a put link binds the media type; a get link answers as an attachment', async () => {
+  test('[bucket-t190] a put link binds the media type; a get link answers as an attachment', async () => {
     const bucket = BucketS3.create('links').configure(server).attach();
     await bucket.connect();
     try {
@@ -217,8 +217,8 @@ describe.skipIf(endpoint === undefined)('[4.2] links on the server', () => {
   });
 });
 
-describe('[4.3] sealed fields', () => {
-  test('[4.3.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[bucket-t191] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketS3Config, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -235,7 +235,7 @@ describe('[4.3] sealed fields', () => {
     ]);
   });
 
-  test('[4.3.2] the access key is a secret: its key leaves the environment after the load', () => {
+  test('[bucket-t192] the access key is a secret: its key leaves the environment after the load', () => {
     vi.stubEnv('BUCKET_S3_NAME', 'files');
     vi.stubEnv('BUCKET_S3_ACCESS_KEY_ID', 'id');
     vi.stubEnv('BUCKET_S3_SECRET_ACCESS_KEY', 'secret');
@@ -250,7 +250,7 @@ describe('[4.3] sealed fields', () => {
   });
 });
 
-describe('[4.4] time limits (dsr.10.3)', () => {
+describe('time limits (dsr.10.3)', () => {
   /** A server that takes every request and never answers it. */
   async function silentServer(): Promise<{ endpoint: string; close(): Promise<void> }> {
     const server = createServer(() => undefined);
@@ -270,7 +270,7 @@ describe('[4.4] time limits (dsr.10.3)', () => {
     };
   }
 
-  test('[4.4.1] without requestTimeoutMs the socket and the connect have a 5-minute limit; 0 turns it off', () => {
+  test('[bucket-t193] without requestTimeoutMs the socket and the connect have a 5-minute limit; 0 turns it off', () => {
     const plain = BucketS3.create('limit-default').configure(OPTIONS).attach();
     testMatch.like(clientConfigOf(plain), {
       requestHandler: { connectionTimeout: 300_000, socketTimeout: 300_000 },
@@ -283,7 +283,7 @@ describe('[4.4] time limits (dsr.10.3)', () => {
     });
   });
 
-  test('[4.4.2] a storage that never answers fails the call with BucketTimeoutError', async () => {
+  test('[bucket-t194] a storage that never answers fails the call with BucketTimeoutError', async () => {
     const server = await silentServer();
     try {
       const bucket = BucketS3.create('limit-silent')
@@ -350,7 +350,7 @@ describe('[4.4] time limits (dsr.10.3)', () => {
     };
   }
 
-  test('[4.4.3] a storage that trickles the body of a list fails the call with BucketTimeoutError within the limit; the connection stays up', async () => {
+  test('[bucket-t195] a storage that trickles the body of a list fails the call with BucketTimeoutError within the limit; the connection stays up', async () => {
     const server = await tricklingServer(0);
     try {
       const bucket = BucketS3.create('limit-trickle')
@@ -376,7 +376,7 @@ describe('[4.4] time limits (dsr.10.3)', () => {
     }
   });
 
-  test('[4.4.4] the limit of a get ends with its headers: a body read longer than the limit is never cut', async () => {
+  test('[bucket-t196] the limit of a get ends with its headers: a body read longer than the limit is never cut', async () => {
     const server = await tricklingServer(800);
     try {
       const bucket = BucketS3.create('limit-get-body')

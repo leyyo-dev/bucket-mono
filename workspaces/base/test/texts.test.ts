@@ -20,8 +20,8 @@ import en from '../src/assets/i18n/en.json' with { type: 'json' };
 // Every exported error class has an en text (the leyyo `txt` rule); the package has no literals.
 const texts = en as Record<string, Record<string, string> | undefined>;
 
-describe('[2.1] en texts', () => {
-  test('[2.1.1] every error class has a text', () => {
+describe('en texts', () => {
+  test('[bucket-t103] every error class has a text', () => {
     const errors = texts['leyyo.bucket.error'] ?? {};
     const classes = [
       BucketAuthenticationError,
@@ -43,7 +43,7 @@ describe('[2.1] en texts', () => {
     testMatch.same(Object.keys(errors).sort(), classes.map((c) => c.name).sort());
   });
 
-  test('[2.1.2] the texts name the bucket as the other data sources name theirs', () => {
+  test('[bucket-t104] the texts name the bucket as the other data sources name theirs', () => {
     const errors = texts['leyyo.bucket.error'] ?? {};
     for (const [name, text] of Object.entries(errors)) {
       assert.ok(!text.includes('BucketBase'), name);

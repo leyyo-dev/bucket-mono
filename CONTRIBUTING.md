@@ -32,7 +32,7 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
   prefix, `shouldCreate`, endpoints, regions, projects, roots, credentials, the link's base URL and
   secret) are `@Sealed()` (`dsr.9.1`): they never change while running; only the link time, the
   request timeout and the chunk size stay open. Each driver's test lists its sealed fields (the S3
-  vendors in `s3VendorSuite` [3.2]).
+  vendors in `s3VendorSuite`).
 - There is no `bucket-contracts` and no `bucket-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/bucket-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
@@ -82,7 +82,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 ## Tests
 
-- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, named by their id
+  (`[bucket-t12] ...`, numbers from `commands/next-id.cjs` of leyyo/common-mono).
 - `describe`/`test` are imported from `vitest` (never `it`); assertions use `node:assert`
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
@@ -125,7 +126,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `S3_VENDOR` | Local container                                          | Setup                                                                                              |
   | ----------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
   | `garage`    | `dxflrs/garage:v2.1.0` with a `garage.toml`              | `layout assign`, `layout apply`, `key import`, `bucket create`, `bucket allow`; `S3_REGION=garage` |
-  | `seaweedfs` | `chrislusf/seaweedfs server -s3 -s3.config=<identities>` | none; [3.1.3] fails there (it sniffs `application/octet-stream`, see the s3 README)                |
+  | `seaweedfs` | `chrislusf/seaweedfs server -s3 -s3.config=<identities>` | none; bucket-t47 fails there (it sniffs `application/octet-stream`, see the s3 README)             |
   | `ceph`      | `quay.io/ceph/demo` (amd64, `DEMO_DAEMONS=osd,rgw`)      | `CEPH_DEMO_ACCESS_KEY`, `CEPH_DEMO_SECRET_KEY`; the URL by IP (`127.0.0.1`), not `localhost`       |
 
 ## Before committing

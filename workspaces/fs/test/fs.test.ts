@@ -102,8 +102,8 @@ bucketSuite(1, {
   },
 });
 
-describe('[2.1] root', () => {
-  test('[2.1.1] a missing root fails the start and is never created', async () => {
+describe('root', () => {
+  test('[bucket-t105] a missing root fails the start and is never created', async () => {
     const missing = join(root, 'not-mounted');
     const bucket = BucketFs.create('missing')
       .configure({ name: 'files', root: missing, shouldCreate: true })
@@ -112,7 +112,7 @@ describe('[2.1] root', () => {
     assert.equal(await stat(missing).catch(() => undefined), undefined);
   });
 
-  test('[2.1.2] a root that is a file fails the start', async () => {
+  test('[bucket-t106] a root that is a file fails the start', async () => {
     const file = join(root, 'a-file');
     await writeFile(file, 'x');
     const bucket = BucketFs.create('file-root')
@@ -121,7 +121,7 @@ describe('[2.1] root', () => {
     assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketNotFoundError);
   });
 
-  test('[2.1.3] a root that is not writable fails the start', async () => {
+  test('[bucket-t107] a root that is not writable fails the start', async () => {
     const locked = join(root, 'locked');
     await mkdir(locked);
     await chmod(locked, 0o555);
@@ -137,20 +137,20 @@ describe('[2.1] root', () => {
     }
   });
 
-  test('[2.1.4] without shouldCreate a missing bucket folder fails the start', async () => {
+  test('[bucket-t108] without shouldCreate a missing bucket folder fails the start', async () => {
     const bucket = BucketFs.create('no-bucket').configure({ name: 'nothing', root }).attach();
     assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketNotFoundError);
     assert.equal(await stat(join(root, 'nothing')).catch(() => undefined), undefined);
   });
 
-  test('[2.1.5] requireMount refuses a root that is not a mount point', async () => {
+  test('[bucket-t109] requireMount refuses a root that is not a mount point', async () => {
     const bucket = BucketFs.create('unmounted')
       .configure({ name: 'files', root, requireMount: true, shouldCreate: true })
       .attach();
     assert.ok((await testTool.rejectionOf(bucket.connect())) instanceof BucketUnavailableError);
   });
 
-  test('[2.1.6] requireMount takes a root on another device than its parent', async () => {
+  test('[bucket-t110] requireMount takes a root on another device than its parent', async () => {
     const mounted = withStat(async (path) => {
       const found = await bucketFsLocalFiles.stat(path);
       return found === undefined || path !== root ? found : { ...found, device: -1 };
@@ -164,7 +164,7 @@ describe('[2.1] root', () => {
     await bucket.close();
   });
 
-  test('[2.1.7] ping fails within requestTimeoutMs when the file system hangs', async () => {
+  test('[bucket-t111] ping fails within requestTimeoutMs when the file system hangs', async () => {
     let isHung = false;
     const hanging = withStat((path) =>
       isHung ? new Promise(() => undefined) : bucketFsLocalFiles.stat(path),
@@ -178,7 +178,7 @@ describe('[2.1] root', () => {
     await bucket.close();
   });
 
-  test('[2.1.8] the checks leave only .leyyo-tmp and the bucket folders in the root', async () => {
+  test('[bucket-t112] the checks leave only .leyyo-tmp and the bucket folders in the root', async () => {
     const own = vitestKit.tempFolder({}).path;
     const bucket = BucketFs.create('own')
       .configure({ name: 'files', root: own, shouldCreate: true })
@@ -191,8 +191,8 @@ describe('[2.1] root', () => {
   });
 });
 
-describe('[2.2] layout', () => {
-  test('[2.2.1] an object is at the hash path of its full key, its metadata at the key', async () => {
+describe('layout', () => {
+  test('[bucket-t113] an object is at the hash path of its full key, its metadata at the key', async () => {
     const bucket = BucketFs.create('layout')
       .configure({ name: 'layout', root, prefix: 'tenants/acme', shouldCreate: true })
       .attach();
@@ -212,7 +212,7 @@ describe('[2.2] layout', () => {
     await bucket.close();
   });
 
-  test('[2.2.2] a key can be an object and a folder at once, also beside a .json segment', async () => {
+  test('[bucket-t114] a key can be an object and a folder at once, also beside a .json segment', async () => {
     const bucket = BucketFs.create('both')
       .configure({ name: 'both', root, shouldCreate: true })
       .attach();
@@ -234,7 +234,7 @@ describe('[2.2] layout', () => {
     await bucket.close();
   });
 
-  test('[2.2.3] a file put into the bucket folder by other means is not an object', async () => {
+  test('[bucket-t115] a file put into the bucket folder by other means is not an object', async () => {
     const bucket = BucketFs.create('foreign')
       .configure({ name: 'foreign', root, shouldCreate: true })
       .attach();
@@ -245,7 +245,7 @@ describe('[2.2] layout', () => {
     await bucket.close();
   });
 
-  test('[2.2.4] a list prefix never walks out of the bucket with ..', async () => {
+  test('[bucket-t116] a list prefix never walks out of the bucket with ..', async () => {
     const bucket = BucketFs.create('walk')
       .configure({ name: 'walk', root, prefix: 'tenants/acme', shouldCreate: true })
       .attach();
@@ -268,14 +268,14 @@ describe('[2.2] layout', () => {
   });
 });
 
-describe('[2.3] config', () => {
+describe('config', () => {
   afterEach(() => {
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[2.3.1] the main bucket reads BUCKET_FS_*, another name its own keys', () => {
+  test('[bucket-t117] the main bucket reads BUCKET_FS_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_FS_NAME', 'files');
     vi.stubEnv('BUCKET_FS_ROOT', '/var/data');
     vi.stubEnv('BUCKET_FS_REQUIRE_MOUNT', 'true');
@@ -301,7 +301,7 @@ describe('[2.3] config', () => {
   });
 });
 
-describe('[2.4] links', () => {
+describe('links', () => {
   afterEach(() => {
     buckets.$testReset();
   });
@@ -313,7 +313,7 @@ describe('[2.4] links', () => {
       .attach();
   }
 
-  test('[2.4.1] a link of one connection does not open another that shares the secret', async () => {
+  test('[bucket-t118] a link of one connection does not open another that shares the secret', async () => {
     const acme = linked('acme', 'tenants/acme', 'https://files.example.com/files');
     const globex = linked('globex', 'tenants/globex', 'https://files.example.com/files');
     await acme.connect();
@@ -325,7 +325,7 @@ describe('[2.4] links', () => {
     assert.equal(globex.checkLink(put, 'put'), undefined);
   });
 
-  test('[2.4.2] a link of one route does not open another route', async () => {
+  test('[bucket-t119] a link of one route does not open another route', async () => {
     const one = linked('route-one', 'shared', 'https://files.example.com/one');
     const two = linked('route-two', 'shared', 'https://files.example.com/two');
     await one.connect();
@@ -334,21 +334,21 @@ describe('[2.4] links', () => {
     assert.equal(two.checkLink(url, 'get'), undefined);
   });
 
-  test('[2.4.3] a URL that does not parse is refused, not thrown', async () => {
+  test('[bucket-t120] a URL that does not parse is refused, not thrown', async () => {
     const bucket = linked('broken-url', 'broken', 'https://files.example.com/files');
     await bucket.connect();
     assert.equal(bucket.checkLink('http://[', 'get'), undefined);
     assert.equal(bucket.checkLink('//[::1', 'get'), undefined);
   });
 
-  test('[2.4.4] a relative link.baseUrl stops the start', async () => {
+  test('[bucket-t121] a relative link.baseUrl stops the start', async () => {
     const bucket = linked('relative', 'relative', '/files');
     const error = await testTool.rejectionOf(bucket.connect());
     assert.ok(error instanceof DeveloperError);
     testMatch.like(error.params, { option: 'link.baseUrl' });
   });
 
-  test('[2.4.5] a get link answers as an attachment with nosniff; a put link binds a type', async () => {
+  test('[bucket-t122] a get link answers as an attachment with nosniff; a put link binds a type', async () => {
     const bucket = linked('headers', 'headers', 'https://files.example.com/files');
     await bucket.connect();
     testMatch.same(bucket.checkLink(await bucket.signUrl('a.html'), 'get')?.headers, {
@@ -367,12 +367,12 @@ describe('[2.4] links', () => {
   });
 });
 
-describe('[2.5] request time', () => {
+describe('request time', () => {
   afterEach(() => {
     buckets.$testReset();
   });
 
-  test('[2.5.1] every request fails within requestTimeoutMs when the file system hangs', async () => {
+  test('[bucket-t123] every request fails within requestTimeoutMs when the file system hangs', async () => {
     let isHung = false;
     const hanging = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
       readFile: (path: string) =>
@@ -407,7 +407,7 @@ describe('[2.5] request time', () => {
     await bucket.close();
   });
 
-  test('[2.5.2] a transfer longer than requestTimeoutMs is not cut', async () => {
+  test('[bucket-t124] a transfer longer than requestTimeoutMs is not cut', async () => {
     const bucket = BucketFs.create('slow')
       .configure({ name: 'slow', root, shouldCreate: true, requestTimeoutMs: 50 })
       .attach();
@@ -426,7 +426,7 @@ describe('[2.5] request time', () => {
     await bucket.close();
   });
 
-  test('[2.5.3] a transfer the file system stalls after the open fails with BucketTimeoutError', async () => {
+  test('[bucket-t125] a transfer the file system stalls after the open fails with BucketTimeoutError', async () => {
     let isStalled = false;
     const stalling = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
       // Opens, gives a byte, then nothing more.
@@ -469,8 +469,8 @@ describe('[2.5] request time', () => {
   });
 });
 
-describe('[2.6] sealed fields', () => {
-  test('[2.6.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields of BucketFsConfig', () => {
+  test('[bucket-t126] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketFsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -479,8 +479,8 @@ describe('[2.6] sealed fields', () => {
   });
 });
 
-describe('[2.7] sealed fields', () => {
-  test('[2.7.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields of BucketFsLinkConfig', () => {
+  test('[bucket-t127] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(BucketFsLinkConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -516,14 +516,14 @@ async function age(path: string): Promise<void> {
   await utimes(path, old, old);
 }
 
-describe('[2.8] sweep', () => {
+describe('sweep', () => {
   afterEach(() => {
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[2.8.1] connect deletes temporary files older than maxAgeMs and keeps newer ones', async () => {
+  test('[bucket-t128] connect deletes temporary files older than maxAgeMs and keeps newer ones', async () => {
     const own = vitestKit.tempFolder({}).path;
     await mkdir(join(own, '.leyyo-tmp'));
     const stale = join(own, '.leyyo-tmp', 'stale-upload');
@@ -544,7 +544,7 @@ describe('[2.8] sweep', () => {
     await bucket.close();
   });
 
-  test('[2.8.2] a sweep looks at most at limit entries and says when more are left', async () => {
+  test('[bucket-t129] a sweep looks at most at limit entries and says when more are left', async () => {
     const own = vitestKit.tempFolder({}).path;
     await mkdir(join(own, '.leyyo-tmp'));
     for (const name of ['a', 'b', 'c']) {
@@ -571,7 +571,7 @@ describe('[2.8] sweep', () => {
     await bucket.close();
   });
 
-  test('[2.8.3] the sweep runs again every intervalMs', async () => {
+  test('[bucket-t130] the sweep runs again every intervalMs', async () => {
     const own = vitestKit.tempFolder({}).path;
     const bucket = BucketFs.create('sweep-interval')
       .configure({ name: 'files', root: own, shouldCreate: true, sweep: { intervalMs: 20 } })
@@ -588,7 +588,7 @@ describe('[2.8] sweep', () => {
     await bucket.close();
   });
 
-  test('[2.8.4] a wrong sweep option stops the start', async () => {
+  test('[bucket-t131] a wrong sweep option stops the start', async () => {
     for (const sweep of [
       { maxAgeMs: 0 },
       { intervalMs: -1 },
@@ -607,7 +607,7 @@ describe('[2.8] sweep', () => {
     }
   });
 
-  test('[2.8.5] the sweep reads BUCKET_FS_SWEEP_*; its fields are tuning, not sealed', () => {
+  test('[bucket-t132] the sweep reads BUCKET_FS_SWEEP_*; its fields are tuning, not sealed', () => {
     vi.stubEnv('BUCKET_FS_NAME', 'files');
     vi.stubEnv('BUCKET_FS_ROOT', '/var/data');
     vi.stubEnv('BUCKET_FS_SWEEP_MAX_AGE_MS', '3600000');
@@ -622,7 +622,7 @@ describe('[2.8] sweep', () => {
     testMatch.same(sealed, []);
   });
 
-  test('[2.8.6] close waits for a sweep held by a file system that does not answer at most requestTimeoutMs', async () => {
+  test('[bucket-t133] close waits for a sweep held by a file system that does not answer at most requestTimeoutMs', async () => {
     const own = vitestKit.tempFolder({}).path;
     const hash = createHash('sha1').update('a.txt').digest('hex');
     await mkdir(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6)), { recursive: true });
@@ -669,7 +669,7 @@ describe('[2.8] sweep', () => {
   });
 });
 
-describe('[2.9] metadata and data', () => {
+describe('metadata and data', () => {
   afterEach(() => {
     buckets.$testReset();
   });
@@ -689,7 +689,7 @@ describe('[2.9] metadata and data', () => {
     });
   }
 
-  test('[2.9.1] a failed metadata write leaves the old object whole and no new data file', async () => {
+  test('[bucket-t134] a failed metadata write leaves the old object whole and no new data file', async () => {
     const state: { mode: 'ok' | 'fail' | 'hang' } = { mode: 'ok' };
     const bucket = FilesFs.over('meta-fail', metaFailing(state))
       .configure({ name: 'meta-fail', root, shouldCreate: true })
@@ -710,7 +710,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.2] a timed-out metadata write leaves its intent; the sweep removes the new data file', async () => {
+  test('[bucket-t135] a timed-out metadata write leaves its intent; the sweep removes the new data file', async () => {
     const state: { mode: 'ok' | 'fail' | 'hang' } = { mode: 'ok' };
     const bucket = FilesFs.over('meta-hang', metaFailing(state))
       .configure({ name: 'meta-hang', root, shouldCreate: true, requestTimeoutMs: 50 })
@@ -735,7 +735,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.3] a delete whose data file fails to go hides the object and the sweep removes the file later', async () => {
+  test('[bucket-t136] a delete whose data file fails to go hides the object and the sweep removes the file later', async () => {
     let isFailing = false;
     const files = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
       unlink: (path: string) =>
@@ -761,7 +761,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.4] an overwrite, a copy and a delete leave one data file per object and no intent', async () => {
+  test('[bucket-t137] an overwrite, a copy and a delete leave one data file per object and no intent', async () => {
     const bucket = BucketFs.create('versions')
       .configure({ name: 'versions', root, shouldCreate: true })
       .attach();
@@ -780,7 +780,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.5] a version no intent names (a writer that lost a race) goes once old; a young one is kept for the sweep', async () => {
+  test('[bucket-t138] a version no intent names (a writer that lost a race) goes once old; a young one is kept for the sweep', async () => {
     const bucket = BucketFs.create('strangers')
       .configure({ name: 'strangers', root, shouldCreate: true })
       .attach();
@@ -807,7 +807,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.6] an object of the old layout (data at the hash) is read, replaced and deleted', async () => {
+  test('[bucket-t139] an object of the old layout (data at the hash) is read, replaced and deleted', async () => {
     const bucket = BucketFs.create('legacy')
       .configure({ name: 'legacy', root, shouldCreate: true })
       .attach();
@@ -835,7 +835,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.7] the sweep moves objects of the old layout to their own data file and deletes old data files no metadata points to', async () => {
+  test('[bucket-t140] the sweep moves objects of the old layout to their own data file and deletes old data files no metadata points to', async () => {
     const own = vitestKit.tempFolder({}).path;
     const hashOf = (key: string): string => createHash('sha1').update(key).digest('hex');
     const pathOf = (hash: string): string =>
@@ -888,7 +888,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.8] the pass over the old layout goes limit entries a sweep and keeps a young old data file for a later pass', async () => {
+  test('[bucket-t141] the pass over the old layout goes limit entries a sweep and keeps a young old data file for a later pass', async () => {
     const own = vitestKit.tempFolder({}).path;
     const hashOf = (key: string): string => createHash('sha1').update(key).digest('hex');
     const pathOf = (hash: string): string =>
@@ -955,7 +955,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.9] a write or a delete that lands while the sweep moves an object of the old layout wins', async () => {
+  test('[bucket-t142] a write or a delete that lands while the sweep moves an object of the old layout wins', async () => {
     const own = vitestKit.tempFolder({}).path;
     const hashOf = (key: string): string => createHash('sha1').update(key).digest('hex');
     const metaOf = (key: string): string => join(own, '.leyyo-meta', 'files', `${key}.json`);
@@ -1032,7 +1032,7 @@ describe('[2.9] metadata and data', () => {
     await bucket.close();
   });
 
-  test('[2.9.10] metadata a crashed move left out of place goes back with the next pass, which then moves the object', async () => {
+  test('[bucket-t143] metadata a crashed move left out of place goes back with the next pass, which then moves the object', async () => {
     const own = vitestKit.tempFolder({}).path;
     const hash = createHash('sha1').update('a.txt').digest('hex');
     const folder = join(own, 'files', hash.slice(0, 3), hash.slice(3, 6));
@@ -1076,7 +1076,7 @@ describe('[2.9] metadata and data', () => {
   });
 });
 
-describe('[2.10] list', () => {
+describe('list', () => {
   /** A bucket over the local files that counts the metadata files it reads. */
   async function counted(name: string): Promise<{ bucket: BucketFs; reads: () => number }> {
     let count = 0;
@@ -1112,7 +1112,7 @@ describe('[2.10] list', () => {
     return { entries, pages };
   }
 
-  test('[2.10.1] a page walks the folders in key order and reads only the metadata it needs', async () => {
+  test('[bucket-t144] a page walks the folders in key order and reads only the metadata it needs', async () => {
     const { bucket, reads } = await counted('list-lazy');
     for (let index = 0; index < 30; index += 1) {
       await bucket.put(`z/${String(index).padStart(2, '0')}.txt`, 'x');
@@ -1133,7 +1133,7 @@ describe('[2.10] list', () => {
     await bucket.close();
   });
 
-  test('[2.10.2] pages keep the order and cursors of the pager for keys that sort around folders', async () => {
+  test('[bucket-t145] pages keep the order and cursors of the pager for keys that sort around folders', async () => {
     const { bucket } = await counted('list-order');
     const keys = [
       'a',
