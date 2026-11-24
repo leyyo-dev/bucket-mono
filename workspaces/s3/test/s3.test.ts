@@ -11,6 +11,7 @@ import {
   BucketObjectNotFoundError,
   BucketQuotaError,
   BucketRangeError,
+  BucketReportedError,
   buckets,
   BucketStorageError,
   BucketTimeoutError,
@@ -401,5 +402,56 @@ describe('time limits (dsr.10.3)', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('get bodies', () => {
+  /** The protected read of a bucket, with a client that answers every send with `answer`. */
+  function readOf(
+    bucket: BucketS3,
+    answer: Record<string, unknown>,
+  ): (key: string) => Promise<{ info: { size?: number }; body: AsyncIterable<unknown> }> {
+    const native = { send: () => Promise.resolve(answer) };
+    const read = (
+      bucket as unknown as {
+        readObject(
+          native: unknown,
+          key: string,
+        ): Promise<{ info: { size?: number }; body: AsyncIterable<unknown> }>;
+      }
+    ).readObject.bind(bucket);
+    return (key) => read(native, key);
+  }
+
+  async function textOf(body: AsyncIterable<unknown>): Promise<string> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of body) {
+      chunks.push(Buffer.from(chunk as Uint8Array));
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
+  test('[bucket-t228] a web ReadableStream body (fetch handler, edge runtimes) is read as a Node stream', async () => {
+    const bucket = BucketS3.create('web-body').configure(OPTIONS).attach();
+    const web = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('hello '));
+        controller.enqueue(new TextEncoder().encode('web'));
+        controller.close();
+      },
+    });
+    const object = await readOf(bucket, { Body: web, ContentLength: 9 })('a.txt');
+    assert.equal(await textOf(object.body), 'hello web');
+  });
+
+  test('[bucket-t229] a Blob body is read too; a body of another kind fails with BucketStorageError', async () => {
+    const bucket = BucketS3.create('blob-body').configure(OPTIONS).attach();
+    const object = await readOf(bucket, { Body: new Blob(['blob body']), ContentLength: 9 })(
+      'b.txt',
+    );
+    assert.equal(await textOf(object.body), 'blob body');
+    const error = await testTool.rejectionOf(readOf(bucket, { Body: 'plain' })('c.txt'));
+    assert.ok(error instanceof BucketReportedError);
+    assert.equal(error.params['kind'], 'BucketStorageError');
   });
 });

@@ -13,6 +13,7 @@ import {
 import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Readable } from 'node:stream';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
@@ -282,7 +283,8 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         o,
       ),
     );
-    if (!(answer.Body instanceof Readable)) {
+    const body = this._streamOf(answer.Body);
+    if (body === undefined) {
       throw new BucketReportedError(BucketStorageError);
     }
     const total = /\/(\d+)$/.exec(answer.ContentRange ?? '')?.[1];
@@ -291,8 +293,26 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         ...answer,
         ContentLength: total === undefined ? answer.ContentLength : Number(total),
       }),
-      body: answer.Body,
+      body,
     };
+  }
+
+  /**
+   * The body of a get as a Node stream. The SDK gives a Node `Readable` on Node.js, but a web
+   * `ReadableStream` (or a `Blob`) where it runs on the fetch handler (edge runtimes, newer
+   * builds); those are converted with `Readable.fromWeb`. Anything else is `undefined`.
+   */
+  private _streamOf(body: unknown): Readable | undefined {
+    if (body instanceof Readable) {
+      return body;
+    }
+    if (body instanceof ReadableStream) {
+      return Readable.fromWeb(body);
+    }
+    if (body instanceof Blob) {
+      return Readable.fromWeb(body.stream() as WebReadableStream);
+    }
+    return undefined;
   }
 
   protected async statObject(native: S3Client, key: string): Promise<BucketObjectInfo | undefined> {
