@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The object storage base of the Leyyo platform for Node.js: named buckets, one API for objects and signed links, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -11,13 +11,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/bucket-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/bucket-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/bucket-mono/issues"
+    "url": "https://github.com/leyyo-dev/bucket-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/bucket-mono.git",
+    "url": "git+https://github.com/leyyo-dev/bucket-mono.git",
     "directory": "workspaces/base"
   },
   "license": "ISC",

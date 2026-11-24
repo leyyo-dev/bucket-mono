@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-fs",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The file system driver of the Leyyo bucket base: a mounted folder (disk, NFS, SMB, Kubernetes volume) as a bucket",
   "keywords": [
     "leyyo",
@@ -13,13 +13,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/bucket-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/bucket-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/bucket-mono/issues"
+    "url": "https://github.com/leyyo-dev/bucket-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/bucket-mono.git",
+    "url": "git+https://github.com/leyyo-dev/bucket-mono.git",
     "directory": "workspaces/fs"
   },
   "license": "ISC",

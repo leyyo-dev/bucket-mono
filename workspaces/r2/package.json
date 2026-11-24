@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-r2",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "The Cloudflare R2 driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -14,13 +14,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/bucket-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/bucket-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/bucket-mono/issues"
+    "url": "https://github.com/leyyo-dev/bucket-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/bucket-mono.git",
+    "url": "git+https://github.com/leyyo-dev/bucket-mono.git",
     "directory": "workspaces/r2"
   },
   "license": "ISC",
