@@ -109,7 +109,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `BUCKET_GRIDFS_URL`, `_DATABASE` (the keys but the URL and the password fall back to `DOCUMENT_MONGODB_*`)                                       | `my-mongo`        |
   | `BUCKET_SFTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_HOST_FINGERPRINT`, `_ROOT`, `_NAME` (the keys but the secrets fall back to `LEGACY_SFTP_*`) | `my-openssh`      |
 - The contract of every data source area (pool, setup, host, attach guard, optional connections,
-  health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in
+  closed and dropped connections, health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in
   `workspaces/base/test/contract.test.ts`, through the fake bucket; the guard tests of every
   package are `guardSuite(...)`. Config sources, thrown errors, waits and the keys of a server
   suite come from `testTool` of `@leyyo/core/testing`, temporary folders from `tempFolder` of

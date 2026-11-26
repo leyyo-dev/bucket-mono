@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-probe",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "Reads what a file is from its content for the Leyyo platform: the media type from its magic bytes, the size of an image, the duration of a video (ffprobe)",
   "keywords": [
     "leyyo",
@@ -73,7 +73,7 @@
   "devDependencies": {
     "@leyyo/core": "^2.0.86",
     "@leyyo/bucket-upload": "*",
-    "@leyyo/test": "^2.0.25",
+    "@leyyo/test": "^2.0.27",
     "@leyyo/scanner": "^2.0.1",
     "@leyyo/rule-validator": "^2.0.14"
   }

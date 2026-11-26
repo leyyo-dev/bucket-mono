@@ -53,6 +53,8 @@ export class FakeBucket extends BucketMemory {
   failCheck: Error | undefined;
   /** When set, `open` waits for it. */
   openGate: Promise<void> | undefined;
+  /** When set, the open bucket's server does not answer, as after a network cut or a restart. */
+  isDropped = false;
   /** How many times `open` ran. */
   opens = 0;
   /** How many times `shut` ran. */
@@ -90,6 +92,9 @@ export class FakeBucket extends BucketMemory {
   }
 
   protected override checkBucket(): Promise<void> {
+    if (this.isDropped) {
+      return Promise.reject(fakeLibraryError('network', 'dropped'));
+    }
     return this.failCheck === undefined ? Promise.resolve() : Promise.reject(this.failCheck);
   }
 
@@ -98,6 +103,9 @@ export class FakeBucket extends BucketMemory {
     key: string,
     write: BucketWrite,
   ): Promise<string> {
+    if (this.isDropped) {
+      return Promise.reject(fakeLibraryError('network', 'dropped'));
+    }
     const failure = this.failWrite;
     this.failWrite = undefined;
     return failure === undefined ? super.writeObject(native, key, write) : Promise.reject(failure);
@@ -108,6 +116,9 @@ export class FakeBucket extends BucketMemory {
     key: string,
     range?: BucketRange,
   ): Promise<BucketObject> {
+    if (this.isDropped) {
+      throw fakeLibraryError('network', 'dropped');
+    }
     const object = await super.readObject(native, key, range);
     const body = this.nextBody;
     this.nextBody = undefined;

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-s3",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The S3 driver of the Leyyo bucket base, on the AWS SDK: AWS S3 and every S3-compatible storage (MinIO, Ceph, Garage, SeaweedFS, Cloudflare R2, Backblaze B2, Wasabi, ...)",
   "keywords": [
     "leyyo",
@@ -68,7 +68,7 @@
     "@leyyo/bucket": "*",
     "@leyyo/cloud-aws": "^0.1.0",
     "@leyyo/core": "^2.0.0",
-    "@leyyo/test": "^2.0.25"
+    "@leyyo/test": "^2.0.27"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",

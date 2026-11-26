@@ -24,6 +24,9 @@ dataSourceContractSuite(10, {
       ? fakeLibraryError('network', 'refused')
       : undefined;
   },
+  drop: (bucket, isDropped) => {
+    (bucket as FakeBucket).isDropped = isDropped;
+  },
   inject: (name) => InjectBucket(name),
   infra: true,
   reset: () => {
