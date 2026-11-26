@@ -16,5 +16,3 @@
 - @leyyo/bucket-gcs
 - @leyyo/bucket-azure
 - @leyyo/bucket-gridfs (MongoDB GridFS, on @leyyo/document-mongodb)
-- @leyyo/bucket-upload (validators of uploaded files: names, media types, image sizes)
-- @leyyo/bucket-probe (the media type, image size and video duration read from the content)

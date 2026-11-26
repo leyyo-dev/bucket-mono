@@ -233,19 +233,5 @@ is the one `@leyyo/document-mongodb` re-exports, never a second copy.
 
 ## Upload validators and the probe (2026-11-26)
 
-The rules of an upload (the file name, allowed and banned media types, sizes, image dimensions,
-video durations) are validators of the input pipeline, in `@leyyo/bucket-upload`: `@IsFileName`,
-`@MediaTypeIn`, `@ImageDimensions`; sizes and durations use `@Min` / `@Max` of
-`@leyyo/rule-validator`. Validators of leyyo/core are synchronous and see a value, so what needs
-the bytes is apart, in `@leyyo/bucket-probe`: the media type from the magic bytes (`file-type`,
-SVG from its start), the image size from the header (`image-size`, chosen over `sharp` for having
-no native library) and the video duration through ffprobe (from the image of the application).
-The probe fills a `FileProbe`; the same validators check it as they check what the client declared
-at the start, so a rule is written once and runs at both stages. The packages hold no upload flow
-(sessions, chunks, idempotency) and no rule records; those belong to the application.
-
-`fileProber.check(Class, source)` reads what the rules of a class need and runs them: the type
-and an image's size always (cheap), a duration only for a `durationSeconds` field, a virus scan only
-for a field with `@IsVirusFree` of `@leyyo/scanner` (leyyo/scanner-mono, an optional peer loaded
-only then). The validator stays synchronous: it checks the result `check` put into its field and
-fails when there is none, so skipping `check` never lets a file through unscanned.
+Moved to leyyo/file-mono on 2026-11-26 (`@leyyo/file-upload`, `@leyyo/file-probe`); its
+`docs/design.md` has the section.
