@@ -89,8 +89,13 @@ const avatar = await fileProber.check<SafeAvatar>(SafeAvatar, {
 
 - `@leyyo/scanner` is an optional peer, loaded only when a class asks for a scan; `options.scanner`
   gives another scanner. A class that asks for something the source cannot give is a developer
-  error (`leyyo.bucket.probe-content-missing`, `probe-location-missing`, `scanner-missing`), never a
-  file that passes unchecked; `@IsVirusFree` also fails a missing result.
+  error, never a file that passes unchecked: `leyyo.bucket.probe-content-missing` (no `content`),
+  `leyyo.bucket.probe-location-missing` (no `location`), `leyyo.bucket.scanner-missing`
+  (`@leyyo/scanner` is not installed and no `options.scanner`), and from `@leyyo/scanner` itself
+  `leyyo.scanner.none-attached` (installed, but no scanner attached). `@IsVirusFree` also fails a
+  missing result.
+- `content` is the bytes, a function giving them (`() => bucket.read(key)`), or a function opening
+  a stream of them (`() => createReadStream(path)`); a stream is read once, by one scanner.
 - A scan waits for the scanner inside the call: fine for small files; large ones are scanned after
   the upload, in a job of the application.
 
@@ -101,4 +106,6 @@ const avatar = await fileProber.check<SafeAvatar>(SafeAvatar, {
 - ffprobe is not installed by the package: the image of the application brings it. A missing
   command is the developer error `leyyo.bucket.ffprobe-missing`; the source (which may be a
   signed address) is never put into an error or a log.
+- The tests on real media (`test/fixtures`: a 2-second H.264 clip and an AAC tone) run when
+  `ffprobe` is on the `PATH` and are skipped otherwise.
 - The calls are asynchronous, so they run before the input pipeline, never inside a validator.

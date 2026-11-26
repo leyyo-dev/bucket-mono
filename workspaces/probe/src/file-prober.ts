@@ -150,7 +150,7 @@ class FileProberImpl implements FileProber {
       );
     }
     const scanner = given ?? (await this._defaultScanner());
-    const bytes: ScanContent = typeof content === 'function' ? content() : content;
+    const bytes: ScanContent = typeof content === 'function' ? await content() : content;
     return scanner.scan(bytes);
   }
 

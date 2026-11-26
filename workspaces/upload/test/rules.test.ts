@@ -181,6 +181,15 @@ describe('mediaTypeMatcher', () => {
   });
 });
 
+describe('empty lists', () => {
+  test('[bucket-t265] an empty allow list allows every type that is not banned, in the matcher as in the validator', () => {
+    assert.equal(mediaTypeMatcher.isAllowed('image/png', [], ['text/*']), true);
+    assert.equal(mediaTypeMatcher.isAllowed('text/html', [], ['text/*']), false);
+    assert.equal(violation(MediaTypeIn({ allow: [], ban: ['text/*'] }), 'image/png'), undefined);
+    assert.notEqual(violation(MediaTypeIn({ allow: [], ban: ['text/*'] }), 'text/html'), undefined);
+  });
+});
+
 describe('ImageDimensions', () => {
   test('[bucket-t241] passes an image size inside every limit', () => {
     const rule = (): FieldDecorator =>

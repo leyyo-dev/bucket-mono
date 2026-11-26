@@ -61,7 +61,7 @@ export interface MediaTypeMatcher {
   matches(pattern: string, mediaType: string): boolean;
   /**
    * Whether a media type passes the lists: never when a `ban` pattern matches it, otherwise when
-   * `allow` is missing or one of its patterns matches it.
+   * `allow` is missing or empty, or one of its patterns matches it (as `@MediaTypeIn` reads them).
    */
   isAllowed(mediaType: string, allow?: readonly string[], ban?: readonly string[]): boolean;
 }

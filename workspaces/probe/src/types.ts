@@ -39,10 +39,10 @@ export interface ProbeSource {
   /** The name the client gave; checked only when the class has a `name` field. */
   name?: string;
   /**
-   * The whole content, read once per scan: the bytes, or a function opening a new stream of them.
-   * Needed when the class asks for a virus scan.
+   * The whole content, read once per scan: the bytes, or a function giving them (`bucket.read(key)`)
+   * or opening a new stream of them. Needed when the class asks for a virus scan.
    */
-  content?: Uint8Array | (() => AsyncIterable<Uint8Array>);
+  content?: Uint8Array | (() => AsyncIterable<Uint8Array> | Promise<Uint8Array>);
   /**
    * A path or a short-lived address ffprobe reads. Needed when the class has a `durationSeconds`
    * field and the file is a video or an audio file.

@@ -38,7 +38,9 @@ class MediaTypeMatcherImpl implements MediaTypeMatcher {
     if (ban?.some((p) => this.matches(p, mediaType)) === true) {
       return false;
     }
-    return allow === undefined || allow.some((p) => this.matches(p, mediaType));
+    return (
+      allow === undefined || allow.length === 0 || allow.some((p) => this.matches(p, mediaType))
+    );
   }
 }
 

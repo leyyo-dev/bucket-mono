@@ -1,8 +1,12 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { DeveloperError, Field, ValidationError } from '@leyyo/core';
 import { MediaTypeIn } from '@leyyo/bucket-upload';
+import { Max } from '@leyyo/rule-validator';
 import { fileProber } from '@leyyo/bucket-probe';
 import { IsVirusFree, scanners } from '@leyyo/scanner';
 import { EICAR, ScannerMemory } from '@leyyo/scanner/testing';
@@ -133,6 +137,17 @@ describe('fileProber.check', () => {
     assert.equal(scanner.native.scans, 1);
   });
 
+  test('[bucket-t266] content may be a function that gives the bytes later, as bucket.read does', async () => {
+    const scanner = await openScanner();
+    const evil = Buffer.concat([PNG, Buffer.from(EICAR, 'latin1')]);
+    const read = (): Promise<Uint8Array> => Promise.resolve(evil);
+    await assert.rejects(
+      fileProber.check(SafeAvatar, { head: evil, sizeBytes: evil.length, content: read }),
+      ValidationError,
+    );
+    assert.equal(scanner.native.scans, 1);
+  });
+
   test('[bucket-t256] a scan without content, or with no scanner attached, is a developer error', async () => {
     await assert.rejects(
       fileProber.check(SafeAvatar, { head: PNG, sizeBytes: PNG.length }),
@@ -167,6 +182,64 @@ describe('fileProber.check', () => {
         },
       ),
       (e: unknown) => e instanceof DeveloperError && e.code === 'leyyo.bucket.ffprobe-missing',
+    );
+  });
+});
+
+/** Whether ffprobe is on the PATH; the tests on real media need it. */
+const hasFfprobe = ((): boolean => {
+  try {
+    execFileSync('ffprobe', ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+/** A video of 2 seconds, 32 × 24 pixels (H.264), and a tone of 1.5 seconds (AAC). */
+const CLIP = fileURLToPath(new URL('./fixtures/clip.mp4', import.meta.url));
+const TONE = fileURLToPath(new URL('./fixtures/tone.m4a', import.meta.url));
+
+describe.skipIf(!hasFfprobe)('real media (needs ffprobe)', () => {
+  test('[bucket-t261] reads the duration and the size of a video', async () => {
+    const video = await fileProber.video(CLIP);
+    assert.equal(video.durationSeconds, 2);
+    assert.equal(video.width, 32);
+    assert.equal(video.height, 24);
+  });
+
+  test('[bucket-t262] reads the duration of an audio file, which has no size', async () => {
+    assert.deepEqual(await fileProber.video(TONE), { durationSeconds: 1.5 });
+  });
+
+  test('[bucket-t263] a file that is not media gives nothing', async () => {
+    assert.deepEqual(await fileProber.video(fileURLToPath(import.meta.url)), {});
+  });
+
+  test('[bucket-t264] check reads the type from the bytes and the duration with ffprobe, then runs the rules', async () => {
+    class ShortClip {
+      @Field('string') @MediaTypeIn({ allow: ['video/*'] }) mediaType!: string;
+      @Field('number') sizeBytes!: number;
+      @Field('number') @Max(3) durationSeconds!: number;
+    }
+    const bytes = await readFile(CLIP);
+    const head = bytes.subarray(0, fileProber.headBytes);
+    const clip = await fileProber.check<ShortClip>(ShortClip, {
+      head,
+      sizeBytes: bytes.length,
+      location: CLIP,
+    });
+    assert.equal(clip.mediaType, 'video/mp4');
+    assert.equal(clip.durationSeconds, 2);
+
+    class TinyClip {
+      @Field('string') mediaType!: string;
+      @Field('number') sizeBytes!: number;
+      @Field('number') @Max(1) durationSeconds!: number;
+    }
+    await assert.rejects(
+      fileProber.check(TinyClip, { head, sizeBytes: bytes.length, location: CLIP }),
+      ValidationError,
     );
   });
 });
