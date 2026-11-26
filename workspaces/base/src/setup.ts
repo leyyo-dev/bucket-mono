@@ -204,9 +204,9 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
     });
   }
 
-  /** The driver class this setup builds, for the examples of its errors (`BucketS3` without a config). */
+  /** The driver class this setup builds, for the examples of its errors (`Bucket<Driver>` without a config, so a memory or third-party driver is never named after another one). */
   private get _className(): string {
-    return setupChecks.classOf(this._own, 'BucketS3');
+    return setupChecks.classOf(this._own, 'Bucket<Driver>');
   }
 
   private _assertOpen(): void {

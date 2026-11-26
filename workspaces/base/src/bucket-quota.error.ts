@@ -1,4 +1,5 @@
 import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
+import { FQN } from './namespace.ts';
 
 /**
  * The storage throttled the request: a rate limit or a request quota (S3's `SlowDown`, Azure's
@@ -6,8 +7,7 @@ import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
  * throttling and quotas of a dependency are 429 in every leyyo package, never 504 or 503). The
  * connection stays up.
  */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'Bucket {{bucket}} refused the request: a limit was reached ({{op}})',
-  fqn: 'leyyo.bucket.BucketQuotaError',
 })
 export class BucketQuotaError extends TooManyRequestsError {}
