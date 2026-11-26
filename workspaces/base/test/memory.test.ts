@@ -1,6 +1,7 @@
 import { afterAll } from 'vitest';
 import { buckets } from '@leyyo/bucket';
-import { bucketSuite, BucketMemory } from '@leyyo/bucket/testing';
+import { BucketMemory } from '@leyyo/bucket/testing';
+import { bucketSuite } from '@leyyo/bucket/testing/suite';
 
 afterAll(() => {
   buckets.$testReset();

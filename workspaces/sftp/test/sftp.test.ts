@@ -26,7 +26,7 @@ import {
   BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
-import { bucketSuite, type BucketSuiteFetch } from '@leyyo/bucket/testing';
+import { bucketSuite, type BucketSuiteFetch } from '@leyyo/bucket/testing/suite';
 import { BucketFs, type BucketFsFiles } from '@leyyo/bucket-fs';
 import { legacies } from '@leyyo/legacy';
 import { LEGACY_SFTP_CONFIG, LegacySftp, type LegacySftpOptions } from '@leyyo/legacy-sftp';

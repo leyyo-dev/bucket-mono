@@ -1,4 +1,3 @@
-// A memory bucket for tests of code that uses a bucket, and the shared tests of bucket drivers
-// (the suite needs Vitest).
+// A memory bucket for tests of code that uses a bucket; the shared tests of bucket drivers (they
+// need Vitest) are in `@leyyo/bucket/testing/suite`.
 export { BucketMemory, BucketMemorySetup, type MemoryEntry, type MemoryObjects } from './memory.ts';
-export { bucketSuite, type BucketSuiteFetch, type BucketSuiteTarget } from './suite.ts';

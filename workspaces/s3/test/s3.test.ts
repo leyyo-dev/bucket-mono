@@ -17,7 +17,7 @@ import {
   BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing';
+import { bucketSuite } from '@leyyo/bucket/testing/suite';
 import { BUCKET_S3_CONFIG, BucketS3, BucketS3Config, type BucketS3Options } from '@leyyo/bucket-s3';
 
 afterAll(() => {

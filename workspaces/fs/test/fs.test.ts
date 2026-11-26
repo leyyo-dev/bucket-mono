@@ -17,7 +17,7 @@ import {
   BucketUnavailableError,
   type BucketSettings,
 } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing';
+import { bucketSuite } from '@leyyo/bucket/testing/suite';
 import {
   BUCKET_FS_CONFIG,
   BucketFs,

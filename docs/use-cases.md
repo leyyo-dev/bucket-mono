@@ -235,7 +235,7 @@ operations should be visible.
 
 **In NestJS.** Mocks of the SDK, or MinIO in a container for every test run.
 
-**What Leyyo offers.** `BucketMemory` and `bucketSuite` of `@leyyo/bucket/testing` (the memory
+**What Leyyo offers.** `BucketMemory` and `bucketSuite` (of `@leyyo/bucket/testing/suite`) of `@leyyo/bucket/testing` (the memory
 bucket passes the suite too); a health check `bucket-<name>` per connection and
 `bucket_operations_total`, `bucket_operation_duration_seconds` metrics.
 

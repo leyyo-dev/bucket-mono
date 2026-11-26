@@ -14,7 +14,7 @@ import {
   BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing';
+import { bucketSuite } from '@leyyo/bucket/testing/suite';
 import type { Storage } from '@google-cloud/storage';
 import {
   BUCKET_GCS_CONFIG,

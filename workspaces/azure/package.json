@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-azure",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "description": "The Azure Blob Storage driver of the Leyyo bucket base, on @azure/storage-blob",
   "keywords": [
     "leyyo",

@@ -91,7 +91,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Test runs are quiet: console output shows only for failing tests.
 - The memory bucket of `@leyyo/bucket/testing` (`BucketMemory`, `prv.6.8`) and the file system
   driver (in a temporary folder) run the shared suite always, without a server.
-- Every other driver runs the shared suite of `@leyyo/bucket/testing` (`bucketSuite`) when its own
+- Every other driver runs the shared suite of `@leyyo/bucket/testing/suite` (`bucketSuite`) when its own
   keys are set (`dsr.7.1`) and is skipped otherwise; each also has tests without a server (setup,
   config and error mapping). The values are in the "Env" blocks of the Docker catalog; a storage
   that differs in a way the driver cannot change skips a test with `gaps` and a reason:
