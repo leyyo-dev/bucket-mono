@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
@@ -13,6 +14,7 @@ import {
   BucketStorageError,
   BucketTimeoutError,
   BucketUnavailableError,
+  type BucketLinkRequest,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing/suite';
 import type { Storage } from '@google-cloud/storage';
@@ -20,6 +22,7 @@ import {
   BUCKET_GCS_CONFIG,
   BucketGcs,
   BucketGcsConfig,
+  gcs,
   type BucketGcsNative,
 } from '@leyyo/bucket-gcs';
 import { gcpCredentials } from '@leyyo/cloud-gcp';
@@ -27,6 +30,11 @@ import { gcpCredentials } from '@leyyo/cloud-gcp';
 afterAll(() => {
   buckets.$testReset();
 });
+
+/** The protected signing of the driver, called with a client of the test's own. */
+interface LinkSigner {
+  signLink(native: Storage, key: string, request: BucketLinkRequest): Promise<string>;
+}
 
 /** The options of the client a bucket builds when it opens. */
 function clientOptionsOf(bucket: BucketGcs): Record<string, unknown> {
@@ -113,6 +121,32 @@ describe('setup', () => {
       .attach();
     const error = await testTool.rejectionOf(bucket.connect());
     assert.equal((error as { code?: string }).code, 'leyyo.cloud.gcp.invalid-credentials');
+  });
+});
+
+describe('links', () => {
+  test('[bucket-t275] a put link signs x-goog-content-length-range when it binds a size, and only then', async () => {
+    const bucket = BucketGcs.create('sized').configure({ name: 'x', projectId: 'p' }).attach();
+    // V4 signing needs a service account key; a generated one signs without a server.
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const storage = new gcs.Storage({
+      projectId: 'p',
+      credentials: {
+        client_email: 'signer@p.iam.gserviceaccount.com',
+        private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      },
+    });
+    const sign = (request: BucketLinkRequest): Promise<string> =>
+      (bucket as unknown as LinkSigner).signLink(storage, 'a.bin', request);
+    const base = { method: 'put', expiresInSeconds: 60, contentType: 'text/plain' } as const;
+    const signedOf = (url: string): string[] =>
+      (new URL(url).searchParams.get('X-Goog-SignedHeaders') ?? '').split(';');
+    assert.ok(
+      signedOf(await sign({ ...base, contentLengthBytes: 5 })).includes(
+        'x-goog-content-length-range',
+      ),
+    );
+    assert.ok(!signedOf(await sign(base)).includes('x-goog-content-length-range'));
   });
 });
 

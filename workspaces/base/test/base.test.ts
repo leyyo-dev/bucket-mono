@@ -284,6 +284,16 @@ describe('operations and errors', () => {
     const inline = new URL(await bucket.signUrl('a.png', { contentDisposition: 'inline' }));
     assert.equal(inline.searchParams.get('disposition'), 'inline');
   });
+
+  test('[bucket-t273] a put link carries the size it binds to the driver', async () => {
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
+    await bucket.connect();
+    assert.equal(bucket.canBindSize, true);
+    const sized = new URL(await bucket.signUrl('a.bin', { method: 'put', contentLengthBytes: 0 }));
+    assert.equal(sized.searchParams.get('length'), '0');
+    const free = new URL(await bucket.signUrl('a.bin', { method: 'put' }));
+    assert.equal(free.searchParams.get('length'), null);
+  });
   test('[bucket-t84] a failure a driver reports itself becomes its class, with the bucket, the operation and the key', () => {
     const bucket = FakeBucket.create().configure(OPTIONS).attach();
     const reported = new BucketReportedError(BucketConflictError, 'The target exists');

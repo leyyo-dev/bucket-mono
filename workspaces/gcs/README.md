@@ -84,7 +84,9 @@ and the client goes to it also when `STORAGE_EMULATOR_HOST` names another endpoi
 A stream is uploaded as a resumable upload. `canOverwrite: false` is atomic
 (`ifGenerationMatch: 0`) for `put` and `copy`. Links are V4 signed URLs; they need credentials with
 a private key (a service account key, or the IAM `signBlob` permission), not the metadata server's
-token alone. `requestTimeoutMs` replaces the `timeout` of `.native(...)`: the library's idle limit of
+token alone. A `put` link with `contentLengthBytes` signs `x-goog-content-length-range: <n>,<n>`,
+which GCS checks against the body; the uploader sends that header as it is (with the
+`Content-Type`), else the signature fails. `requestTimeoutMs` replaces the `timeout` of `.native(...)`: the library's idle limit of
 a request (5 minutes by default, `0` none). A resumable upload fails when the storage takes no bytes,
 or does not answer after the last one, for that long.
 `get` reads the bytes of the generation its metadata was read from, so an overwrite in between

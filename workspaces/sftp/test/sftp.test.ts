@@ -95,7 +95,12 @@ function routeOf(main: () => BucketSftp | undefined): BucketSuiteFetch {
     if (bucket === undefined) {
       return { status: 500, ...empty };
     }
-    const checked = bucket.checkLink(url, init.method === 'GET' ? 'get' : 'put');
+    // The body's size stands for the request's Content-Length.
+    const checked = bucket.checkLink(
+      url,
+      init.method === 'GET' ? 'get' : 'put',
+      init.body?.byteLength,
+    );
     if (checked === undefined) {
       return { status: 403, ...empty };
     }

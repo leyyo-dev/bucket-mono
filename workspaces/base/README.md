@@ -80,6 +80,25 @@ media type of the upload (`contentType`, `application/octet-stream` when none is
 `get` link answers with `Content-Disposition: attachment` unless `contentDisposition` asks for
 another (`inline` only for a type that is safe to render, never a user's HTML or SVG).
 
+A `put` link can also bind the size of the upload: `contentLengthBytes` is the exact size in
+bytes, so the holder can write neither more nor less than it declared (a direct upload from a
+browser that told the service its file's size). It is a whole number from 0, only on a `put` link
+(`BucketInputError` with `field: 'contentLengthBytes'` otherwise). `canBindSize` says whether the
+driver binds it; where it cannot (Azure), `signUrl` refuses the option with the developer error
+`leyyo.bucket.no-size-binding` instead of signing a link without the bound. How each driver binds
+it:
+
+| Driver             | How                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| S3 and its vendors | `Content-Length` is a signed header of the presigned URL; another size fails the signature |
+| GCS                | `x-goog-content-length-range: <n>,<n>` is signed; the uploader sends that header as it is  |
+| File system, SFTP  | the size is signed into the link; `checkLink` takes the request's `Content-Length`         |
+| Azure              | cannot: a SAS signs no request header (`canBindSize` is `false`)                           |
+| GridFS, memory     | GridFS has no links; the memory bucket only writes `length` into its link                  |
+
+The bound is exact, not a maximum: a maximum needs a POST form policy on S3
+(`content-length-range`), which is another kind of link than a URL to `PUT` to.
+
 Errors: `BucketUnavailableError` (503), `BucketTimeoutError` (504: a request that did not
 finish in time), `BucketQuotaError` (429: the storage throttled it), `BucketAuthenticationError` and `BucketNotFoundError` (500: refused
 credentials or rights, the bucket itself missing; problems of the setup),
@@ -180,7 +199,8 @@ avatars.native; // the objects by full key
 ```
 
 The memory bucket keeps its objects as long as the connection object lives, closing included.
-Its links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>`; nothing serves them.
+Its links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>` (with `type`, `length`
+and `disposition` when bound); nothing serves them.
 
 <!-- lists:start -->
 
@@ -218,6 +238,7 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.bucket.invalid-options`     | The prefix of a bucket is a key                              |
 | `leyyo.bucket.missing-options`     | A bucket setup needs .configure(...) before .attach()        |
 | `leyyo.bucket.no-links`            | This bucket cannot sign links                                |
+| `leyyo.bucket.no-size-binding`     | This bucket cannot bind the size of a link                   |
 | `leyyo.bucket.not-found`           | No bucket of this name                                       |
 | `leyyo.bucket.not-open`            | The native client exists once the bucket is open             |
 | `leyyo.core.setup.repeated-option` | .${method}() can be called once on a bucket setup            |

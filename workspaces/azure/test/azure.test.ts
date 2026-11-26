@@ -149,6 +149,17 @@ describe('setup', () => {
   });
 });
 
+describe('links', () => {
+  test('[bucket-t276] a SAS cannot bind the size of an upload, so a put link with one is a developer error', async () => {
+    const bucket = BucketAzure.create('sized').configure(URL_ONLY).attach();
+    assert.equal(bucket.canBindSize, false);
+    testMatch.like(
+      await testTool.rejectionOf(bucket.signUrl('a.bin', { method: 'put', contentLengthBytes: 5 })),
+      { code: 'leyyo.bucket.no-size-binding', params: { tech: 'azure' } },
+    );
+  });
+});
+
 describe('errors', () => {
   test('[bucket-t36] maps the errors of the library by code, then by status, then by socket code', () => {
     const bucket = BucketAzure.create('errors').configure(URL_ONLY).attach();

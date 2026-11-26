@@ -127,7 +127,8 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
  * signed with the account key when the client has one (a connection string with a key, or a
  * `StorageSharedKeyCredential`), otherwise with a user delegation key (the identity needs
  * `Storage Blob Delegator`). A `put` link needs the `x-ms-blob-type: BlockBlob` header on the
- * upload, and Azure does not hold it to the given media type.
+ * upload, and Azure does not hold it to the given media type nor to a size: a SAS signs no
+ * request header, so `canBindSize` is `false` and `signUrl` refuses `contentLengthBytes`.
  */
 export class BucketAzure extends BucketBase<
   BlobServiceClient,
@@ -153,6 +154,14 @@ export class BucketAzure extends BucketBase<
   ) {
     super('azure', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /**
+   * A SAS cannot bind the size of an upload: it signs the resource, the rights and the time, never
+   * a header of the request, and has no length condition.
+   */
+  override get canBindSize(): boolean {
+    return false;
   }
 
   /**

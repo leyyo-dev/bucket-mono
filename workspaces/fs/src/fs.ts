@@ -79,6 +79,11 @@ export interface BucketFsCheckedLink {
   readonly method: BucketLinkMethod;
   /** For `put`: the media type the upload must have. */
   readonly contentType?: string;
+  /**
+   * For `put`, when the link binds it: the exact size in bytes; the request's `Content-Length`
+   * was checked against it, so write exactly this many bytes of the body.
+   */
+  readonly contentLengthBytes?: number;
   /** For `get`: the `Content-Disposition` of the answer, `attachment` unless the link says else. */
   readonly contentDisposition?: string;
   /**
@@ -299,9 +304,15 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
    * method is the request's, its signature (over the full key, the prefix of the connection
    * included, and the base path) is right and it has not expired. Gives the key, what the link
    * allows and the headers of the answer, or `undefined` (also for a URL that does not parse);
-   * then answer 403. A `put` link without a media type is refused.
+   * then answer 403. A `put` link without a media type is refused. A `put` link that binds a size
+   * (`contentLengthBytes` of `signUrl`) is refused unless `contentLengthBytes`, the request's
+   * `Content-Length`, is that size; a request without one (a chunked body) is refused too.
    */
-  checkLink(url: string | URL, method: BucketLinkMethod): BucketFsCheckedLink | undefined {
+  checkLink(
+    url: string | URL,
+    method: BucketLinkMethod,
+    contentLengthBytes?: number,
+  ): BucketFsCheckedLink | undefined {
     const linkOptions = this._linkOf();
     if (linkOptions === undefined) {
       return undefined;
@@ -328,20 +339,40 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const signature = query.get('signature') ?? '';
     const contentType = query.get('type') ?? undefined;
     const contentDisposition = query.get('disposition') ?? undefined;
+    const length = query.get('length') ?? undefined;
     if (query.get('method') !== method || !(expires * 1000 > Date.now())) {
       return undefined;
     }
     if (method === 'put' && contentType === undefined) {
       return undefined;
     }
+    if (
+      length !== undefined &&
+      (contentLengthBytes === undefined || length !== String(contentLengthBytes))
+    ) {
+      return undefined;
+    }
     const full = this.prefix === undefined ? key : `${this.prefix}/${key}`;
-    const expected = this._signatureOf(method, full, expires, contentType, contentDisposition);
+    const expected = this._signatureOf(
+      method,
+      full,
+      expires,
+      contentType,
+      contentDisposition,
+      length,
+    );
     const given = Buffer.from(signature);
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
       return undefined;
     }
     if (method === 'put') {
-      return { key, method, ...(contentType === undefined ? {} : { contentType }), headers: {} };
+      return {
+        key,
+        method,
+        ...(contentType === undefined ? {} : { contentType }),
+        ...(length === undefined ? {} : { contentLengthBytes: Number(length) }),
+        headers: {},
+      };
     }
     const disposition = contentDisposition ?? DEFAULT_DISPOSITION;
     return {
@@ -734,6 +765,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       expires,
       request.contentType,
       request.contentDisposition,
+      request.contentLengthBytes === undefined ? undefined : String(request.contentLengthBytes),
     );
     const base = linkOptions.baseUrl.endsWith('/')
       ? linkOptions.baseUrl
@@ -743,6 +775,9 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     url.searchParams.set('expires', String(expires));
     if (request.contentType !== undefined) {
       url.searchParams.set('type', request.contentType);
+    }
+    if (request.contentLengthBytes !== undefined) {
+      url.searchParams.set('length', String(request.contentLengthBytes));
     }
     if (request.contentDisposition !== undefined) {
       url.searchParams.set('disposition', request.contentDisposition);
@@ -886,7 +921,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
 
   /**
    * The signature of a link, base64url of an HMAC-SHA256 of the method, the bucket, the base path,
-   * the full key (the prefix of the connection included), the expiry and the bound headers.
+   * the full key (the prefix of the connection included), the expiry and the bound headers. The
+   * size is a line of its own only when bound, so a link signed without one keeps its signature.
    */
   private _signatureOf(
     method: BucketLinkMethod,
@@ -894,6 +930,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     expires: number,
     contentType: string | undefined,
     contentDisposition: string | undefined,
+    length: string | undefined,
   ): Buffer {
     const text = [
       method,
@@ -903,6 +940,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       String(expires),
       contentType ?? '',
       contentDisposition ?? '',
+      ...(length === undefined ? [] : [length]),
     ].join('\n');
     const digest = createHmac('sha256', this._linkOf()?.secret ?? '')
       .update(text)

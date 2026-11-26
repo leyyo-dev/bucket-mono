@@ -192,6 +192,12 @@ export interface BucketSignOptions {
    */
   readonly contentType?: string;
   /**
+   * For `put`: the exact size in bytes the upload must have, so the holder cannot write more (or
+   * less) than it declared; any size when missing. A whole number from 0. Only a driver with
+   * `canBindSize` binds it; Azure cannot (see its README), and `signUrl` refuses it there.
+   */
+  readonly contentLengthBytes?: number;
+  /**
    * For `get`: the `Content-Disposition` of the answer; `attachment` by default. Give `inline`
    * only for a media type that is safe to render (not HTML or SVG of a user).
    */
@@ -234,6 +240,8 @@ export interface BucketLinkRequest {
   readonly expiresInSeconds: number;
   /** For `put`, always set: the media type the upload must have. */
   readonly contentType?: string;
+  /** For `put`, when given: the exact size in bytes the upload must have. */
+  readonly contentLengthBytes?: number;
   /** For `get`, always set: the `Content-Disposition` of the answer (`attachment` by default). */
   readonly contentDisposition?: string;
 }
@@ -560,6 +568,15 @@ export abstract class BucketBase<
   }
 
   /**
+   * Whether a `put` link binds the size of the upload (`contentLengthBytes` of `signUrl`); a
+   * driver whose links cannot bind it says no, and `signUrl` refuses the option there.
+   */
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- BucketAzure overrides it with a getter
+  get canBindSize(): boolean {
+    return true;
+  }
+
+  /**
    * Opens the connection and checks that the bucket exists, or creates it with `shouldCreate`;
    * the lifecycle calls it at bootstrap. Does nothing when it is open; a second call while one is
    * in flight shares it.
@@ -857,8 +874,10 @@ export abstract class BucketBase<
   /**
    * A link that lets its holder read (`get`) or write (`put`) one object without credentials,
    * until it expires. The object need not exist when it is signed.
-   * @throws {BucketInputError} for a wrong key or time, and the other error classes.
-   * @throws {DeveloperError} `leyyo.bucket.no-links` when the driver has no links (`hasLinks`).
+   * @throws {BucketInputError} for a wrong key, time or size (a size on a `get` link included),
+   * and the other error classes.
+   * @throws {DeveloperError} `leyyo.bucket.no-links` when the driver has no links (`hasLinks`),
+   * `leyyo.bucket.no-size-binding` for a size the driver cannot bind (`canBindSize`).
    */
   signUrl(key: string, options: BucketSignOptions = {}): Promise<string> {
     return this._measure('sign', async () => {
@@ -880,13 +899,22 @@ export abstract class BucketBase<
           fix: `Check bucket.hasLinks before calling signUrl and serve the object through the application otherwise (bucket.get(...)); for the file system driver set link.baseUrl and link.secret (BUCKET_FS_LINK_BASE_URL, BUCKET_FS_LINK_SECRET).`,
         });
       }
-      const native = this._nativeFor('sign');
       const method = options.method ?? 'get';
+      const size = options.contentLengthBytes;
+      if (size !== undefined) {
+        this._checkLinkSize(key, method, size);
+      }
+      const native = this._nativeFor('sign');
       // A put link always binds the media type and a get link always says how to answer, so the
       // holder of a link never makes a browser render what it uploaded.
       const request: BucketLinkRequest =
         method === 'put'
-          ? { method, expiresInSeconds, contentType: options.contentType ?? DEFAULT_TYPE }
+          ? {
+              method,
+              expiresInSeconds,
+              contentType: options.contentType ?? DEFAULT_TYPE,
+              ...(size === undefined ? {} : { contentLengthBytes: size }),
+            }
           : {
               method,
               expiresInSeconds,
@@ -1319,6 +1347,40 @@ export abstract class BucketBase<
   }
 
   /** Whether a link time is a whole number of seconds a storage accepts. */
+  /**
+   * Checks the size of a link: a whole number from 0, on a `put` link, of a driver that binds it.
+   * @throws {BucketInputError} with `field: 'contentLengthBytes'`.
+   * @throws {DeveloperError} `leyyo.bucket.no-size-binding` without `canBindSize`.
+   */
+  private _checkLinkSize(key: string, method: BucketLinkMethod, size: number): void {
+    if (!Number.isSafeInteger(size) || size < 0) {
+      throw new BucketInputError({
+        ...this._paramsOf('sign', key),
+        field: 'contentLengthBytes',
+        reason: 'out-of-range',
+      });
+    }
+    if (method !== 'put') {
+      throw new BucketInputError({
+        ...this._paramsOf('sign', key),
+        field: 'contentLengthBytes',
+        reason: 'put-only',
+      });
+    }
+    if (!this.canBindSize) {
+      throw new DeveloperError(
+        'leyyo.bucket.no-size-binding',
+        'This bucket cannot bind the size of a link',
+        {
+          bucket: this.name,
+          tech: this.tech,
+          hint: `A put link of the ${this.tech} driver cannot bind the size of the upload, so its holder could write more than it declared.`,
+          fix: 'Check bucket.canBindSize before giving contentLengthBytes; without it, take the upload through the application (bucket.put(...) with a size check) or check the size of the object after the upload (bucket.stat(...)) and delete it when it is wrong.',
+        },
+      );
+    }
+  }
+
   private _isLinkTime(seconds: number): boolean {
     return Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= MAX_LINK_SECONDS;
   }

@@ -176,7 +176,12 @@ signature of `link.secret` (at least 32 characters, the same on every pod). The 
 and answers with `get` or `put`:
 
 ```ts
-const link = files.checkLink(request.url, request.method === 'PUT' ? 'put' : 'get');
+const length = request.headers['content-length'];
+const link = files.checkLink(
+  request.url,
+  request.method === 'PUT' ? 'put' : 'get',
+  length === undefined ? undefined : Number(length),
+);
 if (link === undefined) {
   // answer 403
 }
@@ -190,6 +195,11 @@ wrong. The signature covers the full key (the `prefix` of the connection include
 `link.baseUrl`, so a link of one connection never opens another that shares the secret.
 `link.baseUrl` is an absolute URL; the start refuses another. Without it, `hasLinks` is `false`
 and `signUrl` is refused.
+
+A `put` link signed with `contentLengthBytes` carries the size in its signature; `checkLink`
+refuses it unless its third argument, the request's `Content-Length`, is that size (a chunked
+request without one is refused too) and gives the size back as `contentLengthBytes`. Node's HTTP
+server reads exactly `Content-Length` bytes of a body, so the route writes no more than that.
 
 ## Other file systems
 

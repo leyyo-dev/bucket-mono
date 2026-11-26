@@ -282,6 +282,14 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       action: request.method === 'put' ? 'write' : 'read',
       expires: Date.now() + request.expiresInSeconds * 1000,
       ...(request.contentType === undefined ? {} : { contentType: request.contentType }),
+      // A signed range is checked by GCS against the body; the uploader sends the header as signed.
+      ...(request.contentLengthBytes === undefined
+        ? {}
+        : {
+            extensionHeaders: {
+              'x-goog-content-length-range': `${String(request.contentLengthBytes)},${String(request.contentLengthBytes)}`,
+            },
+          }),
       ...(request.contentDisposition === undefined
         ? {}
         : { responseDisposition: request.contentDisposition }),

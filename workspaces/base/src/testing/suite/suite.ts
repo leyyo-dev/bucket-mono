@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { afterAll, beforeAll, describe, test as vitestTest } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { DeveloperError } from '@leyyo/core';
 import {
   BucketConflictError,
@@ -16,10 +16,19 @@ import {
   type BucketBase,
 } from '@leyyo/bucket';
 
-/** What a link test sends: `fetch`, or a function that answers the link another way. */
+/**
+ * What a link test sends: `fetch`, or a function that answers the link another way.
+ * `contentLengthBytes` is the size the link was signed with, for a storage whose uploader sends it
+ * in a header of its own (GCS: `x-goog-content-length-range`); `fetch` ignores it.
+ */
 export type BucketSuiteFetch = (
   url: string,
-  init: { method: 'GET' | 'PUT'; body?: Uint8Array; headers?: Record<string, string> },
+  init: {
+    method: 'GET' | 'PUT';
+    body?: Uint8Array;
+    headers?: Record<string, string>;
+    contentLengthBytes?: number;
+  },
 ) => Promise<{ status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
 
 /** What the suite runs on. */
@@ -297,6 +306,75 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
       });
       assert.ok(answer.status < 300);
       assert.equal(text(await bucket.read('uploaded.txt')), 'from a link');
+    });
+
+    test.skipIf(fetchLink === undefined)(
+      `[bucket-t271] a put link that binds the size takes a body of that size and refuses another`,
+      async () => {
+        if (fetchLink === undefined) {
+          return;
+        }
+        const options = {
+          method: 'put',
+          contentType: 'text/plain',
+          contentLengthBytes: 5,
+        } as const;
+        if (!bucket.canBindSize) {
+          // The storage cannot bind it, so the link is never signed without the bound.
+          await assert.rejects(bucket.signUrl('sized.txt', options), DeveloperError);
+          return;
+        }
+        const send = async (body: string): Promise<number> => {
+          const url = await bucket.signUrl('sized.txt', options);
+          const answer = await fetchLink(url, {
+            method: 'PUT',
+            body: new TextEncoder().encode(body),
+            headers: { 'content-type': 'text/plain' },
+            contentLengthBytes: 5,
+          });
+          await answer.arrayBuffer();
+          return answer.status;
+        };
+        assert.ok((await send('12345')) < 300);
+        assert.ok((await send('123456')) >= 400);
+        assert.ok((await send('1234')) >= 400);
+        assert.equal(text(await bucket.read('sized.txt')), '12345');
+      },
+    );
+
+    test(`[bucket-t272] a size of a link is a whole number on a put link, where the driver binds it`, async () => {
+      if (!bucket.hasLinks) {
+        // Without links the base refuses the link itself, before its size.
+        testMatch.like(
+          await testTool.rejectionOf(
+            bucket.signUrl('sized.txt', { method: 'put', contentLengthBytes: 5 }),
+          ),
+          { code: 'leyyo.bucket.no-links' },
+        );
+        return;
+      }
+      for (const contentLengthBytes of [-1, 1.5, Number.NaN]) {
+        const error = await testTool.rejectionOf(
+          bucket.signUrl('sized.txt', { method: 'put', contentLengthBytes }),
+        );
+        assert.ok(error instanceof BucketInputError, String(contentLengthBytes));
+        testMatch.like(error.params, { field: 'contentLengthBytes', reason: 'out-of-range' });
+      }
+      const get = await testTool.rejectionOf(
+        bucket.signUrl('sized.txt', { contentLengthBytes: 5 }),
+      );
+      assert.ok(get instanceof BucketInputError);
+      testMatch.like(get.params, { field: 'contentLengthBytes', reason: 'put-only' });
+      // A storage that binds it signs a valid size in bucket-t271 (signing may need credentials the
+      // suite has not, as GCS); one that cannot refuses every size.
+      if (!bucket.canBindSize) {
+        testMatch.like(
+          await testTool.rejectionOf(
+            bucket.signUrl('sized.txt', { method: 'put', contentLengthBytes: 0 }),
+          ),
+          { code: 'leyyo.bucket.no-size-binding' },
+        );
+      }
     });
   });
 

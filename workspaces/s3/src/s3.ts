@@ -412,6 +412,9 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
             Bucket: this.bucketName,
             Key: key,
             ...(request.contentType === undefined ? {} : { ContentType: request.contentType }),
+            ...(request.contentLengthBytes === undefined
+              ? {}
+              : { ContentLength: request.contentLengthBytes }),
           })
         : new GetObjectCommand({
             Bucket: this.bucketName,
@@ -420,11 +423,16 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
               ? {}
               : { ResponseContentDisposition: request.contentDisposition }),
           });
-    // The SDK leaves Content-Type out of the signed headers unless told; signed, an upload of
-    // another media type is refused, so the holder of a put link cannot upload HTML or SVG.
+    // The SDK leaves Content-Type and Content-Length out of the signed headers unless told;
+    // signed, an upload of another media type or size is refused, so the holder of a put link
+    // cannot upload HTML or SVG, nor more bytes than it declared.
+    const signed = [
+      'content-type',
+      ...(request.contentLengthBytes === undefined ? [] : ['content-length']),
+    ];
     return getSignedUrl(native, command, {
       expiresIn: request.expiresInSeconds,
-      ...(request.method === 'put' ? { signableHeaders: new Set(['content-type']) } : {}),
+      ...(request.method === 'put' ? { signableHeaders: new Set(signed) } : {}),
     });
   }
 

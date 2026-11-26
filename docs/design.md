@@ -79,6 +79,18 @@ document, widecolumn).
   link of one tenant never opens another that shares the secret) to the application's route, which checks them with `checkLink` and answers
   with `get` or `put`. Without `link`, `hasLinks` is `false` and `signUrl` a developer error.
 - GridFS has no links: `hasLinks` is always `false`, downloads go through the service.
+- Size (2026-11-27): a `put` link binds the exact size of the upload with `contentLengthBytes`,
+  so a direct upload cannot write more than its holder declared. Exact, not a maximum: every
+  driver with links but Azure binds an exact size on a `PUT` URL, while a maximum needs a POST form
+  policy on S3 (`content-length-range`), a link of another shape (a URL and form fields); GCS and
+  the file system driver could take a maximum, S3 not, so it is left until a caller needs it. S3
+  signs `Content-Length` (MinIO, Garage and SeaweedFS refuse another size, checked on their
+  containers; AWS checks every signed header), GCS signs `x-goog-content-length-range: <n>,<n>`
+  (the uploader sends it), the file system and SFTP drivers sign it into the HMAC (a line of its own
+  only when bound, so links signed before keep their signature) and `checkLink` takes the
+  request's `Content-Length`. A SAS signs no request header, so Azure cannot: `canBindSize` is
+  `false` and `signUrl` refuses the option (`leyyo.bucket.no-size-binding`) rather than sign a link
+  that does not keep it.
 
 ## Errors
 

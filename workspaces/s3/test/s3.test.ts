@@ -16,9 +16,16 @@ import {
   BucketStorageError,
   BucketTimeoutError,
   BucketUnavailableError,
+  type BucketLinkRequest,
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing/suite';
-import { BUCKET_S3_CONFIG, BucketS3, BucketS3Config, type BucketS3Options } from '@leyyo/bucket-s3';
+import {
+  BUCKET_S3_CONFIG,
+  BucketS3,
+  BucketS3Config,
+  s3,
+  type BucketS3Options,
+} from '@leyyo/bucket-s3';
 
 afterAll(() => {
   buckets.$testReset();
@@ -35,6 +42,11 @@ function sdkError(name: string, status?: number): Error {
     name,
     ...(status === undefined ? {} : { $metadata: { httpStatusCode: status } }),
   });
+}
+
+/** The protected signing of a driver, called with a client of the test's own. */
+interface LinkSigner<N> {
+  signLink(native: N, key: string, request: BucketLinkRequest): Promise<string>;
 }
 
 const OPTIONS: BucketS3Options = {
@@ -90,6 +102,28 @@ describe('setup', () => {
       error instanceof DeveloperError ? error.code : undefined,
       'leyyo.cloud.aws.partial-credentials',
     );
+  });
+});
+
+describe('links', () => {
+  test('[bucket-t277] a put link signs Content-Length when it binds a size, and only then', async () => {
+    const bucket = BucketS3.create('sized').configure(OPTIONS).attach();
+    const client = new s3.S3Client({
+      endpoint: 'http://localhost:9000',
+      region: 'us-east-1',
+      forcePathStyle: true,
+      credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
+    });
+    const sign = (request: BucketLinkRequest): Promise<string> =>
+      (bucket as unknown as LinkSigner<s3.S3Client>).signLink(client, 'a.bin', request);
+    const base = { method: 'put', expiresInSeconds: 60, contentType: 'text/plain' } as const;
+    const signedOf = (url: string): string | null =>
+      new URL(url).searchParams.get('X-Amz-SignedHeaders');
+    assert.equal(
+      signedOf(await sign({ ...base, contentLengthBytes: 5 })),
+      'content-length;content-type;host',
+    );
+    assert.equal(signedOf(await sign(base)), 'content-type;host');
   });
 });
 

@@ -151,7 +151,8 @@ When the connection drops, the next operation connects again (`@leyyo/legacy-sft
 ## Links
 
 As in `@leyyo/bucket-fs`: links point at a route of the application, signed with `link.secret`,
-and the route checks them with `checkLink(url, method)`.
+and the route checks them with `checkLink(url, method, contentLengthBytes?)`; a `put` link
+signed with `contentLengthBytes` needs the request's `Content-Length` to be that size.
 
 ## Tests
 

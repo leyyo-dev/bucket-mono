@@ -87,7 +87,12 @@ bucketSuite(1, {
     if (bucket === undefined) {
       return { status: 500, arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)) };
     }
-    const checked = bucket.checkLink(url, init.method === 'GET' ? 'get' : 'put');
+    // The body's size stands for the request's Content-Length.
+    const checked = bucket.checkLink(
+      url,
+      init.method === 'GET' ? 'get' : 'put',
+      init.body?.byteLength,
+    );
     if (checked === undefined) {
       return { status: 403, arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)) };
     }
@@ -364,6 +369,23 @@ describe('links', () => {
     assert.equal(bucket.checkLink(html, 'put'), undefined);
     html.searchParams.delete('type');
     assert.equal(bucket.checkLink(html, 'put'), undefined);
+  });
+
+  test('[bucket-t274] a put link that binds a size needs a Content-Length of that size', async () => {
+    const bucket = linked('sized', 'sized', 'https://files.example.com/files');
+    await bucket.connect();
+    const url = await bucket.signUrl('a.bin', { method: 'put', contentLengthBytes: 5 });
+    testMatch.like(bucket.checkLink(url, 'put', 5), { key: 'a.bin', contentLengthBytes: 5 });
+    assert.equal(bucket.checkLink(url, 'put', 6), undefined);
+    assert.equal(bucket.checkLink(url, 'put', 4), undefined);
+    assert.equal(bucket.checkLink(url, 'put'), undefined);
+    const changed = new URL(url);
+    changed.searchParams.set('length', '6');
+    assert.equal(bucket.checkLink(changed, 'put', 6), undefined);
+    changed.searchParams.delete('length');
+    assert.equal(bucket.checkLink(changed, 'put', 6), undefined);
+    const free = await bucket.signUrl('a.bin', { method: 'put' });
+    assert.equal(bucket.checkLink(free, 'put', 6)?.contentLengthBytes, undefined);
   });
 });
 

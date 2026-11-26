@@ -42,7 +42,8 @@ export class BucketMemorySetup extends BucketSetup<BucketMemory, BucketOptions> 
  * `BucketMemory.create('avatars').configure({}).attach()`. It has no config: `.configure(...)`
  * takes only options; without `name` the bucket has the connection's name. It keeps every object
  * while the connection object lives, closing it included, and passes the shared driver suite. Its
- * links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>`; nothing serves them.
+ * links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>` (with `type`, `length`
+ * and `disposition` when bound); nothing serves them.
  */
 export class BucketMemory extends BucketBase<MemoryObjects> {
   private readonly _objects: MemoryObjects = new Map();
@@ -187,6 +188,9 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
     url.searchParams.set('expires', String(expires));
     if (request.contentType !== undefined) {
       url.searchParams.set('type', request.contentType);
+    }
+    if (request.contentLengthBytes !== undefined) {
+      url.searchParams.set('length', String(request.contentLengthBytes));
     }
     if (request.contentDisposition !== undefined) {
       url.searchParams.set('disposition', request.contentDisposition);
