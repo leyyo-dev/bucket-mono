@@ -1,0 +1,104 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██                           ░██                  ░██
+░██                           ░██                  ░██
+░████████ ░██    ░██ ░███████ ░██    ░██░███████░████████
+░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██  ░██
+░██    ░██░██    ░██░██       ░███████ ░█████████  ░██
+░███   ░██░██   ░███░██    ░██░██   ░██░██         ░██
+░██░█████  ░█████░██ ░███████ ░██    ░██░███████    ░████
+
+                           ░██
+                           ░██
+░████████ ░██░████░███████ ░████████  ░███████
+░██    ░██░███   ░██    ░██░██    ░██░██    ░██
+░██    ░██░██    ░██    ░██░██    ░██░█████████
+░███   ░██░██    ░██    ░██░███   ░██░██
+░██░█████ ░██     ░███████ ░██░█████  ░███████
+░██
+░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 bucket
+🟩 upload
+🟩 probe
+🟩 magic-bytes
+🟩 file-type
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/bucket-probe
+
+Reads what a file is from its content, never from what the client declares: the media type from
+its magic bytes, the size of an image from its header and the duration of a video with ffprobe.
+Its result, a `FileProbe` of `@leyyo/bucket-upload`, is checked by the validators of that package.
+
+```ts
+import { parseInput } from '@leyyo/core';
+import { fileProber } from '@leyyo/bucket-probe';
+
+const head = firstBytes(upload, fileProber.headBytes); // 512 KiB
+const probe = await fileProber.probe(head, sizeBytes); // { mediaType, sizeBytes, width?, height? }
+parseInput(probe, AvatarContent); // the validators of @leyyo/bucket-upload
+
+const video = await fileProber.video(shortLivedLink, { ffprobePath: '/usr/bin/ffprobe' });
+```
+
+| Call              | Gives                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `mediaType(head)` | the type from the magic bytes (`file-type`); an SVG, which has none, from its start; else `application/octet-stream` |
+| `imageSize(head)` | `{ width, height }` from the header (`image-size`, no native library); `{}` for other content                        |
+| `probe(head, n)`  | the media type and, for an image, its size                                                                           |
+| `video(source)`   | `{ durationSeconds, width, height }` from ffprobe, read from a path or an address; `{}` when it cannot read it       |
+
+## Checking a file against a class
+
+`fileProber.check(Class, source)` reads only what the rules of the class need, then runs them
+(`parseInput`):
+
+```ts
+import { IsVirusFree } from '@leyyo/scanner';
+
+class SafeAvatar {
+  @Field('string') @MediaTypeIn({ allow: ['image/png', 'image/jpeg'] }) mediaType!: string;
+  @Field('number') @Max(5_000_000) sizeBytes!: number;
+  @Field('number') @Min(128) width!: number;
+  @Field('number') height!: number;
+  @Field('unknown') @IsVirusFree() scan!: ScanResult; // asks for a virus scan
+}
+
+const avatar = await fileProber.check<SafeAvatar>(SafeAvatar, {
+  head, // the first fileProber.headBytes
+  sizeBytes,
+  content: () => bucket.read(key), // the whole content, for the scan
+});
+```
+
+| The class has                 | `check` reads                                             | `source` needs |
+| ----------------------------- | --------------------------------------------------------- | -------------- |
+| any field                     | the media type (magic bytes), an image's size (header)    | `head`         |
+| `durationSeconds`             | the duration of a video or an audio file (ffprobe)        | `location`     |
+| a field with `@IsVirusFree()` | a scan by `scanners` of `@leyyo/scanner`, into that field | `content`      |
+
+- `@leyyo/scanner` is an optional peer, loaded only when a class asks for a scan; `options.scanner`
+  gives another scanner. A class that asks for something the source cannot give is a developer
+  error (`leyyo.bucket.probe-content-missing`, `probe-location-missing`, `scanner-missing`), never a
+  file that passes unchecked; `@IsVirusFree` also fails a missing result.
+- A scan waits for the scanner inside the call: fine for small files; large ones are scanned after
+  the upload, in a job of the application.
+
+## Notes
+
+- The type is never taken from the name or the declared type: a `.png` that is an HTML page is
+  `application/octet-stream` or what its bytes say, and `@MediaTypeIn` refuses it.
+- ffprobe is not installed by the package: the image of the application brings it. A missing
+  command is the developer error `leyyo.bucket.ffprobe-missing`; the source (which may be a
+  signed address) is never put into an error or a log.
+- The calls are asynchronous, so they run before the input pipeline, never inside a validator.

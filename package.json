@@ -23,6 +23,8 @@
   "type": "module",
   "workspaces": [
     "workspaces/base",
+    "workspaces/upload",
+    "workspaces/probe",
     "workspaces/fs",
     "workspaces/sftp",
     "workspaces/s3",
