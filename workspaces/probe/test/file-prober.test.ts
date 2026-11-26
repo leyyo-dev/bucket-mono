@@ -1,9 +1,11 @@
-import { describe, test } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Readable } from 'node:stream';
-import { DeveloperError, defineValidator, Field, ValidationError } from '@leyyo/core';
+import { DeveloperError, Field, ValidationError } from '@leyyo/core';
 import { MediaTypeIn } from '@leyyo/bucket-upload';
-import { fileProber, type ContentScanner } from '@leyyo/bucket-probe';
+import { fileProber } from '@leyyo/bucket-probe';
+import { IsVirusFree, scanners } from '@leyyo/scanner';
+import { EICAR, ScannerMemory } from '@leyyo/scanner/testing';
 
 /** A PNG of 1 × 1 pixels. */
 const PNG = Buffer.from(
@@ -65,38 +67,14 @@ describe('fileProber', () => {
   });
 });
 
-/** Stands in for `@IsVirusFree` of `@leyyo/scanner` (same FQN): a clean result passes. */
-const IsVirusFree = defineValidator({
-  fqn: 'leyyo.scanner.IsVirusFree',
-  message: 'Must be scanned for viruses',
-  runOnEmpty: true,
-  check: (value) =>
-    (value as { verdict?: unknown } | undefined)?.verdict === 'clean' ? undefined : {},
-});
+/** The message of `@IsVirusFree` for an infected file. */
+const INFECTED_MESSAGE = 'Contains a virus';
 
-/** A scanner that remembers what it read and finds `EVIL` in it. */
-function fakeScanner(): { scanner: ContentScanner; read: Uint8Array[] } {
-  const read: Uint8Array[] = [];
-  return {
-    read,
-    scanner: {
-      scan: async (content) => {
-        const chunks = content instanceof Uint8Array ? [content] : [];
-        if (!(content instanceof Uint8Array)) {
-          for await (const chunk of content) {
-            chunks.push(chunk);
-          }
-        }
-        read.push(...chunks);
-        const text = Buffer.concat(chunks).toString();
-        return {
-          verdict: text.includes('EVIL') ? 'infected' : 'clean',
-          threats: [],
-          engines: ['fake'],
-        };
-      },
-    },
-  };
+/** The memory scanner of `@leyyo/scanner`, attached and open as `main`. */
+async function openScanner(): Promise<ScannerMemory> {
+  const scanner = ScannerMemory.create().configure({}).attach();
+  await scanner.connect();
+  return scanner;
 }
 
 class Avatar {
@@ -111,6 +89,10 @@ class SafeAvatar extends Avatar {
 }
 
 describe('fileProber.check', () => {
+  afterEach(() => {
+    scanners.$testReset();
+  });
+
   test('[bucket-t253] reads the type and the size from the content and checks them with the class', async () => {
     const avatar = await fileProber.check<Avatar>(Avatar, { head: PNG, sizeBytes: PNG.length });
     assert.equal(avatar.mediaType, 'image/png');
@@ -122,40 +104,44 @@ describe('fileProber.check', () => {
   });
 
   test('[bucket-t254] scans only when a field asks for it, and puts the result into that field', async () => {
-    const fake = fakeScanner();
-    await fileProber.check(Avatar, { head: PNG, sizeBytes: PNG.length, content: PNG }, fake);
-    assert.equal(fake.read.length, 0);
-    const safe = await fileProber.check<SafeAvatar>(
-      SafeAvatar,
-      { head: PNG, sizeBytes: PNG.length, content: PNG },
-      fake,
-    );
-    assert.deepEqual(safe.scan, { verdict: 'clean', threats: [], engines: ['fake'] });
+    const scanner = await openScanner();
+    await fileProber.check(Avatar, { head: PNG, sizeBytes: PNG.length, content: PNG });
+    assert.equal(scanner.native.scans, 0);
+    // without options.scanner: `scanners` of @leyyo/scanner, loaded on demand
+    const safe = await fileProber.check<SafeAvatar>(SafeAvatar, {
+      head: PNG,
+      sizeBytes: PNG.length,
+      content: PNG,
+    });
+    assert.deepEqual(safe.scan, { verdict: 'clean', threats: [], engines: ['main'] });
+    assert.equal(scanner.native.scans, 1);
   });
 
   test('[bucket-t255] an infected file fails, also when the content comes as a stream', async () => {
-    const evil = Buffer.concat([PNG, Buffer.from('EVIL')]);
+    const evil = Buffer.concat([PNG, Buffer.from(EICAR, 'latin1')]);
+    const scanner = await openScanner();
     const stream = (): AsyncIterable<Uint8Array> =>
       Readable.from([evil.subarray(0, 10), evil.subarray(10)]);
     await assert.rejects(
       fileProber.check(
         SafeAvatar,
         { head: evil, sizeBytes: evil.length, content: stream },
-        fakeScanner(),
+        { scanner },
       ),
-      ValidationError,
+      (e: unknown) => e instanceof ValidationError && e.items[0]?.message === INFECTED_MESSAGE,
     );
+    assert.equal(scanner.native.scans, 1);
   });
 
-  test('[bucket-t256] a scan without content or without a scanner is a developer error', async () => {
+  test('[bucket-t256] a scan without content, or with no scanner attached, is a developer error', async () => {
     await assert.rejects(
-      fileProber.check(SafeAvatar, { head: PNG, sizeBytes: PNG.length }, fakeScanner()),
+      fileProber.check(SafeAvatar, { head: PNG, sizeBytes: PNG.length }),
       (e: unknown) =>
         e instanceof DeveloperError && e.code === 'leyyo.bucket.probe-content-missing',
     );
     await assert.rejects(
       fileProber.check(SafeAvatar, { head: PNG, sizeBytes: PNG.length, content: PNG }),
-      (e: unknown) => e instanceof DeveloperError && e.code === 'leyyo.bucket.scanner-missing',
+      (e: unknown) => e instanceof DeveloperError && e.code === 'leyyo.scanner.none-attached',
     );
   });
 
