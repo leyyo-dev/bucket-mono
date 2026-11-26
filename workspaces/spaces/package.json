@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-spaces",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "The DigitalOcean Spaces driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -66,6 +66,6 @@
     "@leyyo/core": "^2.0.0",
     "@leyyo/bucket": "*",
     "@leyyo/bucket-s3": "*",
-    "@leyyo/test": "^2.0.0"
+    "@leyyo/test": "^2.0.25"
   }
 }

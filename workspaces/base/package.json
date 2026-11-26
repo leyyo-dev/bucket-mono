@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "description": "The object storage base of the Leyyo platform for Node.js: named buckets, one API for objects and signed links, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -72,7 +72,7 @@
     "@leyyo/core": "^2.0.92",
     "@leyyo/common-http": "^2.0.0",
     "@leyyo/server": "^2.0.0",
-    "@leyyo/test": "^2.0.17",
+    "@leyyo/test": "^2.0.25",
     "@leyyo/http": "^2.0.0"
   },
   "peerDependenciesMeta": {

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-sftp",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The SFTP driver of the Leyyo bucket base, built on @leyyo/bucket-fs and @leyyo/legacy-sftp: a folder of an SFTP server as a bucket",
   "keywords": [
     "leyyo",
@@ -72,6 +72,6 @@
     "@leyyo/legacy": "^2.0.0",
     "@leyyo/legacy-ssh": "^2.0.0",
     "@leyyo/legacy-sftp": "^2.0.0",
-    "@leyyo/test": "^2.0.0"
+    "@leyyo/test": "^2.0.25"
   }
 }
