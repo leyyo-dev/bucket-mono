@@ -267,6 +267,21 @@ describe('ImageDimensions', () => {
     assert.throws(() => parseInput({ width: 101, height: 50 }, Photo), ValidationError);
   });
 
+  test('[bucket-t270] on a class too, the violation names the limit that failed', () => {
+    @ImageDimensions({ minWidth: 640 })
+    class Banner {
+      @Field('number') width!: number;
+      @Field('number') height!: number;
+    }
+    try {
+      parseInput({ width: 64, height: 64 }, Banner);
+      assert.fail('a banner of 64 pixels must fail');
+    } catch (e) {
+      assert.ok(e instanceof ValidationError);
+      assert.equal(e.items[0]?.message, 'Width must be at least 640 pixels');
+    }
+  });
+
   test('[bucket-t246] refuses wrong limits', () => {
     const cases: [() => unknown, string][] = [
       [() => ImageDimensions({}), 'options'],
