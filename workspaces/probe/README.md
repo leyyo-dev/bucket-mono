@@ -81,11 +81,11 @@ const avatar = await fileProber.check<SafeAvatar>(SafeAvatar, {
 });
 ```
 
-| The class has                 | `check` reads                                             | `source` needs |
-| ----------------------------- | --------------------------------------------------------- | -------------- |
-| any field                     | the media type (magic bytes), an image's size (header)    | `head`         |
-| `durationSeconds`             | the duration of a video or an audio file (ffprobe)        | `location`     |
-| a field with `@IsVirusFree()` | a scan by `scanners` of `@leyyo/scanner`, into that field | `content`      |
+| The class has                 | `check` reads                                             | `source` needs        |
+| ----------------------------- | --------------------------------------------------------- | --------------------- |
+| any field                     | the media type (magic bytes), an image's size (header)    | `head`                |
+| `durationSeconds`             | the duration of a video or an audio file (ffprobe)        | `location`            |
+| a field with `@IsVirusFree()` | a scan by `scanners` of `@leyyo/scanner`, into that field | `content` or `object` |
 
 - `@leyyo/scanner` is an optional peer, loaded only when a class asks for a scan; `options.scanner`
   gives another scanner. A class that asks for something the source cannot give is a developer
@@ -94,6 +94,11 @@ const avatar = await fileProber.check<SafeAvatar>(SafeAvatar, {
   (`@leyyo/scanner` is not installed and no `options.scanner`), and from `@leyyo/scanner` itself
   `leyyo.scanner.none-attached` (installed, but no scanner attached). `@IsVirusFree` also fails a
   missing result.
+- Without `content`, a scan asks for the verdict of the stored object (`object: { bucket, key,
+version? }`) with `scanObject`: for a scanning service of a cloud (`@leyyo/scanner-aws`,
+  `@leyyo/scanner-azure`) that scanned the object in its own storage. `options.scanWait`
+  (`{ waitMs, pollMs }`) waits for its verdict; one still `pending` fails `@IsVirusFree`. A scanner
+  given in `options.scanner` without `scanObject` is `leyyo.bucket.scanner-objects-unsupported`.
 - `content` is the bytes, a function giving them (`() => bucket.read(key)`), or a function opening
   a stream of them (`() => createReadStream(path)`); a stream is read once, by one scanner.
 - A scan waits for the scanner inside the call: fine for small files; large ones are scanned after

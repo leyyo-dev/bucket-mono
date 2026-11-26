@@ -148,6 +148,51 @@ describe('fileProber.check', () => {
     assert.equal(scanner.native.scans, 1);
   });
 
+  test('[bucket-t267] without content it asks the scanner for the verdict of the stored object', async () => {
+    const scanner = await openScanner();
+    const object = { bucket: 'uploads', key: 'avatars/42.png' };
+    scanner.putObject(object, PNG);
+    const safe = await fileProber.check<SafeAvatar>(SafeAvatar, {
+      head: PNG,
+      sizeBytes: PNG.length,
+      object,
+    });
+    assert.deepEqual(safe.scan, { verdict: 'clean', threats: [], engines: ['main'] });
+  });
+
+  test('[bucket-t268] a stored object still pending fails, and passes once the wait sees its verdict', async () => {
+    const scanner = await openScanner();
+    const object = { bucket: 'uploads', key: 'avatars/43.png' };
+    scanner.putObject(object, PNG, { isPending: true });
+    const source = { head: PNG, sizeBytes: PNG.length, object };
+    await assert.rejects(
+      fileProber.check(SafeAvatar, source),
+      (e: unknown) =>
+        e instanceof ValidationError &&
+        e.items[0]?.message === 'Is still being scanned for viruses',
+    );
+    setTimeout(() => {
+      scanner.finishObject(object);
+    }, 30);
+    const safe = await fileProber.check<SafeAvatar>(SafeAvatar, source, {
+      scanWait: { waitMs: 2000, pollMs: 10 },
+    });
+    assert.equal((safe.scan as { verdict: string }).verdict, 'clean');
+  });
+
+  test('[bucket-t269] an object needs a scanner with scanObject', async () => {
+    const contentOnly = { scan: () => Promise.resolve({}) };
+    await assert.rejects(
+      fileProber.check(
+        SafeAvatar,
+        { head: PNG, sizeBytes: PNG.length, object: { bucket: 'b', key: 'k' } },
+        { scanner: contentOnly },
+      ),
+      (e: unknown) =>
+        e instanceof DeveloperError && e.code === 'leyyo.bucket.scanner-objects-unsupported',
+    );
+  });
+
   test('[bucket-t256] a scan without content, or with no scanner attached, is a developer error', async () => {
     await assert.rejects(
       fileProber.check(SafeAvatar, { head: PNG, sizeBytes: PNG.length }),

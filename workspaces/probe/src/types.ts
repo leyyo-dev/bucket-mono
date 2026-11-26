@@ -25,10 +25,29 @@ export interface VideoProbeOptions {
 /** Content as a scanner reads it: the bytes, or a stream of them. */
 export type ScanContent = Uint8Array | AsyncIterable<Uint8Array>;
 
-/** What scans content for viruses; `scanners` of `@leyyo/scanner` by default. */
+/**
+ * A stored object that a scanning service watches, as `scanObject` of `@leyyo/scanner` takes it
+ * (`ScanObject`): the storage's own bucket or container, the key and, for a versioned storage, the
+ * version. Declared here so this package needs `@leyyo/scanner` only when it scans.
+ */
+export interface ProbeObject {
+  bucket: string;
+  key: string;
+  version?: string;
+}
+
+/** What scans for viruses; `scanners` of `@leyyo/scanner` by default. */
 export interface ContentScanner {
   /** Scans the content; its result is checked by `@IsVirusFree` of `@leyyo/scanner`. */
   scan(content: ScanContent): Promise<unknown>;
+  /**
+   * The verdict a scanning service has for a stored object (`scanners.scanObject`); needed only
+   * for a source with `object`.
+   */
+  scanObject?(
+    object: ProbeObject,
+    options?: { waitMs?: number; pollMs?: number },
+  ): Promise<unknown>;
 }
 
 /** A file to check with `fileProber.check`. */
@@ -44,6 +63,12 @@ export interface ProbeSource {
    */
   content?: Uint8Array | (() => AsyncIterable<Uint8Array> | Promise<Uint8Array>);
   /**
+   * The stored object a scanning service watches (GuardDuty for S3, Defender for Storage): the scan
+   * asks the scanner for its verdict (`scanObject`) instead of sending `content`. Used when there
+   * is no `content`; a verdict still `pending` fails `@IsVirusFree`.
+   */
+  object?: ProbeObject;
+  /**
    * A path or a short-lived address ffprobe reads. Needed when the class has a `durationSeconds`
    * field and the file is a video or an audio file.
    */
@@ -54,6 +79,11 @@ export interface ProbeSource {
 export interface ProbeCheckOptions extends VideoProbeOptions {
   /** The scanner of `@IsVirusFree`; `scanners` of `@leyyo/scanner` by default. */
   scanner?: ContentScanner;
+  /**
+   * How long a scan of `object` waits for the service's verdict, in milliseconds, and how often it
+   * looks (`scanObject`'s `waitMs`, `pollMs`); one look by default.
+   */
+  scanWait?: { waitMs?: number; pollMs?: number };
 }
 
 /**
@@ -85,8 +115,9 @@ export interface FileProber {
    * into that field). Nothing a rule does not ask for is read, and nothing is taken from what the
    * client declared.
    * @throws {ValidationError} when a rule fails.
-   * @throws {DeveloperError} `leyyo.bucket.probe-content-missing` (a scan without `content`),
+   * @throws {DeveloperError} `leyyo.bucket.probe-content-missing` (a scan without `content` or `object`),
    * `leyyo.bucket.probe-location-missing` (a duration without `location`),
+   * `leyyo.bucket.scanner-objects-unsupported` (an `object` with a scanner that has no `scanObject`),
    * `leyyo.bucket.scanner-missing` (a scan without a scanner and without `@leyyo/scanner`).
    */
   check<T>(type: AnyClass, source: ProbeSource, options?: ProbeCheckOptions): Promise<T>;

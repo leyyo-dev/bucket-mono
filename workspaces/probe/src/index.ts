@@ -6,6 +6,7 @@ export type {
   FileProber,
   ImageSize,
   ProbeCheckOptions,
+  ProbeObject,
   ProbeSource,
   ScanContent,
   VideoInfo,

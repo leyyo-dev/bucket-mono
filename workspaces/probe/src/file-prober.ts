@@ -132,7 +132,7 @@ class FileProberImpl implements FileProber {
     }
     const scanFields = fields.filter((i) => asksScan(i.validators)).map((i) => i.name);
     if (scanFields.length > 0) {
-      const result = await this._scan(source, options.scanner);
+      const result = await this._scan(source, options);
       for (const name of scanFields) {
         input[name] = result;
       }
@@ -140,18 +140,31 @@ class FileProberImpl implements FileProber {
     return parseInput<T>(input, type);
   }
 
-  /** Scans the whole content with the given scanner, or with `scanners` of `@leyyo/scanner`. */
-  private async _scan(source: ProbeSource, given: ContentScanner | undefined): Promise<unknown> {
-    const { content } = source;
-    if (content === undefined) {
+  /**
+   * Scans the whole content, or asks for the verdict of the stored object when there is no
+   * content, with the given scanner or `scanners` of `@leyyo/scanner`.
+   */
+  private async _scan(source: ProbeSource, options: ProbeCheckOptions): Promise<unknown> {
+    const { content, object } = source;
+    if (content !== undefined) {
+      const scanner = options.scanner ?? (await this._defaultScanner());
+      const bytes: ScanContent = typeof content === 'function' ? await content() : content;
+      return scanner.scan(bytes);
+    }
+    if (object === undefined) {
       throw new DeveloperError(
         'leyyo.bucket.probe-content-missing',
-        'The class asks for a virus scan: give the content of the file',
+        'The class asks for a virus scan: give the content of the file, or the stored object',
       );
     }
-    const scanner = given ?? (await this._defaultScanner());
-    const bytes: ScanContent = typeof content === 'function' ? await content() : content;
-    return scanner.scan(bytes);
+    const scanner = options.scanner ?? (await this._defaultScanner());
+    if (scanner.scanObject === undefined) {
+      throw new DeveloperError(
+        'leyyo.bucket.scanner-objects-unsupported',
+        'The scanner given has no scanObject: give the content of the file instead',
+      );
+    }
+    return scanner.scanObject(object, options.scanWait);
   }
 
   /** `scanners` of `@leyyo/scanner`, which is loaded only here. */
