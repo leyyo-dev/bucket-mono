@@ -2,11 +2,13 @@ import {
   connections,
   Injectable,
   type Connection,
+  type ConnectionSpec,
   logger,
   healthChecks,
   OnBootstrap,
   OnShutdown,
 } from '@leyyo/core';
+import type { BucketBase } from './base.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
 import { buckets } from './pool.ts';
 
@@ -14,7 +16,8 @@ import { buckets } from './pool.ts';
 const log = logger.named('leyyo.bucket.BucketHost');
 
 /**
- * Puts the buckets into the lifecycle: they open at bootstrap and close at shutdown.
+ * Puts the buckets into the lifecycle: an eager connection (or one with `shouldCreate`) opens at
+ * bootstrap, any other on its first call; all close at shutdown.
  * Every connection gets a non-critical health check, `bucket-<name>`, in `healthChecks` of
  * `@leyyo/core`, and `bucketMetrics` measures the operations; they run once the application has
  * plugged a health and metrics package into the core. Joins the application when the package is imported; never call it yourself.
@@ -22,23 +25,22 @@ const log = logger.named('leyyo.bucket.BucketHost');
 @Injectable()
 export class BucketHost {
   /**
-   * Attaches the setups left without `.attach()`, then opens every connection; a required one that
-   * fails stops the start, an optional one (`.optional()`) is tried again in the background.
+   * Attaches the setups left without `.attach()` and reads the config of every connection (a wrong
+   * config stops the start, opened or not), then opens the eager connections
+   * (`.configure({ eager: true })`, `BUCKET_<DRIVER>_EAGER`, `BUCKET_EAGER`, the memory bucket) and
+   * those with `shouldCreate`; a required one that fails stops the start, an optional one
+   * (`.optional()`) is tried again in the background. Any other connection opens on its first call
+   * (its driver loads its library then), and its health check is `UP` (idle) until then.
    */
   @OnBootstrap()
   async connect(): Promise<void> {
     buckets.$leyyo.verify();
-    await Promise.all(
-      buckets.list().map((b) =>
-        connections.open({
-          area: 'bucket',
-          name: b.name,
-          open: () => b.connect(),
-          probe: () => connections.probe(b),
-          unavailable: () => new BucketUnavailableError({ bucket: b.name, op: 'down' }),
-        }),
-      ),
-    );
+    const list = buckets.list();
+    // Read and checked at start, also for a connection that opens later.
+    list.forEach((b) => b.$leyyo.options());
+    const specs = list.map((b) => this._specOf(b));
+    specs.forEach((s) => connections.register(s));
+    await Promise.all(specs.map((s) => connections.start(s)));
     this._registerChecks();
   }
 
@@ -58,6 +60,19 @@ export class BucketHost {
     });
   }
 
+  /** How `connections` opens a bucket connection, and when (its direction, whether it is eager). */
+  private _specOf(bucket: BucketBase): ConnectionSpec {
+    return {
+      area: 'bucket',
+      name: bucket.name,
+      open: () => bucket.connect(),
+      probe: () => connections.probe(bucket),
+      unavailable: () => new BucketUnavailableError({ bucket: bucket.name, op: 'down' }),
+      direction: bucket.direction,
+      isEager: bucket.$leyyo.isEager(),
+    };
+  }
+
   /** A non-critical check per connection, registered once per process. */
   private _registerChecks(): void {
     for (const connection of buckets.list()) {
@@ -73,7 +88,7 @@ export class BucketHost {
     }
   }
 
-  /** The state of a connection for its health check, once it was opened. */
+  /** The state of a connection for its health check, once it was registered. */
   private _connectionOf(name: string): { connection?: Connection } {
     const connection = connections.find('bucket', name);
     return connection === undefined ? {} : { connection };

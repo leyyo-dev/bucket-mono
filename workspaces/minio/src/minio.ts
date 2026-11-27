@@ -1,5 +1,5 @@
 import type { HookSet } from '@leyyo/core';
-import type { s3 } from '@leyyo/bucket-s3';
+import type { s3 } from '@leyyo/bucket-s3/sdk';
 import { BucketS3, type BucketS3Native } from '@leyyo/bucket-s3';
 import { BucketSetup, type BucketSettings, type BucketHook } from '@leyyo/bucket';
 import { BucketMinioConfig, type BucketMinioOptions } from './config/minio.config.ts';

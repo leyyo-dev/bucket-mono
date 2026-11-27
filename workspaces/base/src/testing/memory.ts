@@ -46,6 +46,9 @@ export class BucketMemorySetup extends BucketSetup<BucketMemory, BucketOptions> 
  * and `disposition` when bound); nothing serves them.
  */
 export class BucketMemory extends BucketBase<MemoryObjects> {
+  /** Opens at start unless `eager: false` (or `BUCKET_EAGER=false`) says otherwise. */
+  static override defaultEager = true;
+
   private readonly _objects: MemoryObjects = new Map();
 
   /** The setup of a memory bucket. */

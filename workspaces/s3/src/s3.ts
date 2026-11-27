@@ -1,17 +1,4 @@
-import {
-  CopyObjectCommand,
-  CreateBucketCommand,
-  DeleteObjectsCommand,
-  GetObjectCommand,
-  HeadBucketCommand,
-  HeadObjectCommand,
-  ListObjectsV2Command,
-  PutObjectCommand,
-  S3Client,
-  type S3ClientConfig,
-} from '@aws-sdk/client-s3';
-import { Upload } from '@aws-sdk/lib-storage';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import type { S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
@@ -41,6 +28,7 @@ import {
 } from '@leyyo/bucket';
 import { awsCredentials } from '@leyyo/cloud-aws';
 import { BucketS3Config, type BucketS3Options } from './config/s3.config.ts';
+import { s3Sdk } from './s3-sdk.ts';
 
 const log = logger.named('leyyo.bucket.BucketS3');
 
@@ -126,7 +114,9 @@ const DELETE_BATCH = 1000;
  * Every vendor driver extends it (`BucketAws`, `BucketMinio`, `BucketR2`, ...) and sets what its
  * storage needs: `preset`, `hasConditionalPut`, `isEndpointRequired`.
  *
- * A stream is uploaded in parts (`Upload` of `@aws-sdk/lib-storage`); bytes in one request.
+ * A stream is uploaded in parts (`Upload` of `@aws-sdk/lib-storage`); bytes in one request. The
+ * SDK is loaded when the bucket opens (`await import(...)`), so importing the driver loads none;
+ * applications take it from `@leyyo/bucket-s3/sdk`.
  * `copy` with `canOverwrite: false` checks the target first, so two copies at the same moment may
  * both win; `put` with it is atomic (`If-None-Match: *`) where `hasConditionalPut` is true, and
  * checks the target first elsewhere.
@@ -181,11 +171,14 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   }
 
   /**
-   * Creates the client: the preset, `.native(...)` over it, the options over both.
+   * Creates the client: the preset, `.native(...)` over it, the options over both. Loads the SDK
+   * (`@aws-sdk/client-s3`) on the first open.
    * @throws {DeveloperError} `leyyo.bucket.invalid-options` without the endpoint it needs.
    */
-  protected open(): Promise<S3Client> {
-    return Promise.resolve(new S3Client(this._configOf()));
+  protected async open(): Promise<S3Client> {
+    const clientConfig = this._configOf();
+    const { S3Client } = await s3Sdk.client();
+    return new S3Client(clientConfig);
   }
 
   protected shut(native: S3Client): Promise<void> {
@@ -194,6 +187,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   }
 
   protected async checkBucket(native: S3Client): Promise<void> {
+    const { HeadBucketCommand } = await s3Sdk.client();
     try {
       await this._bounded((o) =>
         native.send(new HeadBucketCommand({ Bucket: this.bucketName }), o),
@@ -213,6 +207,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         throw e;
       }
     }
+    const { CreateBucketCommand } = await s3Sdk.client();
     try {
       await this._bounded((o) =>
         native.send(new CreateBucketCommand({ Bucket: this.bucketName }), o),
@@ -244,11 +239,13 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       throw new BucketReportedError(BucketConflictError);
     }
     if (write.body instanceof Readable) {
+      const { Upload } = await s3Sdk.storage();
       const upload = new Upload({ client: native, params: { ...params, Body: write.body } });
       const done = await upload.done();
       return this.etagOf(done.ETag);
     }
     const body = write.body;
+    const { PutObjectCommand } = await s3Sdk.client();
     const answer = await this._bounded((o) =>
       native.send(
         new PutObjectCommand({
@@ -269,6 +266,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   ): Promise<BucketObject> {
     // The limit ends with the headers: send gives the answer with them, and the body is
     // limited by the idle guards of the base, so a large download is never cut.
+    const { GetObjectCommand } = await s3Sdk.client();
     const answer = await this._bounded((o) =>
       native.send(
         new GetObjectCommand({
@@ -316,6 +314,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   }
 
   protected async statObject(native: S3Client, key: string): Promise<BucketObjectInfo | undefined> {
+    const { HeadObjectCommand } = await s3Sdk.client();
     try {
       const answer = await this._bounded((o) =>
         native.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: key }), o),
@@ -333,6 +332,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     native: S3Client,
     request: BucketListRequest,
   ): Promise<BucketListResult> {
+    const { ListObjectsV2Command } = await s3Sdk.client();
     const answer = await this._bounded((o) =>
       native.send(
         new ListObjectsV2Command({
@@ -370,6 +370,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     if (!canOverwrite && (await this.statObject(native, to)) !== undefined) {
       throw new BucketReportedError(BucketConflictError);
     }
+    const { CopyObjectCommand } = await s3Sdk.client();
     const answer = await this._bounded((o) =>
       native.send(
         new CopyObjectCommand({
@@ -385,6 +386,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   }
 
   protected async deleteObjects(native: S3Client, keys: readonly string[]): Promise<void> {
+    const { DeleteObjectsCommand } = await s3Sdk.client();
     for (let index = 0; index < keys.length; index += DELETE_BATCH) {
       const batch = keys.slice(index, index + DELETE_BATCH);
       const answer = await this._bounded((o) =>
@@ -405,7 +407,13 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     }
   }
 
-  protected signLink(native: S3Client, key: string, request: BucketLinkRequest): Promise<string> {
+  protected async signLink(
+    native: S3Client,
+    key: string,
+    request: BucketLinkRequest,
+  ): Promise<string> {
+    const { GetObjectCommand, PutObjectCommand } = await s3Sdk.client();
+    const { getSignedUrl } = await s3Sdk.presigner();
     const command =
       request.method === 'put'
         ? new PutObjectCommand({

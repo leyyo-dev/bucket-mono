@@ -51,5 +51,6 @@ export {
 
 export { bucketPager, type BucketPager } from './pager.ts';
 export { buckets, type BucketBaseClass, type BucketPool } from './pool.ts';
+export { BUCKET_CONFIG, BucketConfig } from './config/bucket.config.ts';
 export { BucketCommonConfig } from './config/common-config.dto.ts';
 export { BucketSetup, type BucketFactory, type BucketSetupLeyyo } from './setup.ts';

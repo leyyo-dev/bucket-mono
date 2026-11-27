@@ -15,6 +15,11 @@ export class BucketGridfsFields extends DocumentMongodbConfig implements BucketG
   /** Whether the bucket is created at bootstrap when it does not exist; `false` when missing. */
   @Field('boolean | undefined') @Sealed() shouldCreate: boolean | undefined;
   /**
+   * The connection opens at start; off when missing (it opens on its first call). `BUCKET_EAGER`
+   * wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
+  /**
    * How long one request to MongoDB may take, or a stream may stall; 5 minutes when missing, `0`
    * for no limit.
    */

@@ -13,7 +13,9 @@ dataSourceContractSuite(10, {
   area: 'bucket',
   tech: 'memory',
   pool: buckets,
-  setup: (name) => FakeBucket.create(name).configure({ name: 'files' }),
+  // The contract opens every connection at bootstrap: eager, as before buckets opened on their
+  // first call (broker-308); the lazy open is covered by bucket-t279 and bucket-t280.
+  setup: (name) => FakeBucket.create(name).configure({ name: 'files', eager: true }),
   bare: (name) => FakeBucket.create(name),
   host: () => new BucketHost(),
   operate: (bucket) => bucket.put('contract.txt', 'x'),

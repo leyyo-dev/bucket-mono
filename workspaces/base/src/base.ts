@@ -2,6 +2,8 @@ import { PassThrough, pipeline, Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
+  config,
+  type ConnectionDirection,
   connections,
   DeveloperError,
   logger,
@@ -20,6 +22,7 @@ import { BucketReportedError } from './bucket-reported.error.ts';
 import { BucketStorageError } from './bucket-storage.error.ts';
 import { BucketTimeoutError } from './bucket-timeout.error.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
+import { BucketConfig } from './config/bucket.config.ts';
 import { bucketHooks, type BucketHook } from './hooks.ts';
 import { IdleGuard, UnreadGuard } from './idle-guard.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
@@ -262,8 +265,17 @@ export interface BucketOptions {
    * under it and read back without it, so several connections share one bucket.
    */
   readonly prefix?: string | undefined;
-  /** Whether the bucket is created at bootstrap when it does not exist; `false` by default. */
+  /**
+   * Whether the bucket is created at bootstrap when it does not exist; `false` by default. A
+   * connection with it opens at start, whatever `eager` and `BUCKET_EAGER` say.
+   */
   readonly shouldCreate?: boolean | undefined;
+  /**
+   * Whether the connection opens at start. Off by default (on for the memory bucket): it opens on
+   * its first call, so its driver loads its library and connects only then, and a wrong secret
+   * shows there. Its config is still read and checked at start. `BUCKET_EAGER` wins over it.
+   */
+  readonly eager?: boolean | undefined;
   /** How long a signed link stays valid when `signUrl` is given no time; 3600 by default. */
   readonly linkTtlSeconds?: number | undefined;
   /**
@@ -295,6 +307,11 @@ export interface BucketBaseLeyyo<O> {
   options(): O;
   /** What `.native(...)` gave the driver; `undefined` without it. */
   readonly library: unknown;
+  /**
+   * Whether the connection opens at start: with `shouldCreate`, else `BUCKET_EAGER`, else its own
+   * `eager`, else the driver's default (`defaultEager`). Reads its options (after the config load).
+   */
+  isEager(): boolean;
 }
 
 /**
@@ -356,8 +373,9 @@ const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_READ_BYTES = 64 * 1024 * 1024;
 
 /**
- * A named connection to one bucket of an object storage. Drivers extend it; the lifecycle opens it
- * at bootstrap and closes it at shutdown. Every key is checked the same way for every driver: not
+ * A named connection to one bucket of an object storage. Drivers extend it; it opens on its first
+ * call (at bootstrap when it is eager or has `shouldCreate`) and the lifecycle closes it at
+ * shutdown. Every key is checked the same way for every driver: not
  * empty, at most 1024 bytes, no leading or trailing `/`, no empty, `.` or `..` segment, no `\`
  * and no control characters.
  */
@@ -386,6 +404,21 @@ export abstract class BucketBase<
     const setup = this.create(name);
     return { configure: (value) => setup.configure(value) };
   }
+
+  /**
+   * What the driver does with its storage: `outbound`, it only makes calls; nothing inbound is
+   * mounted on a bucket. Read by `BucketHost` to decide when the connection opens
+   * (`connections.start` of `@leyyo/core`).
+   */
+  static direction: ConnectionDirection = 'outbound';
+
+  /**
+   * Whether a connection of the driver opens at start when neither its own `eager` (option or key)
+   * nor `BUCKET_EAGER` says: off, so it opens on its first call. The memory bucket says `true`: it
+   * loads no library and opens nothing real, so its `native` reads right after the start;
+   * `eager: false` still makes it open on its first call.
+   */
+  static defaultEager = false;
 
   /** The name of the connection, unique among the buckets of the process. */
   readonly name: string;
@@ -438,7 +471,11 @@ export abstract class BucketBase<
    * @internal
    */
   get $leyyo(): BucketBaseLeyyo<O> {
-    this._bucketLeyyo ??= { options: () => this.resolved(), library: this._bucketLibrary };
+    this._bucketLeyyo ??= {
+      options: () => this.resolved(),
+      library: this._bucketLibrary,
+      isEager: () => this._isEager(),
+    };
     return this._bucketLeyyo;
   }
 
@@ -548,12 +585,17 @@ export abstract class BucketBase<
         'The native client exists once the bucket is open',
         {
           bucket: this.name,
-          hint: 'The client of the library is created when the bucket opens at bootstrap; before that there is none.',
-          fix: `Read .native of the "${this.name}" bucket after bootstrap (in a method that runs after start, not in a constructor or a field initializer), or check .isConnected first.`,
+          hint: 'The client of the library is created when the bucket opens: at bootstrap for an eager connection or one with shouldCreate, else on its first call; before that there is none.',
+          fix: `Await connect() of the "${this.name}" bucket before reading .native, read it after a call, check .isConnected first, or open it at start with .configure({ ..., eager: true }) (BUCKET_EAGER=true).`,
         },
       );
     }
     return this._native;
+  }
+
+  /** What the driver does with its storage: the `static direction` of its class. */
+  get direction(): ConnectionDirection {
+    return (this.constructor as { direction?: ConnectionDirection }).direction ?? 'outbound';
   }
 
   /** Whether the connection is open. */
@@ -577,9 +619,10 @@ export abstract class BucketBase<
   }
 
   /**
-   * Opens the connection and checks that the bucket exists, or creates it with `shouldCreate`;
-   * the lifecycle calls it at bootstrap. Does nothing when it is open; a second call while one is
-   * in flight shares it.
+   * Opens the connection and checks that the bucket exists, or creates it with `shouldCreate`:
+   * `BucketHost` calls it at bootstrap for an eager connection or one with `shouldCreate`, else its
+   * first call does, after the config is loaded. Does nothing when it is open; a second call while
+   * one is in flight shares it.
    * @throws {BucketNotFoundError} when the bucket does not exist, and the other error classes,
    * mapped from the library's error.
    */
@@ -684,7 +727,7 @@ export abstract class BucketBase<
       try {
         const full = this._keyOf(key, 'put');
         const write = this._writeOf(body, options);
-        const native = this._nativeFor('put');
+        const native = await this._nativeFor('put');
         try {
           return { key, etag: await this.writeObject(native, full, write) };
         } catch (e) {
@@ -810,7 +853,7 @@ export abstract class BucketBase<
   list(options: BucketListOptions = {}): Promise<BucketListResult> {
     return this._measure('list', async () => {
       const request = this._listOf(options);
-      const native = this._nativeFor('list');
+      const native = await this._nativeFor('list');
       let page: BucketListResult;
       try {
         page = await this.listObjects(native, request);
@@ -834,7 +877,7 @@ export abstract class BucketBase<
     return this._measure('copy', async () => {
       const source = this._keyOf(from, 'copy');
       const target = this._keyOf(to, 'copy');
-      const native = this._nativeFor('copy');
+      const native = await this._nativeFor('copy');
       try {
         const etag = await this.copyObject(native, source, target, options.canOverwrite ?? true);
         return { key: to, etag };
@@ -862,7 +905,7 @@ export abstract class BucketBase<
       if (full.length === 0) {
         return;
       }
-      const native = this._nativeFor('delete');
+      const native = await this._nativeFor('delete');
       try {
         await this.deleteObjects(native, full);
       } catch (e) {
@@ -904,7 +947,7 @@ export abstract class BucketBase<
       if (size !== undefined) {
         this._checkLinkSize(key, method, size);
       }
-      const native = this._nativeFor('sign');
+      const native = await this._nativeFor('sign');
       // A put link always binds the media type and a get link always says how to answer, so the
       // holder of a link never makes a browser render what it uploaded.
       const request: BucketLinkRequest =
@@ -934,7 +977,7 @@ export abstract class BucketBase<
    */
   async ping(): Promise<void> {
     await this._measure('ping', async () => {
-      const native = this._nativeFor('ping');
+      const native = await this._nativeFor('ping');
       try {
         await this.checkBucket(native);
       } catch (e) {
@@ -1114,7 +1157,7 @@ export abstract class BucketBase<
         reason: 'wrong',
       });
     }
-    const native = this._nativeFor('get');
+    const native = await this._nativeFor('get');
     let object: BucketObject;
     try {
       object = await this.readObject(native, full, range);
@@ -1127,7 +1170,7 @@ export abstract class BucketBase<
   /** What the storage knows of an object, or `undefined`: the work of `stat` and `exists`. */
   private async _stat(key: string, op: string): Promise<BucketObjectInfo | undefined> {
     const full = this._keyOf(key, op);
-    const native = this._nativeFor(op);
+    const native = await this._nativeFor(op);
     let info: BucketObjectInfo | undefined;
     try {
       info = await this.statObject(native, full);
@@ -1180,12 +1223,36 @@ export abstract class BucketBase<
     );
   }
 
-  /** The native client, or `BucketUnavailableError` when the connection is not open. */
-  private _nativeFor(op: string): N {
+  /**
+   * The native client: a connection left for its first call opens here (concurrent first calls
+   * share one open, `ensureOpen` of `@leyyo/core`); `BucketUnavailableError` when it is not open
+   * (closed, or never registered with a host).
+   */
+  private async _nativeFor(op: string): Promise<N> {
+    if (this._native === undefined) {
+      await connections.find('bucket', this.name)?.ensureOpen();
+    }
     if (this._native === undefined) {
       throw new BucketUnavailableError(this._paramsOf(op));
     }
     return this._native;
+  }
+
+  /**
+   * Whether the connection opens at start: `shouldCreate` (the bucket is created at bootstrap),
+   * else `BUCKET_EAGER`, else its own `eager`, else the driver's `defaultEager`.
+   */
+  private _isEager(): boolean {
+    const options = this.resolved();
+    if (options.shouldCreate === true) {
+      return true;
+    }
+    const area = config.isLoaded ? config.get(BucketConfig).eager : undefined;
+    return (
+      area ??
+      options.eager ??
+      (this.constructor as { defaultEager?: boolean }).defaultEager === true
+    );
   }
 
   /** The write of `put`: text as bytes, the defaults, the metadata checked. */

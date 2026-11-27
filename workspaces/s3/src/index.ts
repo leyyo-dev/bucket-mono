@@ -7,7 +7,5 @@ export {
   BucketS3Config,
   type BucketS3Options,
 } from './config/s3.config.ts';
-// The only AWS S3 SDK of the process; applications and the vendor drivers import it from here.
-export * as s3 from '@aws-sdk/client-s3';
-export { Upload } from '@aws-sdk/lib-storage';
-export { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+// The AWS SDK is not re-exported here: importing the driver loads none. It comes from
+// `@leyyo/bucket-s3/sdk`.

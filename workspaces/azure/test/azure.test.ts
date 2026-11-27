@@ -19,12 +19,12 @@ import {
 import { bucketSuite } from '@leyyo/bucket/testing/suite';
 import { azureCredentials } from '@leyyo/cloud-azure';
 import {
-  azure,
   BUCKET_AZURE_CONFIG,
   BucketAzure,
   BucketAzureConfig,
   type BucketAzureNative,
 } from '@leyyo/bucket-azure';
+import { azure } from '@leyyo/bucket-azure/sdk';
 
 afterAll(() => {
   buckets.$testReset();

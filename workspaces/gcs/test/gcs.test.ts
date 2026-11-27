@@ -22,9 +22,9 @@ import {
   BUCKET_GCS_CONFIG,
   BucketGcs,
   BucketGcsConfig,
-  gcs,
   type BucketGcsNative,
 } from '@leyyo/bucket-gcs';
+import { gcs } from '@leyyo/bucket-gcs/sdk';
 import { gcpCredentials } from '@leyyo/cloud-gcp';
 
 afterAll(() => {

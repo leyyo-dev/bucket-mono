@@ -2,7 +2,7 @@ import { Field, Sealed } from '@leyyo/core';
 import type { BucketOptions } from '../base.ts';
 
 /**
- * The fields every driver's config shares, `<PREFIX>_NAME`, `_PREFIX`, `_SHOULD_CREATE`,
+ * The fields every driver's config shares, `<PREFIX>_NAME`, `_PREFIX`, `_SHOULD_CREATE`, `_EAGER`,
  * `_LINK_TTL_SECONDS`, `_REQUEST_TIMEOUT_MS`, `_DOWNLOAD_IDLE_TIMEOUT_MS`. A driver's config class
  * extends it under its own `@Config`.
  */
@@ -13,6 +13,11 @@ export class BucketCommonConfig implements BucketOptions {
   @Field('leyyo.core.PlainText | undefined') @Sealed() prefix: string | undefined;
   /** Whether the bucket is created at bootstrap when it does not exist; `false` when missing. */
   @Field('boolean | undefined') @Sealed() shouldCreate: boolean | undefined;
+  /**
+   * `<PREFIX>_EAGER`: the connection opens at start; off when missing (it opens on its first call).
+   * `BUCKET_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
   /** How long a signed link stays valid when `signUrl` is given no time; 3600 when missing. */
   @Field('leyyo.core.Integer | undefined') linkTtlSeconds: number | undefined;
   /**

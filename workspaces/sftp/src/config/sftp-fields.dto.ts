@@ -21,6 +21,11 @@ export class BucketSftpFields extends LegacySftpConfig implements BucketSftpOpti
   @Field('leyyo.core.PlainText | undefined') @Sealed() prefix: string | undefined;
   /** Whether the bucket is created at bootstrap when it does not exist; `false` when missing. */
   @Field('boolean | undefined') @Sealed() shouldCreate: boolean | undefined;
+  /**
+   * The connection opens at start; off when missing (it opens on its first call). `BUCKET_EAGER`
+   * wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
   /** How long a signed link stays valid when `signUrl` is given no time; 3600 when missing. */
   @Field('leyyo.core.Integer | undefined') linkTtlSeconds: number | undefined;
   /** How long one SFTP request may take; the checks of the root take 5 seconds when missing. */

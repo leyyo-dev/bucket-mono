@@ -1,20 +1,15 @@
 import { Readable } from 'node:stream';
-import {
-  AnonymousCredential,
-  BlobSASPermissions,
+import type {
+  BlobClient,
+  BlobGenerateSasUrlOptions,
+  BlobItem,
   BlobServiceClient,
-  generateBlobSASQueryParameters,
-  newPipeline,
-  StorageSharedKeyCredential,
-  type BlobClient,
-  type BlobGenerateSasUrlOptions,
-  type BlobItem,
-  type BlockBlobUploadOptions,
-  type ListBlobsFlatSegmentResponse,
-  type ListBlobsHierarchySegmentResponse,
-  type RequestPolicy,
-  type RequestPolicyFactory,
-  type StoragePipelineOptions,
+  BlockBlobUploadOptions,
+  ListBlobsFlatSegmentResponse,
+  ListBlobsHierarchySegmentResponse,
+  RequestPolicy,
+  RequestPolicyFactory,
+  StoragePipelineOptions,
 } from '@azure/storage-blob';
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
@@ -47,6 +42,7 @@ import {
   type BucketAzureConf,
   type BucketAzureOptions,
 } from './config/azure.config.ts';
+import { azureSdk } from './azure-sdk.ts';
 
 const log = logger.named('leyyo.bucket.BucketAzure');
 
@@ -172,9 +168,11 @@ export class BucketAzure extends BucketBase<
    * URL; `leyyo.bucket.azure.repeated-credential` with more than one way to authenticate;
    * `leyyo.cloud.azure.*` when the Entra ID options don't fit together.
    */
-  protected open(): Promise<BlobServiceClient> {
+  protected async open(): Promise<BlobServiceClient> {
     const pipeline = this._pipelineOf();
     const account = this._account();
+    // Loaded on the first open: an application whose bucket never opens never loads it.
+    const { AnonymousCredential, BlobServiceClient, newPipeline } = await azureSdk.blob();
     let client: BlobServiceClient;
     if (account.connectionString !== undefined) {
       client = BlobServiceClient.fromConnectionString(account.connectionString, pipeline);
@@ -191,12 +189,12 @@ export class BucketAzure extends BucketBase<
     }
     const ms = this.requestTimeoutOf();
     if (ms === 0) {
-      return Promise.resolve(client);
+      return client;
     }
     // The same account and credential, with a policy that gives every request a time limit.
     const limited = newPipeline(client.credential, pipeline);
     limited.factories.push(this._limitOf(ms));
-    return Promise.resolve(new BlobServiceClient(client.url, limited));
+    return new BlobServiceClient(client.url, limited);
   }
 
   protected shut(): Promise<void> {
@@ -382,6 +380,8 @@ export class BucketAzure extends BucketBase<
     key: string,
     request: BucketLinkRequest,
   ): Promise<string> {
+    const { BlobSASPermissions, generateBlobSASQueryParameters, StorageSharedKeyCredential } =
+      await azureSdk.blob();
     const blob = this._blobOf(native, key);
     const expiresOn = new Date(Date.now() + request.expiresInSeconds * 1000);
     // A SAS cannot bind the media type of an upload (its contentType is a header of the answer to a

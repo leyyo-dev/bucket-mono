@@ -7,6 +7,5 @@ export {
   type BucketAzureConf,
   type BucketAzureOptions,
 } from './config/azure.config.ts';
-// The only Azure Blob Storage client and identity library of the process; applications import them from here.
-export * as azure from '@azure/storage-blob';
-export * as azureIdentity from '@azure/identity';
+// The Azure libraries are not re-exported here: importing the driver loads none. They come from
+// `@leyyo/bucket-azure/sdk`.

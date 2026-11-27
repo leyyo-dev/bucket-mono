@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Storage, type File, type FileMetadata, type StorageOptions } from '@google-cloud/storage';
+import type { File, FileMetadata, Storage, StorageOptions } from '@google-cloud/storage';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
@@ -114,7 +114,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
    * it also when `STORAGE_EMULATOR_HOST` names another one. The login: what `.native(...)` gives
    * (`authClient`, `credentials`), else the credentials of `@leyyo/cloud-gcp` when the options name
    * a source (`credentialsJson`, `impersonateServiceAccount`), else the library's own Application
-   * Default Credentials.
+   * Default Credentials. Loads `@google-cloud/storage` on the first open.
    * @throws {DeveloperError} `leyyo.cloud.gcp.invalid-credentials` when `credentialsJson` is not a
    * JSON object.
    */
@@ -131,6 +131,8 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       const auth: unknown = await gcpCredentials.authOf(resolved);
       options.authClient = auth as NonNullable<StorageOptions['authClient']>;
     }
+    // Loaded on the first open: an application whose bucket never opens never loads it.
+    const { Storage } = await import('@google-cloud/storage');
     const storage = new Storage(options);
     if (options.apiEndpoint !== undefined) {
       // The library takes STORAGE_EMULATOR_HOST over apiEndpoint for its JSON API requests.
