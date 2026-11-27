@@ -26,7 +26,8 @@ import {
   type BucketWrite,
 } from '@leyyo/bucket';
 import { documents } from '@leyyo/document';
-import { DocumentMongodb, mongodb, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
+import { DocumentMongodb, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
+import { mongodb } from '@leyyo/document-mongodb/sdk';
 import { BucketGridfsConfig, type BucketGridfsOptions } from './config/gridfs.config.ts';
 
 /** The library's own options of `.native(...)`: the options of the MongoDB client (`MongoClientOptions`). */

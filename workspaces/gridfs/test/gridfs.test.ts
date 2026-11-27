@@ -16,7 +16,8 @@ import {
 } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket/testing/suite';
 import { documents } from '@leyyo/document';
-import { DocumentMongodb, mongodb } from '@leyyo/document-mongodb';
+import { DocumentMongodb } from '@leyyo/document-mongodb';
+import { mongodb } from '@leyyo/document-mongodb/sdk';
 import {
   BUCKET_GRIDFS_CONFIG,
   BucketGridfs,
