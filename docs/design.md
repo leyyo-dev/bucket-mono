@@ -230,7 +230,9 @@ store. It builds on `@leyyo/document-mongodb` of leyyo/document-mono (`dsr.5`): 
 fork of `DocumentMongodbConfig` (`BUCKET_GRIDFS_*`, falling back to `DOCUMENT_MONGODB_*` but the
 secrets), and an attached `DocumentMongodb` with the same parameters is shared (`shareOf`, area
 `document`); otherwise it opens a store of its own outside the document pool. The MongoDB driver
-is the one `@leyyo/document-mongodb` re-exports, never a second copy.
+is the one `@leyyo/document-mongodb` re-exports from its `/sdk` entry
+(`@leyyo/document-mongodb/sdk`), never a second copy. A shared store that has not opened yet is
+opened by the bucket when the bucket opens.
 
 - `name` is the GridFS bucket (`{name}.files`, `{name}.chunks`); it exists when `{name}.files`
   does, and `shouldCreate` creates both collections and GridFS's indexes.

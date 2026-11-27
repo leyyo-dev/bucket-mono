@@ -21,7 +21,8 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
   loads its library when its bucket opens (`await import(...)`, types with `import type`); the S3
   vendors import its types from `@leyyo/bucket-s3/sdk`. The file system driver uses only Node.js.
   `@leyyo/bucket-gridfs` installs no library: the MongoDB driver is the `mongodb` that
-  `@leyyo/document-mongodb` (a peer, with `@leyyo/document`) re-exports.
+  `@leyyo/document-mongodb` (a peer, with `@leyyo/document`) re-exports from its `/sdk` entry
+  (`@leyyo/document-mongodb/sdk`).
 - A bucket is `outbound` (`static direction`): `BucketHost` reads every config at start but opens
   only the eager connections (`eager`, `BUCKET_{DRIVER}_EAGER`, `BUCKET_EAGER`, which wins; the
   memory bucket is eager by default, `defaultEager`) and those with `shouldCreate`; any other
