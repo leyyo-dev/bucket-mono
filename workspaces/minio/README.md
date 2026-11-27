@@ -48,7 +48,7 @@ BucketMinio.create('avatars')
 
 `.configure(...)` takes `name` (the bucket in the storage), `endpoint` (required), `region`,
 `accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every bucket has (`prefix`,
-`shouldCreate`, `linkTtlSeconds`, `requestTimeoutMs`); `.native(...)` the client options of the
+`shouldCreate`, `eager`, `linkTtlSeconds`, `requestTimeoutMs`); `.native(...)` the client options of the
 AWS SDK. Without an access key the SDK's default chain gives the credentials.
 
 <!-- lists:start -->

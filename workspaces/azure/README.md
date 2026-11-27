@@ -33,7 +33,16 @@
 # @leyyo/bucket-azure
 
 The Azure Blob Storage driver of `@leyyo/bucket`, on `@azure/storage-blob`. Applications import
-`azure` and `azureIdentity` from here and never install the libraries themselves.
+`azure` and `azureIdentity` from `@leyyo/bucket-azure/sdk` and never install the libraries
+themselves. The main entry does not re-export them: importing the driver loads no SDK, and the
+driver loads it when its bucket opens.
+
+**Breaking:** `azure` and `azureIdentity` no longer come from `@leyyo/bucket-azure`. A project that
+imported them from there changes the import:
+
+```ts
+import { azure, azureIdentity } from '@leyyo/bucket-azure/sdk';
+```
 
 ```ts
 import { BUCKET_AZURE_CONFIG, BucketAzure } from '@leyyo/bucket-azure';
@@ -47,6 +56,10 @@ BucketAzure.create('invoices')
   .attach();
 ```
 
+A bucket opens on its first call (see "When a connection opens" of `@leyyo/bucket`); its config
+is still read and checked at start. `BUCKET_AZURE_EAGER=true` (or `eager: true`) opens it at start, as
+`shouldCreate` does; `BUCKET_EAGER` wins over `eager`.
+
 | Key                                                           | Option                                       |
 | ------------------------------------------------------------- | -------------------------------------------- |
 | `BUCKET_AZURE_NAME`                                           | `name` (the container)                       |
@@ -54,6 +67,7 @@ BucketAzure.create('invoices')
 | `BUCKET_AZURE_URL`                                            | `url` (secret, may hold a SAS)               |
 | `BUCKET_AZURE_PREFIX`                                         | `prefix`                                     |
 | `BUCKET_AZURE_SHOULD_CREATE`                                  | `shouldCreate`                               |
+| `BUCKET_AZURE_EAGER`                                          | `eager`                                      |
 | `BUCKET_AZURE_LINK_TTL_SECONDS`                               | `linkTtlSeconds`                             |
 | `BUCKET_AZURE_REQUEST_TIMEOUT_MS`                             | `requestTimeoutMs`                           |
 | `BUCKET_AZURE_TENANT_ID`, `_CLIENT_ID`, `_CLIENT_SECRET`, ... | the Entra ID options of `@leyyo/cloud-azure` |
@@ -95,6 +109,7 @@ downloaded, not rendered.
 | `BUCKET_AZURE_NAME`                        | text                 | (required) |        |         |
 | `BUCKET_AZURE_PREFIX`                      | text \| undefined    | (optional) |        |         |
 | `BUCKET_AZURE_SHOULD_CREATE`               | boolean \| undefined | (optional) |        |         |
+| `BUCKET_AZURE_EAGER`                       | boolean \| undefined | (optional) |        |         |
 | `BUCKET_AZURE_LINK_TTL_SECONDS`            | integer \| undefined | (optional) |        |         |
 | `BUCKET_AZURE_REQUEST_TIMEOUT_MS`          | integer \| undefined | (optional) |        |         |
 | `BUCKET_AZURE_CONNECTION_STRING`           | text \| undefined    | (optional) | secret |         |

@@ -31,7 +31,17 @@
 
 The S3 driver of `@leyyo/bucket`, on the AWS SDK v3: the generic driver for an S3-compatible
 storage that has no package of its own, and the code every vendor package builds on. Applications
-import `s3`, `Upload` and `getSignedUrl` from here and never install the SDK themselves.
+import `s3`, `Upload` and `getSignedUrl` from `@leyyo/bucket-s3/sdk` and never install the SDK
+themselves. The main entry does not re-export them: importing the driver (or a vendor) loads no
+SDK, and the driver loads it when its bucket opens (the multipart upload on the first stream, the
+presigner on the first link).
+
+**Breaking:** `s3`, `Upload` and `getSignedUrl` no longer come from `@leyyo/bucket-s3`. A project
+that imported them from there changes the import:
+
+```ts
+import { s3, Upload, getSignedUrl } from '@leyyo/bucket-s3/sdk';
+```
 
 ```ts
 import { BUCKET_S3_CONFIG, BucketS3 } from '@leyyo/bucket-s3';
@@ -42,6 +52,10 @@ BucketS3.create('avatars')
   .native({ maxAttempts: 5 }) // the S3Client's own options; optional
   .attach();
 ```
+
+A bucket opens on its first call (see "When a connection opens" of `@leyyo/bucket`); its config
+is still read and checked at start. `BUCKET_S3_EAGER=true` (or `eager: true`) opens it at start, as
+`shouldCreate` does; `BUCKET_EAGER` wins over `eager`.
 
 `.configure(...)` takes `name` (the bucket in the storage), `endpoint` (required here), `region`
 (`us-east-1` when missing), `accessKeyId`, `secretAccessKey`, `forcePathStyle` and the options every

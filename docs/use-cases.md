@@ -162,13 +162,14 @@ files at their key's path.
 
 **What Leyyo offers.** The file system driver spreads objects over SHA-1 folders, keeps metadata by
 key, commits every write with an atomic rename, records intents and sweeps leftovers; it checks
-at start and on every `ping` that the root exists (and with `requireMount` that it is a mount). The
+when the bucket opens and on every `ping` that the root exists (and with `requireMount` that it is a mount). The
 same layout runs on SFTP (`@leyyo/bucket-sftp`).
 
 **What it brings.**
 
 - A failed write never pairs new bytes with an old size or etag.
-- A lost mount fails the start and the health check instead of filling the disk.
+- A lost mount fails the open (the start, for an eager bucket) and the health check instead of
+  filling the disk.
 - `list` walks in key order by prefix and stops once its page is full.
 
 **bucket-u14**
@@ -244,6 +245,43 @@ bucket passes the suite too); a health check `bucket-<name>` per connection and
 - Unit tests without a storage server, with production rules.
 
 **bucket-u18**
+
+## A bucket that opens on its first call (2026-11-27)
+
+**Situation.** A service attaches buckets it uses only on some paths (an export, an archive), or
+several storages for several customers. Opening every connection at start loads every SDK (the
+AWS SDK alone is large), reaches every storage and slows every pod's start and cold start, even
+when most buckets are never used.
+
+**In NestJS.** An S3, GCS or Azure client made in a provider's factory is loaded with its module;
+which clients are made late is decided per provider by hand, and a wrong key shows on the first
+call either way.
+
+**What Leyyo offers.** A bucket connection opens on its first call: its driver loads its SDK then
+(`await import(...)`), and concurrent first calls share one open. Its config and options are still
+read and checked at start, and its health check is `UP` (idle) until then. `eager: true`,
+`BUCKET_{DRIVER}_EAGER` (every driver, GridFS and SFTP included) or the area's `BUCKET_EAGER` (which
+wins) open it at start; `shouldCreate` always does, since the bucket is created then. The memory
+bucket opens at start by default. The SDKs come from the drivers' `/sdk` entries
+(`@leyyo/bucket-s3/sdk`, `@leyyo/bucket-gcs/sdk`, `@leyyo/bucket-azure/sdk`), so importing a
+driver loads none.
+
+```ts
+BucketS3.named('exports').configure(EXPORTS_CONFIG); // read at start, opens on its first call
+BucketS3.named('avatars').configure({ ...options, eager: true }); // opens at start
+BucketS3.named('uploads').configure({ ...options, shouldCreate: true }); // created at start
+// BUCKET_EAGER=true: every bucket opens at start, without a code change
+```
+
+**What it brings.**
+
+- A start that loads and connects only what it uses; a wrong config still stops the start.
+- Operations choose per environment, with one key, whether buckets open at start; a bucket that
+  must be created is never left for later.
+- Tests that use the memory bucket read `native` right after the start.
+- A wrong secret or a missing bucket fails the first call with its error class.
+
+**bucket-u284** bucket-t279, bucket-t280, bucket-t281, bucket-t282, bucket-t283
 
 ## Signed CDN links (planned, todo [6])
 

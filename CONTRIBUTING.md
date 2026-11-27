@@ -14,11 +14,18 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
   optional peer of the base. Health and metrics go through the contracts of `@leyyo/core`; the
   packages never depend on `@leyyo/app-infra`.
 - `@leyyo/bucket` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
-- The library of a driver is installed by that driver only and re-exported from it: `s3`,
-  `Upload` and `getSignedUrl` (AWS SDK), `gcs` (`@google-cloud/storage`), `azure` and
-  `azureIdentity` (`@azure/storage-blob`, `@azure/identity`). The file system driver uses only
-  Node.js. `@leyyo/bucket-gridfs` installs no library: the MongoDB driver is the `mongodb` that
+- The library of a driver is installed by that driver only and re-exported only from its `/sdk`
+  entry, never its main one (`dsr.3.8`): `s3`, `Upload` and `getSignedUrl` (AWS SDK,
+  `@leyyo/bucket-s3/sdk`), `gcs` (`@google-cloud/storage`, `@leyyo/bucket-gcs/sdk`), `azure` and
+  `azureIdentity` (`@azure/storage-blob`, `@azure/identity`, `@leyyo/bucket-azure/sdk`). A driver
+  loads its library when its bucket opens (`await import(...)`, types with `import type`); the S3
+  vendors import its types from `@leyyo/bucket-s3/sdk`. The file system driver uses only Node.js.
+  `@leyyo/bucket-gridfs` installs no library: the MongoDB driver is the `mongodb` that
   `@leyyo/document-mongodb` (a peer, with `@leyyo/document`) re-exports.
+- A bucket is `outbound` (`static direction`): `BucketHost` reads every config at start but opens
+  only the eager connections (`eager`, `BUCKET_{DRIVER}_EAGER`, `BUCKET_EAGER`, which wins; the
+  memory bucket is eager by default, `defaultEager`) and those with `shouldCreate`; any other
+  opens on its first call (`connection.ensureOpen()` in the base).
 - Buckets are data sources (the leyyo `dsr` rule): a driver `Bucket{Driver}` extends `BucketBase`,
   its setup `BucketSetup` (`.configure(...)`, `.native(...)`, `.attach()`); its config
   `Bucket{Driver}Config` (`BUCKET_{DRIVER}_*`, extending `BucketCommonConfig`) is on demand. A
@@ -46,7 +53,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - Buckets are not providers (`prv.6.1`): a driver extends `Bucket`, its setup `BucketSetup`;
   `.attach()` adds the connection to the pool (`buckets.get(name)`, `@InjectBucket`), and
-  `BucketHost` opens and closes them with the lifecycle.
+  `BucketHost` reads their config at start, opens the eager ones and closes them all with the
+  lifecycle.
 - The base checks keys, metadata, ranges, limits and link times, adds and removes the prefix of
   the connection and measures every call; a driver only talks to its storage, with full keys.
 - A driver maps the errors of its library to the error classes of `@leyyo/bucket` in

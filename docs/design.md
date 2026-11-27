@@ -10,15 +10,20 @@ document, widecolumn).
 - A connection is named and set up the same way for every driver, by the leyyo `dsr` rule:
   `BucketMinio.create('avatars').configure({ name, endpoint, accessKeyId, secretAccessKey, prefix }).attach()`,
   or `.configure(BUCKET_MINIO_CONFIG)` to read `BUCKET_MINIO_AVATARS_*` at bootstrap. The options
-  every driver shares (`name`, `prefix`, `shouldCreate`, `linkTtlSeconds`, `requestTimeoutMs`) are
+  every driver shares (`name`, `prefix`, `shouldCreate`, `eager`, `linkTtlSeconds`, `requestTimeoutMs`) are
   fields of every driver's options and config (`BucketCommonConfig`); `.native(...)` takes the
   library's own options.
 - `.attach()` puts it into the pool (`buckets.get(name)`, `buckets.get(BucketMinio, name)`,
   `@InjectBucket`); without a name it is `main`. A second connection of a name is a developer
-  error. The options are checked when the connection opens, at bootstrap.
-- `BucketHost` joins the lifecycle when the package is imported: every attached connection opens
-  at bootstrap (and fails the start when its bucket is missing, unless `shouldCreate`) and closes
-  at shutdown. A setup left without `.attach()` is attached at the start.
+  error. The options are read and checked at bootstrap, whether the connection opens then or not.
+- `BucketHost` joins the lifecycle when the package is imported. A bucket is `outbound`, so an
+  attached connection opens on its first call (its driver loads its SDK then; concurrent first
+  calls share one open) and its health check is `UP` (idle) until then. It opens at bootstrap when
+  it has `shouldCreate`, or when it is eager: `BUCKET_EAGER` (`BucketConfig`), else its own `eager`
+  (`.configure({ eager })` or `BUCKET_{DRIVER}_EAGER`), else the driver's default (off; on for the
+  memory bucket). An open fails when its bucket is missing, unless `shouldCreate`: an eager
+  connection fails the start, any other its first call. Every connection closes at shutdown. The
+  SDKs come from the drivers' `/sdk` entries, never their main ones. A setup left without `.attach()` is attached at the start.
 - Buckets are not providers (`prv.6.1`): an application names its connections and may have
   several of several drivers.
 
@@ -162,9 +167,9 @@ No key, prefix or metadata in a label.
 
 The root (`BUCKET_FS_ROOT`) is a folder the platform gives: a Kubernetes PVC (ReadWriteMany for
 several pods: NFS, CephFS, EFS, Azure Files), an NFS or SMB mount of a standalone server, a local
-disk. The driver never creates it; at the start and on every `ping` it must exist, be a directory
-and take a probe file, and with `requireMount` be a mount point, so a lost mount fails the start
-and the health check instead of filling the node's disk.
+disk. The driver never creates it; when the bucket opens and on every `ping` it must exist, be a
+directory and take a probe file, and with `requireMount` be a mount point, so a lost mount fails
+the open (the start, for an eager bucket) and the health check instead of filling the node's disk.
 
 ```text
 <root>/

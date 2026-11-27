@@ -35,7 +35,16 @@
 # @leyyo/bucket-gcs
 
 The Google Cloud Storage driver of `@leyyo/bucket`, on `@google-cloud/storage`. Applications
-import `gcs` from here and never install the library themselves.
+import `gcs` from `@leyyo/bucket-gcs/sdk` and never install the library themselves. The main entry
+does not re-export it: importing the driver loads no SDK, and the driver loads it when its bucket
+opens.
+
+**Breaking:** `gcs` no longer comes from `@leyyo/bucket-gcs`. A project that imported it from there
+changes the import:
+
+```ts
+import { gcs } from '@leyyo/bucket-gcs/sdk';
+```
 
 ```ts
 import { BUCKET_GCS_CONFIG, BucketGcs } from '@leyyo/bucket-gcs';
@@ -56,6 +65,10 @@ BucketGcs.create('exports')
   .attach();
 ```
 
+A bucket opens on its first call (see "When a connection opens" of `@leyyo/bucket`); its config
+is still read and checked at start. `BUCKET_GCS_EAGER=true` (or `eager: true`) opens it at start, as
+`shouldCreate` does; `BUCKET_EAGER` wins over `eager`.
+
 | Key                                      | Alias                   | Option                      |
 | ---------------------------------------- | ----------------------- | --------------------------- |
 | `BUCKET_GCS_NAME`                        |                         | `name` (required)           |
@@ -65,6 +78,7 @@ BucketGcs.create('exports')
 | `BUCKET_GCS_IMPERSONATE_SERVICE_ACCOUNT` |                         | `impersonateServiceAccount` |
 | `BUCKET_GCS_PREFIX`                      |                         | `prefix`                    |
 | `BUCKET_GCS_SHOULD_CREATE`               |                         | `shouldCreate`              |
+| `BUCKET_GCS_EAGER`                       |                         | `eager`                     |
 | `BUCKET_GCS_LINK_TTL_SECONDS`            |                         | `linkTtlSeconds`            |
 | `BUCKET_GCS_REQUEST_TIMEOUT_MS`          |                         | `requestTimeoutMs`          |
 
@@ -102,6 +116,7 @@ never pairs the old size and etag with the new bytes; that read fails with
 | `BUCKET_GCS_NAME`                        | text                 | (required) |        |                         |
 | `BUCKET_GCS_PREFIX`                      | text \| undefined    | (optional) |        |                         |
 | `BUCKET_GCS_SHOULD_CREATE`               | boolean \| undefined | (optional) |        |                         |
+| `BUCKET_GCS_EAGER`                       | boolean \| undefined | (optional) |        |                         |
 | `BUCKET_GCS_LINK_TTL_SECONDS`            | integer \| undefined | (optional) |        |                         |
 | `BUCKET_GCS_REQUEST_TIMEOUT_MS`          | integer \| undefined | (optional) |        |                         |
 | `BUCKET_GCS_PROJECT_ID`                  | text \| undefined    | (optional) |        | `GOOGLE_CLOUD_PROJECT`  |

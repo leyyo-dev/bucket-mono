@@ -36,7 +36,7 @@ import { BUCKET_AWS_CONFIG, BucketAws } from '@leyyo/bucket-aws';
 BucketAws.create('avatars') // `main` without a name
   .configure(BUCKET_AWS_CONFIG) // BUCKET_AWS_AVATARS_*, or the options themselves:
   // .configure({ name: 'prod-avatars', prefix: 'users', linkTtlSeconds: 600, region: 'eu-central-1' })
-  .attach(); // opens at bootstrap, closes at shutdown
+  .attach(); // config read at bootstrap; opens on its first call, closes at shutdown
 
 @Injectable()
 class AvatarService {
@@ -60,12 +60,12 @@ class AvatarService {
 | `delete(key)`, `deleteMany(keys)`                      | a missing object is not an error                                                              |
 | `signUrl(key, { method, expiresInSeconds, ... })`      | a link that reads (`get`) or writes (`put`) one object, up to 7 days                          |
 | `ping()`                                               | the health check: the bucket exists                                                           |
-| `native`, `mapError(e, op?)`                           | the library's client; its errors turned into the classes below                                |
+| `native`, `mapError(e, op?)`                           | the library's client, once open; its errors turned into the classes below                     |
 | `buckets.get(name?)`, `buckets.get(Class, name?)`      | the connection of a name, typed by its class                                                  |
 
 Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
-connections share a bucket), `shouldCreate`, `linkTtlSeconds` (3600) and `requestTimeoutMs` (`dsr.10.3`: 5 minutes by default,
+connections share a bucket), `shouldCreate`, `eager` (see "When a connection opens"), `linkTtlSeconds` (3600) and `requestTimeoutMs` (`dsr.10.3`: 5 minutes by default,
 5 seconds for the file system and SFTP drivers, `0` for no limit). A request that runs out of it,
 or a transfer whose storage stalls that long, fails with `BucketTimeoutError`; a long transfer that
 keeps moving is never cut. `downloadIdleTimeoutMs` (60 seconds by default, `0` for none) ends the
@@ -145,10 +145,45 @@ A hook runs after the work and is never awaited by it; a failing hook is logged 
 never fails `connect` or `close`. Nothing is built while no hook is attached. Only the application
 attaches.
 
+## When a connection opens
+
+A bucket only makes calls to its storage (its `direction` is `outbound`), so a connection opens on
+its first call, not at bootstrap. Until then its driver has loaded no SDK and made no connection;
+concurrent first calls share one open.
+
+- `BucketHost` reads and checks the config and the options of every attached connection at
+  bootstrap, opened or not: a missing or wrong value stops the start.
+- A wrong secret, a missing bucket or a storage that is down shows on the first call, which fails
+  with the error of the open (`BucketAuthenticationError`, `BucketNotFoundError`,
+  `BucketUnavailableError`, ...).
+- The health check of a connection that has not opened yet is `UP` (idle), so readiness does not
+  wait for it.
+- `.native` before the open throws the developer error `leyyo.bucket.not-open`: await
+  `bucket.connect()` first, read it after a call, or make the connection eager.
+
+A connection opens at bootstrap when it has `shouldCreate` (its bucket is created then), or else
+when it is eager; a required one that cannot open stops the start. Whether a connection is eager,
+the first that is set wins:
+
+| Where                                                                                     | Reaches                                |
+| ----------------------------------------------------------------------------------------- | -------------------------------------- |
+| `shouldCreate`                                                                            | that connection, always at start       |
+| `BUCKET_EAGER` (`BucketConfig`, `BUCKET_CONFIG`)                                          | every bucket connection of the process |
+| `eager` of its options: `.configure({ eager })`, or `BUCKET_{DRIVER}_EAGER` of its config | that connection                        |
+| the driver's default (`static defaultEager`)                                              | off; on for the memory bucket          |
+
+`BUCKET_{DRIVER}_EAGER` exists for every driver, `BUCKET_GRIDFS_EAGER` and `BUCKET_SFTP_EAGER`
+included. `BUCKET_EAGER=true` makes operations open every bucket at start without a code change;
+`BUCKET_EAGER=false` leaves every one, the memory bucket too, for its first call, except those with
+`shouldCreate`. The memory bucket (`BucketMemory`) loads no SDK and opens nothing real, so it opens
+at bootstrap by default; `eager: false` leaves it for its first call. `bucket.$leyyo.isEager()`
+tells what was decided.
+
 ## Optional connections
 
-Every connection is required: one that cannot open at bootstrap stops the start. A connection
-the application can run without says so where it is defined:
+Every connection is required: an eager one (or one with `shouldCreate`) that cannot open at
+bootstrap stops the start, and one that opens on its first call fails that call. A connection the
+application can run without says so where it is defined:
 
 ```ts
 BucketS3.named('thumbnails').configure(THUMBNAILS_CONFIG).optional();
@@ -193,7 +228,7 @@ metadata. The checks run and the metrics reach the metrics endpoint once the app
 import { BucketMemory } from '@leyyo/bucket/testing';
 
 const avatars = BucketMemory.create('avatars').configure({}).attach(); // no server; the name is the connection's
-await avatars.connect(); // or BucketHost at bootstrap
+await avatars.connect(); // without BucketHost; with it the memory bucket opens at bootstrap
 await avatars.put('a.txt', 'hello');
 avatars.native; // the objects by full key
 ```
@@ -206,7 +241,11 @@ and `disposition` when bound); nothing serves them.
 
 ## Environment variables
 
-None: the package reads no environment variable.
+| Key            | Type                 | Default    | Secret | Aliases |
+| -------------- | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_EAGER` | boolean \| undefined | (optional) |        |         |
+
+`BucketConfig` (`BUCKET_CONFIG`): `true` opens every bucket connection at start, `false` leaves every one for its first call; it wins over the `eager` of each connection, not over `shouldCreate`.
 
 ## Errors
 

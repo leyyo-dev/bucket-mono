@@ -28,8 +28,8 @@
 # @leyyo/bucket-mono
 
 Object storage of the Leyyo platform for Node.js: the bucket base and its drivers. A connection
-is named, set up the same way for every storage, opens at bootstrap and closes at shutdown, and
-is injected into services. Objects are written, read, listed, copied and deleted through one API,
+is named, set up the same way for every storage, opens on its first call (at bootstrap when it is
+eager or creates its bucket) and closes at shutdown, and is injected into services. Objects are written, read, listed, copied and deleted through one API,
 signed links let a browser read or upload an object directly, and the errors of every library
 come out as the same error classes. Each workspace versions on its own. The design is in
 `docs/design.md`.
@@ -52,6 +52,10 @@ come out as the same error classes. Each workspace versions on its own. The desi
 | gcs       | `workspaces/gcs`       | `@leyyo/bucket-gcs`       | Google Cloud Storage                                           |
 | azure     | `workspaces/azure`     | `@leyyo/bucket-azure`     | Azure Blob Storage                                             |
 | gridfs    | `workspaces/gridfs`    | `@leyyo/bucket-gridfs`    | MongoDB GridFS, through `@leyyo/document-mongodb`; no links    |
+
+A driver loads its SDK only when its bucket opens, and re-exports it only from its `/sdk` entry
+(`@leyyo/bucket-s3/sdk`, `@leyyo/bucket-gcs/sdk`, `@leyyo/bucket-azure/sdk`), never from its main
+one.
 
 ## Commands
 

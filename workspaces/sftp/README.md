@@ -77,7 +77,7 @@ BucketSftp.create('files')
 | `link.baseUrl`                            | `BUCKET_SFTP_LINK_BASE_URL`                                          |                                | the application's route for links; no links without it                            |
 | `link.secret`                             | `BUCKET_SFTP_LINK_SECRET`                                            | none (secret)                  | the HMAC secret of the links, at least 32 characters                              |
 | `sweep.maxAgeMs`, `.intervalMs`, `.limit` | `BUCKET_SFTP_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT` |                                | the sweep of leftovers: 24 h old, every hour, 1000 a run (see `@leyyo/bucket-fs`) |
-| `prefix`, ...                             | `BUCKET_SFTP_PREFIX`, ...                                            |                                | the options every bucket has (`_SHOULD_CREATE`, ...)                              |
+| `prefix`, ...                             | `BUCKET_SFTP_PREFIX`, ...                                            |                                | the options every bucket has (`_SHOULD_CREATE`, `_EAGER`, ...)                    |
 
 The config is a fork of `LegacySftpConfig` (`dsr.5`): a key that is not set falls back to the
 `LEGACY_SFTP_*` key of the same field, so one set of keys serves an SFTP connection and the
@@ -129,7 +129,7 @@ that every server offers. Range reads read only the asked bytes.
 
 ## Sharing the connection
 
-At bootstrap the bucket builds its `LegacySftp` with the connection fields of its options (`host`,
+When it opens (on its first call, or at bootstrap when it is eager) the bucket builds its `LegacySftp` with the connection fields of its options (`host`,
 `port`, `user`, `password`, `privateKey`, `passphrase`, `hostFingerprint`, `connectTimeoutMs`,
 `timeoutMs`, `root`) and its `.native(...)`, outside the legacy pool. When the application has
 attached a `LegacySftp` with the same values (compared deeply, `.native(...)` included), the

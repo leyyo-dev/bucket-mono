@@ -52,7 +52,7 @@ BucketAws.named('partner').configure({
 `.configure(...)` takes `name` (the bucket in the storage), `endpoint`, `forcePathStyle`, the
 credentials of `@leyyo/cloud-aws` (`region`, `accessKeyId`, `secretAccessKey`, `sessionToken`,
 `profile`, `roleArn`, `roleSessionName`, `externalId`, `webIdentityTokenFile`) and the options
-every bucket has (`prefix`, `shouldCreate`, `linkTtlSeconds`, `requestTimeoutMs`); `.native(...)`
+every bucket has (`prefix`, `shouldCreate`, `eager`, `linkTtlSeconds`, `requestTimeoutMs`); `.native(...)`
 the client options of the AWS SDK. Without credentials the SDK's default chain gives them
 (environment, profile, IRSA, instance role); options that don't fit together (half a key pair, two
 sources, a role option without `roleArn`) fail at connect with a `DeveloperError`
@@ -67,6 +67,7 @@ sources, a role option without `roleArn`) fail at connect with a `DeveloperError
 | `BUCKET_AWS_NAME`                    | text                 | (required) |        |                                           |
 | `BUCKET_AWS_PREFIX`                  | text \| undefined    | (optional) |        |                                           |
 | `BUCKET_AWS_SHOULD_CREATE`           | boolean \| undefined | (optional) |        |                                           |
+| `BUCKET_AWS_EAGER`                   | boolean \| undefined | (optional) |        |                                           |
 | `BUCKET_AWS_LINK_TTL_SECONDS`        | integer \| undefined | (optional) |        |                                           |
 | `BUCKET_AWS_REQUEST_TIMEOUT_MS`      | integer \| undefined | (optional) |        |                                           |
 | `BUCKET_AWS_ENDPOINT`                | text \| undefined    | (optional) |        | `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` |
