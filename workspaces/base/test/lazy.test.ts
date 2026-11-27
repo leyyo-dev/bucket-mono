@@ -1,10 +1,10 @@
-import { afterEach, describe, onTestFinished, test } from 'vitest';
+import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, connections, DeveloperError, testResets } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
-import { BucketHost, buckets } from '@leyyo/bucket';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { BucketHost, buckets, BucketUnavailableError } from '@leyyo/bucket';
 import { BucketMemory } from '@leyyo/bucket/testing';
-import { FakeBucket } from './fake.ts';
+import { FakeBucket, fakeLibraryError } from './fake.ts';
 
 afterEach(async () => {
   connections.$testReset();
@@ -89,5 +89,47 @@ describe('when a bucket connection opens (dsr.3.8)', () => {
     assert.equal(heldMemory.isConnected, false);
     assert.equal(created.isConnected, true);
     assert.equal(created.opens, 1);
+  });
+
+  test('[bucket-t285] a lazy bucket whose first open fails: a required one fails the call as unavailable and tries again on the next; an optional one is marked down and retried in the background', async () => {
+    config.load({ sources: [testTool.source()] });
+    const files = FakeBucket.create('files').configure({ eager: false }).attach();
+    const cache = FakeBucket.create('cache').configure({ eager: false }).optional().attach();
+    await start();
+    testMatch.same([files.opens, cache.opens], [0, 0]);
+
+    // Required: the call fails as unavailable, nothing is marked down, the next call opens again.
+    files.failCheck = fakeLibraryError('network', 'refused');
+    const refused = await testTool.rejectionOf(files.put('a.txt', 'x'));
+    assert.ok(refused instanceof BucketUnavailableError);
+    assert.equal(files.isConnected, false);
+    assert.equal(files.opens, 1);
+    files.failCheck = undefined;
+    await files.put('a.txt', 'x');
+    assert.equal(files.opens, 2);
+    assert.equal(files.isConnected, true);
+    assert.equal(await files.exists('a.txt'), true);
+
+    // Optional: the first call fails as unavailable and marks it down; the next fails at once,
+    // without an open; the background retry opens it.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    cache.failCheck = fakeLibraryError('network', 'refused');
+    const down = await testTool.rejectionOf(cache.put('b.txt', 'x'));
+    assert.ok(down instanceof BucketUnavailableError);
+    assert.equal(connections.find('bucket', 'cache')?.isUp, false);
+    assert.equal(cache.opens, 1);
+    const fast = await testTool.rejectionOf(cache.put('b.txt', 'x'));
+    assert.ok(fast instanceof BucketUnavailableError);
+    assert.equal(cache.opens, 1);
+    cache.failCheck = undefined;
+    await vi.advanceTimersByTimeAsync(2_000);
+    assert.equal(cache.opens, 2);
+    assert.equal(cache.isConnected, true);
+    assert.equal(connections.find('bucket', 'cache')?.isUp, true);
+    await cache.put('b.txt', 'x');
+    assert.equal(await cache.exists('b.txt'), true);
   });
 });
