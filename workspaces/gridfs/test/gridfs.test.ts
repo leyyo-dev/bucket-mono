@@ -239,6 +239,29 @@ describe('config', () => {
   });
 });
 
+describe('sharing an eager root (dsr.5.5)', () => {
+  afterEach(() => {
+    buckets.$testReset();
+    documents.$testReset();
+  });
+
+  test('[bucket-t286] an eager root store is still shared: when it opens is no connection parameter', async () => {
+    const server = { url: 'mongodb://127.0.0.1:1', database: 'x' };
+    const root = DocumentMongodb.create('files')
+      .configure({ ...server, eager: true })
+      .attach();
+    const opened = vi.spyOn(root, 'connect').mockResolvedValue();
+    const own = vi.spyOn(DocumentMongodb.prototype, 'connect');
+    const bucket = BucketGridfs.create('shared')
+      .configure({ ...server, name: 'files' })
+      .attach();
+    // Shared: the root is opened (the stub leaves it closed, so its client is not there yet).
+    await assert.rejects(bucket.connect(), testMatch.error({ code: 'leyyo.document.not-open' }));
+    assert.equal(opened.mock.calls.length, 1);
+    assert.equal(own.mock.calls.length, 0);
+  });
+});
+
 describe.skipIf(url === undefined)('sharing (dsr.5.5)', () => {
   afterEach(() => {
     buckets.$testReset();
