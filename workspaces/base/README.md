@@ -156,6 +156,10 @@ concurrent first calls share one open.
 - A wrong secret, a missing bucket or a storage that is down shows on the first call, which fails
   with the error of the open (`BucketAuthenticationError`, `BucketNotFoundError`,
   `BucketUnavailableError`, ...).
+- A first open that fails costs that call only. A required connection fails it (a refused or
+  unreachable storage as `BucketUnavailableError`), is not marked down, and opens again on its next
+  call. An optional one is marked down: its next calls fail at once with `BucketUnavailableError`,
+  without an open, and it is opened again in the background (see "Optional connections").
 - The health check of a connection that has not opened yet is `UP` (idle), so readiness does not
   wait for it.
 - `.native` before the open throws the developer error `leyyo.bucket.not-open`: await

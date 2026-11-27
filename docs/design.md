@@ -22,7 +22,9 @@ document, widecolumn).
   it has `shouldCreate`, or when it is eager: `BUCKET_EAGER` (`BucketConfig`), else its own `eager`
   (`.configure({ eager })` or `BUCKET_{DRIVER}_EAGER`), else the driver's default (off; on for the
   memory bucket). An open fails when its bucket is missing, unless `shouldCreate`: an eager
-  connection fails the start, any other its first call. Every connection closes at shutdown. The
+  connection fails the start, any other its first call. A first open that fails costs that call:
+  a required connection tries again on its next call, an optional one is marked down and opened
+  again in the background. Every connection closes at shutdown. The
   SDKs come from the drivers' `/sdk` entries, never their main ones. A setup left without `.attach()` is attached at the start.
 - Buckets are not providers (`prv.6.1`): an application names its connections and may have
   several of several drivers.
