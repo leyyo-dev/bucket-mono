@@ -68,6 +68,31 @@ class EdgeMemory extends BucketMemory {
   }
 }
 
+/** An edge memory bucket whose config asks for a client per request and for creating its bucket. */
+class CreatingEdgeMemory extends EdgeMemory {
+  static creating(
+    name?: string,
+  ): BucketSetup<CreatingEdgeMemory, BucketOptions, ScopedMemoryConfig> {
+    return new BucketSetup<CreatingEdgeMemory, BucketOptions, ScopedMemoryConfig>(
+      name,
+      (settings, n, _library, hooks) => new CreatingEdgeMemory(n, settings, hooks),
+      ScopedMemoryConfig,
+    );
+  }
+
+  protected constructor(
+    name: string,
+    settings: BucketSettings<BucketOptions, ScopedMemoryConfig>,
+    hooks: HookSet<BucketHook> | undefined,
+  ) {
+    super(name, settings, hooks);
+  }
+
+  protected override toOptions(values: BucketOptions): BucketOptions {
+    return { prefix: values.prefix, connectionScope: 'request', shouldCreate: true };
+  }
+}
+
 describe('connection scope', () => {
   test('[bucket-t292] a connection runs for the process; a driver without request refuses it at attach, or at start from a config; the lazy open stays', async () => {
     config.load({ sources: [testTool.source()] });
@@ -103,7 +128,7 @@ describe('connection scope', () => {
     );
   });
 
-  test('[bucket-t293] a driver that runs per request takes the request scope; every scope has a text', async () => {
+  test('[bucket-t293] a driver that runs per request takes the request scope, never eager nor creating its bucket; every scope has a text', async () => {
     config.load({ sources: [testTool.source()] });
     const edge = EdgeMemory.edge('edge').configure({ connectionScope: 'request' }).attach();
     assert.equal(edge.connectionScope, 'request');
@@ -130,6 +155,30 @@ describe('connection scope', () => {
     assert.equal(
       await testTool.rejectionCodeOf(new BucketHost().connect()),
       'leyyo.bucket.eager-request',
+    );
+
+    // `shouldCreate` opens at start to create the bucket: refused with the request scope, at attach
+    // for options in code and at start for a config.
+    connections.$testReset();
+    buckets.$testReset();
+    config.$testReset();
+    config.load({ sources: [testTool.source()] });
+    assert.equal(
+      testTool.codeOf(() =>
+        EdgeMemory.edge('create')
+          .configure({ connectionScope: 'request', shouldCreate: true })
+          .attach(),
+      ),
+      'leyyo.bucket.create-request',
+    );
+    connections.$testReset();
+    buckets.$testReset();
+    config.$testReset();
+    CreatingEdgeMemory.creating().configure(ScopedMemoryConfig).attach();
+    config.load({ sources: [testTool.source({ BUCKET_SCOPED_MEMORY_PREFIX: 'tenants' })] });
+    assert.equal(
+      await testTool.rejectionCodeOf(new BucketHost().connect()),
+      'leyyo.bucket.create-request',
     );
 
     const texts = (en as Record<string, Record<string, string> | undefined>)[

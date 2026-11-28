@@ -290,7 +290,8 @@ export interface BucketOptions {
   readonly prefix?: string | undefined;
   /**
    * Whether the bucket is created at bootstrap when it does not exist; `false` by default. A
-   * connection with it opens at start, whatever `eager` and `BUCKET_EAGER` say.
+   * connection with it opens at start, whatever `eager` and `BUCKET_EAGER` say. Never with
+   * `connectionScope` `request`: a developer error (`leyyo.bucket.create-request`).
    */
   readonly shouldCreate?: boolean | undefined;
   /**
@@ -319,7 +320,8 @@ export interface BucketOptions {
    * (`connectionScopes`), else a developer error (`leyyo.bucket.unsupported-scope`). Given in code
    * only: no driver config reads it, as it follows the runtime, not the deployment.
    * It never opens at start: with `eager: true` or `BUCKET_EAGER=true` the request scope is a
-   * developer error (`leyyo.bucket.eager-request`).
+   * developer error (`leyyo.bucket.eager-request`), with `shouldCreate: true` too
+   * (`leyyo.bucket.create-request`).
    */
   readonly connectionScope?: BucketConnectionScope | undefined;
 }
@@ -478,7 +480,7 @@ export abstract class BucketBase<
    * and the hooks `.hook(...)` gave. Options given in code are checked here; a config when it is
    * read.
    * @throws {DeveloperError} `leyyo.bucket.invalid-name`, `leyyo.bucket.unsupported-scope`,
-   * `leyyo.bucket.eager-request`.
+   * `leyyo.bucket.eager-request`, `leyyo.bucket.create-request`.
    */
   protected constructor(
     tech: string,
@@ -546,7 +548,7 @@ export abstract class BucketBase<
    * after the config is loaded. Drivers read them when they open, never in their constructor.
    * @throws {ConfigLoadError}, {DeveloperError} `leyyo.core.config.wrong-config`,
    * `leyyo.bucket.invalid-options`, `leyyo.bucket.unsupported-scope`,
-   * `leyyo.bucket.eager-request`.
+   * `leyyo.bucket.eager-request`, `leyyo.bucket.create-request`.
    */
   protected resolved(): O {
     if (this._bucketResolved === undefined) {
@@ -1330,17 +1332,22 @@ export abstract class BucketBase<
   }
 
   /**
-   * Whether the connection opens at start: `shouldCreate` (the bucket is created at bootstrap),
-   * else `BUCKET_EAGER`, else its own `eager`, else the driver's `defaultEager`.
+   * Whether the connection opens at start: never with the request scope, else `shouldCreate` (the
+   * bucket is created at bootstrap), else `BUCKET_EAGER`, else its own `eager`, else the driver's
+   * `defaultEager`.
+   * @throws {DeveloperError} `leyyo.bucket.eager-request` for `BUCKET_EAGER=true` with the request
+   * scope.
    */
   private _isEager(): boolean {
     const options = this.resolved();
-    if (options.shouldCreate === true) {
-      return true;
-    }
     const area = config.isLoaded ? config.get(BucketConfig).eager : undefined;
+    // The request scope first: `BUCKET_EAGER=true` is refused there also with `shouldCreate`, which
+    // `_checkScope` refuses with that scope anyway.
     if (this._isPerRequest(area)) {
       return false;
+    }
+    if (options.shouldCreate === true) {
+      return true;
     }
     return (
       area ??
@@ -1614,14 +1621,19 @@ export abstract class BucketBase<
   }
 
   /**
-   * Refuses a `connectionScope` the driver does not run, and `eager: true` with the request scope.
-   * @throws {DeveloperError} `leyyo.bucket.unsupported-scope`, `leyyo.bucket.eager-request`.
+   * Refuses a `connectionScope` the driver does not run, and `eager: true` or `shouldCreate: true`
+   * with the request scope.
+   * @throws {DeveloperError} `leyyo.bucket.unsupported-scope`, `leyyo.bucket.eager-request`,
+   * `leyyo.bucket.create-request`.
    */
   private _checkScope(options: O): void {
     const scope = this._scopeOf(options);
     if (this.connectionScopes.includes(scope)) {
       if (scope === 'request' && (options as { readonly eager?: boolean }).eager === true) {
         this._refuseEagerRequest('eager: true');
+      }
+      if (scope === 'request' && options.shouldCreate === true) {
+        this._refuseCreateRequest();
       }
       return;
     }
@@ -1675,6 +1687,25 @@ export abstract class BucketBase<
         given,
         hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the connection cannot be eager.',
         fix: `Leave eager out of the options of the "${this.name}" connection (or set it false) and unset BUCKET_EAGER and BUCKET_<DRIVER>_EAGER, or use connectionScope process.`,
+      },
+    );
+  }
+
+  /**
+   * Refuses `shouldCreate` on a connection with the request scope: creating the bucket is a step of
+   * the deploy, not of a request.
+   * @throws {DeveloperError} `leyyo.bucket.create-request`.
+   */
+  private _refuseCreateRequest(): never {
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.bucket.create-request',
+      `${driver} (${this.name}) opens a client per request and cannot create its bucket at start`,
+      {
+        bucket: this.name,
+        driver,
+        hint: 'shouldCreate creates the bucket at bootstrap, so it opens the connection at start; with connectionScope request the client opens for each request and closes after it, and a request is no place to create a bucket.',
+        fix: `Create the bucket of the "${this.name}" connection in a deploy or migration step and leave shouldCreate out of its options (or set it false), or use connectionScope process.`,
       },
     );
   }
