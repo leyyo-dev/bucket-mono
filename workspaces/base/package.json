@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/bucket",
-  "version": "2.0.34",
+  "version": "2.0.35",
   "description": "The object storage base of the Leyyo platform for Node.js: named buckets, one API for objects and signed links, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",
     "bucket",
     "storage",
     "object-storage",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

@@ -26,7 +26,9 @@ developer tools (version, commit, publish, banner) come from the global leyyo CL
 - A bucket is `outbound` (`static direction`): `BucketHost` reads every config at start but opens
   only the eager connections (`eager`, `BUCKET_{DRIVER}_EAGER`, `BUCKET_EAGER`, which wins; the
   memory bucket is eager by default, `defaultEager`) and those with `shouldCreate`; any other
-  opens on its first call (`connection.ensureOpen()` in the base).
+  opens on its first call (`connection.ensureOpen()` in the base). A connection of the `request`
+  scope never opens at start (`_isEager()`); `eager: true` or `shouldCreate: true` with it is
+  refused in `_checkScope()`.
 - Buckets are data sources (the leyyo `dsr` rule): a driver `Bucket{Driver}` extends `BucketBase`,
   its setup `BucketSetup` (`.configure(...)`, `.native(...)`, `.attach()`); its config
   `Bucket{Driver}Config` (`BUCKET_{DRIVER}_*`, extending `BucketCommonConfig`) is on demand. A

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-gridfs",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "description": "The MongoDB GridFS driver of the Leyyo bucket base, on @leyyo/document-mongodb",
   "keywords": [
     "leyyo",
@@ -9,6 +9,7 @@
     "object-storage",
     "gridfs",
     "mongodb",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

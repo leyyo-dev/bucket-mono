@@ -16,11 +16,14 @@
 🟩 bucket
 🟩 storage
 🟩 object-storage
+🟩 stable
 
 🟦 typescript
 
 🟥 x-be-component
 🟥 x-mr-child
+
+Stability: stable — follows semantic versioning from 1.0.
 
 # @leyyo/bucket
 
@@ -236,15 +239,16 @@ concurrent first calls share one open.
   `bucket.connect()` first, read it after a call, or make the connection eager.
 
 A connection opens at bootstrap when it has `shouldCreate` (its bucket is created then), or else
-when it is eager; a required one that cannot open stops the start. Whether a connection is eager,
-the first that is set wins:
+when it is eager; a required one that cannot open stops the start. A connection of the `request`
+scope never opens at start (see "Connection scope"). Whether a connection is eager, the first that
+is set wins:
 
-| Where                                                                                     | Reaches                                |
-| ----------------------------------------------------------------------------------------- | -------------------------------------- |
-| `shouldCreate`                                                                            | that connection, always at start       |
-| `BUCKET_EAGER` (`BucketConfig`, `BUCKET_CONFIG`)                                          | every bucket connection of the process |
-| `eager` of its options: `.configure({ eager })`, or `BUCKET_{DRIVER}_EAGER` of its config | that connection                        |
-| the driver's default (`static defaultEager`)                                              | off; on for the memory bucket          |
+| Where                                                                                     | Reaches                                                     |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `shouldCreate`                                                                            | that connection, at start; refused with the `request` scope |
+| `BUCKET_EAGER` (`BucketConfig`, `BUCKET_CONFIG`)                                          | every bucket connection of the process                      |
+| `eager` of its options: `.configure({ eager })`, or `BUCKET_{DRIVER}_EAGER` of its config | that connection                                             |
+| the driver's default (`static defaultEager`)                                              | off; on for the memory bucket                               |
 
 `BUCKET_{DRIVER}_EAGER` exists for every driver, `BUCKET_GRIDFS_EAGER` and `BUCKET_SFTP_EAGER`
 included. `BUCKET_EAGER=true` makes operations open every bucket at start without a code change;
@@ -275,7 +279,11 @@ for a connection that reads its config.
   default: `eager: true` in its options, or `BUCKET_{DRIVER}_EAGER` in its driver's config, is the
   developer error `leyyo.bucket.eager-request`, at `.attach()` for options in code or at start for a
   config, and `BUCKET_EAGER=true` fails the start with it too while such a connection is attached.
-  `shouldCreate` still opens it at bootstrap, to create the bucket.
+- `shouldCreate: true` with the `request` scope is the developer error
+  `leyyo.bucket.create-request`, at `.attach()` for options in code or at start for a config:
+  creating the bucket opens the connection at start, and a request is no place to create one. Create
+  the bucket in a deploy or migration step and leave `shouldCreate` out, or use
+  `connectionScope: 'process'`.
 - A driver that shares an attached connection of another repo's driver (`dsr.5.5`: bucket-sftp on
   legacy-sftp, bucket-gridfs on document-mongodb) takes `connectionScope: 'process'` as the default
   it is when it compares the parameters: named on one side only, the connection is still shared.
@@ -346,7 +354,7 @@ and `disposition` when bound); nothing serves them.
 | -------------- | -------------------- | ---------- | ------ | ------- |
 | `BUCKET_EAGER` | boolean \| undefined | (optional) |        |         |
 
-`BucketConfig` (`BUCKET_CONFIG`): `true` opens every bucket connection at start, `false` leaves every one for its first call; it wins over the `eager` of each connection, not over `shouldCreate`.
+`BucketConfig` (`BUCKET_CONFIG`): `true` opens every bucket connection at start, `false` leaves every one for its first call; it wins over the `eager` of each connection, not over `shouldCreate`. With a connection of the `request` scope attached, `true` fails the start (`leyyo.bucket.eager-request`).
 
 ## Errors
 
@@ -370,22 +378,23 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                               | Message                                                                                 |
-| ---------------------------------- | --------------------------------------------------------------------------------------- |
-| `leyyo.core.setup.attached`        | This bucket setup is already attached; create a new one                                 |
-| `leyyo.bucket.duplicate-name`      | A bucket of this name is already attached                                               |
-| `leyyo.bucket.eager-request`       | ${driver} (${this.name}) opens a client per request and cannot open at start (${given}) |
-| `leyyo.bucket.invalid-name`        | A bucket name is kebab-case                                                             |
-| `leyyo.bucket.invalid-options`     | The prefix of a bucket is a key                                                         |
-| `leyyo.bucket.missing-options`     | A bucket setup needs .configure(...) before .attach()                                   |
-| `leyyo.bucket.no-links`            | This bucket cannot sign links                                                           |
-| `leyyo.bucket.no-size-binding`     | This bucket cannot bind the size of a link                                              |
-| `leyyo.bucket.not-found`           | No bucket of this name                                                                  |
-| `leyyo.bucket.not-open`            | The native client exists once the bucket is open                                        |
-| `leyyo.core.setup.repeated-option` | .${method}() can be called once on a bucket setup                                       |
-| `leyyo.bucket.stream-create-only`  | canOverwrite: false needs a text or bytes body, not a stream                            |
-| `leyyo.bucket.unsupported-scope`   | ${driver} (${this.name}) does not run with the connection scope ${scope}                |
-| `leyyo.bucket.wrong-class`         | The bucket of this name is of another class                                             |
+| Code                               | Message                                                                                   |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| `leyyo.core.setup.attached`        | This bucket setup is already attached; create a new one                                   |
+| `leyyo.bucket.create-request`      | ${driver} (${this.name}) opens a client per request and cannot create its bucket at start |
+| `leyyo.bucket.duplicate-name`      | A bucket of this name is already attached                                                 |
+| `leyyo.bucket.eager-request`       | ${driver} (${this.name}) opens a client per request and cannot open at start (${given})   |
+| `leyyo.bucket.invalid-name`        | A bucket name is kebab-case                                                               |
+| `leyyo.bucket.invalid-options`     | The prefix of a bucket is a key                                                           |
+| `leyyo.bucket.missing-options`     | A bucket setup needs .configure(...) before .attach()                                     |
+| `leyyo.bucket.no-links`            | This bucket cannot sign links                                                             |
+| `leyyo.bucket.no-size-binding`     | This bucket cannot bind the size of a link                                                |
+| `leyyo.bucket.not-found`           | No bucket of this name                                                                    |
+| `leyyo.bucket.not-open`            | The native client exists once the bucket is open                                          |
+| `leyyo.core.setup.repeated-option` | .${method}() can be called once on a bucket setup                                         |
+| `leyyo.bucket.stream-create-only`  | canOverwrite: false needs a text or bytes body, not a stream                              |
+| `leyyo.bucket.unsupported-scope`   | ${driver} (${this.name}) does not run with the connection scope ${scope}                  |
+| `leyyo.bucket.wrong-class`         | The bucket of this name is of another class                                               |
 
 ## Literals
 

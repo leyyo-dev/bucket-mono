@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-seaweedfs",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The SeaweedFS driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -9,6 +9,7 @@
     "object-storage",
     "s3",
     "seaweedfs",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

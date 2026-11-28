@@ -262,7 +262,9 @@ call either way.
 (`await import(...)`), and concurrent first calls share one open. Its config and options are still
 read and checked at start, and its health check is `UP` (idle) until then. `eager: true`,
 `BUCKET_{DRIVER}_EAGER` (every driver, GridFS and SFTP included) or the area's `BUCKET_EAGER` (which
-wins) open it at start; `shouldCreate` always does, since the bucket is created then. The memory
+wins) open it at start; `shouldCreate` always does, since the bucket is created then, and is
+refused with `connectionScope: 'request'` (`leyyo.bucket.create-request`): a bucket made per
+request is created in a deploy or migration step. The memory
 bucket opens at start by default. The SDKs come from the drivers' `/sdk` entries
 (`@leyyo/bucket-s3/sdk`, `@leyyo/bucket-gcs/sdk`, `@leyyo/bucket-azure/sdk`), so importing a
 driver loads none.
@@ -298,6 +300,10 @@ request, and a bucket of that scope still opens on its first call.
 **bucket-d296** bucket-t293 — `eager` with `connectionScope: 'request'`: refused
 (`leyyo.bucket.eager-request`), the option at attach, or `BUCKET_EAGER=true` at start; never
 ignored.
+
+**bucket-d297** bucket-t293 — `shouldCreate` with `connectionScope: 'request'`: refused
+(`leyyo.bucket.create-request`), at attach for options in code or at start for a config; the
+bucket is created in a deploy or migration step instead.
 
 ## Signed CDN links (planned, todo [6])
 

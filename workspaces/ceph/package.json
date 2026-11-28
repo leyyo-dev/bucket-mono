@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-ceph",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The Ceph RGW driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -10,6 +10,7 @@
     "s3",
     "ceph",
     "rgw",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"
