@@ -39,7 +39,7 @@ import {
 import { FAKE_PASSWORD, FAKE_USER, startFakeSshServer, type FakeSshServer } from './server.ts';
 
 // The fake server of the tests runs the shared suite always. The server suite runs when
-// BUCKET_SFTP_HOST is set (the ly-openssh container: 127.0.0.1, port 32222, user yelmer, root
+// BUCKET_SFTP_HOST is set (the ly-openssh container: 127.0.0.1, port 32222, user leyyo, root
 // leyyo-bucket, made once over SSH), with _PORT, _USER, _PASSWORD, _HOST_FINGERPRINT, _ROOT and
 // _NAME. The fallback suite runs when only LEGACY_SFTP_* and BUCKET_SFTP_PASSWORD are set: its
 // options come from BUCKET_SFTP_CONFIG, falling back to LEGACY_SFTP_*.
@@ -138,7 +138,7 @@ describe.skipIf(host === undefined)('SFTP server', () => {
     () => ({
       host: host ?? '127.0.0.1',
       port: Number(env['port'] ?? '22'),
-      user: env['user'] ?? 'yelmer',
+      user: env['user'] ?? 'leyyo',
       password: env['password'],
       hostFingerprint: env['hostFingerprint'],
       root: env['root'] ?? 'leyyo-bucket',

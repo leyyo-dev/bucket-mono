@@ -22,7 +22,7 @@ type SFTPWrapper = Ssh2.SFTPWrapper;
 const { STATUS_CODE } = utils.sftp;
 
 /** The user and the password the server takes. */
-export const FAKE_USER = 'yelmer';
+export const FAKE_USER = 'leyyo';
 export const FAKE_PASSWORD = 'secret';
 
 /** A running fake server. */
