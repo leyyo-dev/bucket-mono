@@ -40,18 +40,19 @@ document, widecolumn).
 
 ## Objects
 
-| Call                                         | What it does                                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `put(key, body, options?)`                   | writes text, bytes or a stream (web, async iterable, Node.js); media type, disposition, cache, metadata |
-| `get(key, { range? })`                       | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes                   |
-| `read(key, { maxBytes? })`                   | the whole object as bytes, 64 MiB at most by default                                                    |
-| `stat(key)`, `exists(key)`                   | what the storage knows of it; whether it exists                                                         |
-| `list({ prefix, delimiter, limit, cursor })` | a page in key order, groups under the delimiter, a cursor                                               |
-| `copy(from, to, options?)`                   | inside the bucket, with the media type and metadata                                                     |
-| `delete(key)`, `deleteMany`                  | a missing object is not an error                                                                        |
-| `signUrl(key, options?)`                     | a link that reads (`get`) or writes (`put`) one object until it expires                                 |
-| `ping()`                                     | the health check: the bucket exists                                                                     |
-| `native`                                     | the library's client, for everything else                                                               |
+| Call                                                               | What it does                                                                                            |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `put(key, body, options?)`                                         | writes text, bytes or a stream (web, async iterable, Node.js); media type, disposition, cache, metadata |
+| `get(key, { range? })`                                             | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes                   |
+| `read(key, { maxBytes? })`                                         | the whole object as bytes, 64 MiB at most by default                                                    |
+| `stat(key)`, `exists(key)`                                         | what the storage knows of it; whether it exists                                                         |
+| `list({ prefix, delimiter, limit, cursor })`                       | a page in key order, groups under the delimiter, a cursor                                               |
+| `copy(from, to, options?)`                                         | inside the bucket, with the media type and metadata                                                     |
+| `delete(key)`, `deleteMany`                                        | a missing object is not an error                                                                        |
+| `signUrl(key, options?)`                                           | a link that reads (`get`) or writes (`put`) one object until it expires                                 |
+| `ping()`                                                           | the health check: the bucket exists                                                                     |
+| `startMultipart`, `putPart`, `completeMultipart`, `abortMultipart` | an object written in parts, from any process (see "Multipart uploads")                                  |
+| `native`                                                           | the library's client, for everything else                                                               |
 
 - Metadata names are lowercase letters, digits and `_`, starting with a letter; values are
   printable ASCII, 2 KB in all. That is what every storage keeps unchanged (S3 lowercases names,
@@ -99,6 +100,44 @@ document, widecolumn).
   request's `Content-Length`. A SAS signs no request header, so Azure cannot: `canBindSize` is
   `false` and `signUrl` refuses the option (`leyyo.bucket.no-size-binding`) rather than sign a link
   that does not keep it.
+
+## Multipart uploads
+
+Added 2026-11-28 for the native parts of `@leyyo/file-chunked` (file-1 of leyyo/common-mono):
+an object written part by part, where each part may come from another process, and that appears
+only when the parts are put together.
+
+- `startMultipart(key, options?)` gives `{ key, uploadId }`, plain text a caller keeps (a row of
+  its store) to go on from any pod; the options are `put`'s but `canOverwrite` (a completion always
+  writes the key). `putPart(upload, partNumber, bytes)` gives `{ partNumber, etag, sizeBytes }`;
+  writing a number again replaces it. `completeMultipart(upload, parts)` puts the parts together in
+  the order of their numbers; `abortMultipart(upload)` removes them, and an upload that is gone is
+  not an error.
+- `hasMultipart` says whether the driver has them; the base refuses every call on a driver without
+  (`leyyo.bucket.no-multipart`, a developer error), so a caller checks it and falls back to `put`
+  with a stream. `partLimits` gives `{ minPartBytes, maxPartBytes, maxParts }`; S3's (5 MiB, 5 GiB, 10000) by default.
+- The base checks what every storage would refuse, before the call: a part number from 1 to
+  `maxParts`, bytes from 1 to `maxPartBytes`, a non-empty upload id, and on completion at least one
+  part, numbers in rising order, each part but the last at least `minPartBytes`
+  (`BucketInputError`, `field` `partNumber`, `bytes`, `uploadId` or `parts`). A part the storage
+  does not have (never written, or the entity tag of another write) is `BucketInputError` with
+  `reason: 'unknown-part'`; an upload that is gone (completed, aborted) is
+  `BucketObjectNotFoundError`. Every call is measured as the `multipart` operation.
+- By driver:
+  | Driver             | How                                                                                                       |
+  | ------------------ | --------------------------------------------------------------------------------------------------------- |
+  | S3 and its vendors | `CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`, `AbortMultipartUpload`; S3's limits     |
+  | Azure              | blocks of the blob (`Put Block`, `Put Block List`), 1 byte to 4000 MiB, 50000; the id carries the headers |
+  | File system, SFTP  | emulated: parts in `.leyyo-tmp`, written as one object at the completion; S3's limits                     |
+  | Memory             | parts in memory; S3's limits                                                                              |
+  | GCS, GridFS        | none yet (`hasMultipart` is `false`)                                                                      |
+- Azure has no upload of its own: the upload id is a random nonce with the media type, headers and
+  metadata the block list is committed with (a few KB at most), and a block id is the nonce, the
+  part number and the part's MD5 (all block ids of a blob have one length). Uncommitted blocks
+  cannot be removed alone: `abortMultipart` does nothing and Azure drops them after 7 days, so a
+  part after an abort or a completion is not refused there (bucket-t300 is a gap of its suite).
+- R2 takes parts of one size but the last; a caller that writes parts of different sizes sees
+  R2 refuse the completion.
 
 ## Errors
 

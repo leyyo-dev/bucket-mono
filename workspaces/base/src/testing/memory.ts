@@ -1,5 +1,5 @@
 import type { HookSet } from '@leyyo/core';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { buffer } from 'node:stream/consumers';
 import {
   BucketBase,
@@ -13,6 +13,8 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
+  type BucketMultipartStart,
+  type BucketPart,
   type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
@@ -33,6 +35,13 @@ export interface MemoryEntry {
 /** The objects of a memory bucket by full key: the `native` of `BucketMemory`. */
 export type MemoryObjects = Map<string, MemoryEntry>;
 
+/** A multipart upload of the memory bucket: its full key, what it was started with, its parts. */
+interface MemoryUpload {
+  readonly key: string;
+  readonly start: BucketMultipartStart;
+  readonly parts: Map<number, Uint8Array>;
+}
+
 /** The setup of `BucketMemory`: `.configure({})` (the bucket's `name` is optional), `.attach()`. */
 export class BucketMemorySetup extends BucketSetup<BucketMemory, BucketOptions> {}
 
@@ -42,13 +51,15 @@ export class BucketMemorySetup extends BucketSetup<BucketMemory, BucketOptions> 
  * takes only options; without `name` the bucket has the connection's name. It keeps every object
  * while the connection object lives, closing it included, and passes the shared driver suite. Its
  * links are `memory://<bucket>/<key>?method=get&expires=<epoch seconds>` (with `type`, `length`
- * and `disposition` when bound); nothing serves them.
+ * and `disposition` when bound); nothing serves them. Its multipart uploads keep their parts in
+ * memory, with the limits of S3 (`partLimits`).
  */
 export class BucketMemory extends BucketBase<MemoryObjects> {
   /** Opens at start unless `eager: false` (or `BUCKET_EAGER=false`) says otherwise. */
   static override defaultEager = true;
 
   private readonly _objects: MemoryObjects = new Map();
+  private readonly _uploads = new Map<string, MemoryUpload>();
 
   /** The setup of a memory bucket. */
   static create(name?: string): BucketMemorySetup {
@@ -198,6 +209,82 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
       url.searchParams.set('disposition', request.contentDisposition);
     }
     return Promise.resolve(url.toString());
+  }
+
+  /**
+   *
+   */
+  override get hasMultipart(): boolean {
+    return true;
+  }
+
+  protected override startParts(
+    _native: MemoryObjects,
+    key: string,
+    start: BucketMultipartStart,
+  ): Promise<string> {
+    const uploadId = randomUUID();
+    this._uploads.set(uploadId, { key, start, parts: new Map() });
+    return Promise.resolve(uploadId);
+  }
+
+  protected override writePart(
+    _native: MemoryObjects,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    bytes: Uint8Array,
+  ): Promise<string> {
+    const upload = this._memoryUploadOf(key, uploadId);
+    if (upload === undefined) {
+      return Promise.reject(this.failure(BucketObjectNotFoundError, 'multipart', key));
+    }
+    const data = new Uint8Array(bytes);
+    upload.parts.set(partNumber, data);
+    return Promise.resolve(createHash('md5').update(data).digest('hex'));
+  }
+
+  protected override async completeParts(
+    native: MemoryObjects,
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+  ): Promise<string> {
+    const upload = this._memoryUploadOf(key, uploadId);
+    if (upload === undefined) {
+      throw this.failure(BucketObjectNotFoundError, 'multipart', key);
+    }
+    const chunks: Uint8Array[] = [];
+    for (const part of parts) {
+      const data = upload.parts.get(part.partNumber);
+      if (data === undefined || createHash('md5').update(data).digest('hex') !== part.etag) {
+        throw this.partFailure(key);
+      }
+      chunks.push(data);
+    }
+    this._uploads.delete(uploadId);
+    return this.writeObject(native, key, {
+      ...upload.start,
+      body: new Uint8Array(Buffer.concat(chunks)),
+      canOverwrite: true,
+    });
+  }
+
+  protected override abortParts(
+    _native: MemoryObjects,
+    key: string,
+    uploadId: string,
+  ): Promise<void> {
+    if (this._memoryUploadOf(key, uploadId) !== undefined) {
+      this._uploads.delete(uploadId);
+    }
+    return Promise.resolve();
+  }
+
+  /** The upload of the id, when it writes the key. */
+  private _memoryUploadOf(key: string, uploadId: string): MemoryUpload | undefined {
+    const upload = this._uploads.get(uploadId);
+    return upload?.key === key ? upload : undefined;
   }
 
   /** A memory bucket throws the errors of the base itself; anything else is a storage error. */

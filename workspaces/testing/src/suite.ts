@@ -41,8 +41,7 @@ export interface BucketSuiteTarget {
   /** Sends a signed link; the link tests are skipped without it. */
   readonly fetchLink?: BucketSuiteFetch;
   /**
-   * Tests the storage cannot pass, by the key the suite gives them (`'1.3'`), with the
-   * reason; for storages that differ in a way the driver cannot change. They are skipped.
+   * Tests the storage cannot pass, by their id (`'bucket-t47'`), with the reason; for storages that differ in a way the driver cannot change. They are skipped.
    */
   readonly gaps?: Readonly<Record<string, string>>;
 }
@@ -60,7 +59,7 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
 
   /** `test`, skipped for a gap of the target. */
   const run = (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
-    const id = /^\[\d+\.([\d.]+)\]/.exec(title)?.[1];
+    const id = /^\[([a-z]+-t\d+)\]/.exec(title)?.[1];
     const gap = id === undefined ? undefined : target.gaps?.[id];
     (gap === undefined ? vitestTest : vitestTest.skip)(title, body, timeoutMs);
   };
@@ -429,6 +428,91 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
           { code: 'leyyo.bucket.no-size-binding' },
         );
       }
+    });
+  });
+
+  describe(`multipart`, () => {
+    test(`[bucket-t299] writes parts in any order and completes them into one object with its media type and metadata`, async () => {
+      if (!bucket.hasMultipart) {
+        return;
+      }
+      const first = new Uint8Array(Math.max(1, bucket.partLimits.minPartBytes)).fill(97);
+      const upload = await bucket.startMultipart('parts/whole.txt', {
+        contentType: 'text/plain',
+        metadata: { kind: 'parts' },
+      });
+      assert.equal(upload.key, 'parts/whole.txt');
+      assert.notEqual(upload.uploadId, '');
+      // The second part first; the completion puts them together by number.
+      const second = await bucket.putPart(upload, 2, new TextEncoder().encode('tail'));
+      const one = await bucket.putPart(upload, 1, first);
+      testMatch.like(one, { partNumber: 1, sizeBytes: first.byteLength });
+      assert.equal(await bucket.exists('parts/whole.txt'), false);
+      const done = await bucket.completeMultipart(upload, [one, second]);
+      assert.equal(done.key, 'parts/whole.txt');
+      const read = await bucket.read('parts/whole.txt', { maxBytes: first.byteLength + 4 });
+      assert.equal(read.byteLength, first.byteLength + 4);
+      assert.equal(text(read.subarray(first.byteLength)), 'tail');
+      assert.equal(read[0], 97);
+      testMatch.like(await bucket.stat('parts/whole.txt'), {
+        size: first.byteLength + 4,
+        contentType: 'text/plain',
+        metadata: { kind: 'parts' },
+      });
+    }, 60_000);
+
+    test(`[bucket-t300] an aborted or completed upload is gone; aborting one that is gone is no error`, async () => {
+      if (!bucket.hasMultipart) {
+        return;
+      }
+      const aborted = await bucket.startMultipart('parts/aborted.txt');
+      const part = await bucket.putPart(aborted, 1, new TextEncoder().encode('x'));
+      await bucket.abortMultipart(aborted);
+      await assert.doesNotReject(bucket.abortMultipart(aborted));
+      await assert.rejects(bucket.completeMultipart(aborted, [part]), BucketObjectNotFoundError);
+      assert.equal(await bucket.exists('parts/aborted.txt'), false);
+      const completed = await bucket.startMultipart('parts/completed.txt');
+      const only = await bucket.putPart(completed, 1, new TextEncoder().encode('y'));
+      await bucket.completeMultipart(completed, [only]);
+      await assert.rejects(
+        bucket.putPart(completed, 2, new TextEncoder().encode('z')),
+        BucketObjectNotFoundError,
+      );
+      assert.equal(text(await bucket.read('parts/completed.txt')), 'y');
+    });
+
+    test(`[bucket-t301] wrong part numbers, bytes and part lists are BucketInputError naming the field`, async () => {
+      if (!bucket.hasMultipart) {
+        return;
+      }
+      const upload = await bucket.startMultipart('parts/wrong.txt');
+      const bytes = new TextEncoder().encode('ab');
+      const { maxParts, minPartBytes } = bucket.partLimits;
+      const cases: [() => Promise<unknown>, string, string][] = [
+        [() => bucket.putPart(upload, 0, bytes), 'partNumber', 'out-of-range'],
+        [() => bucket.putPart(upload, maxParts + 1, bytes), 'partNumber', 'out-of-range'],
+        [() => bucket.putPart(upload, 1, new Uint8Array(0)), 'bytes', 'out-of-range'],
+        [() => bucket.putPart({ ...upload, uploadId: '' }, 1, bytes), 'uploadId', 'empty'],
+        [() => bucket.completeMultipart(upload, []), 'parts', 'empty'],
+      ];
+      const part = await bucket.putPart(upload, 1, bytes);
+      const two = { ...part, partNumber: 2 };
+      cases.push([() => bucket.completeMultipart(upload, [two, part]), 'parts', 'not-in-order']);
+      if (minPartBytes > bytes.byteLength) {
+        cases.push([() => bucket.completeMultipart(upload, [part, two]), 'parts', 'too-small']);
+      }
+      // A part the storage does not have: an entity tag of another write.
+      cases.push([
+        () => bucket.completeMultipart(upload, [{ ...part, etag: '0'.repeat(32) }]),
+        'parts',
+        'unknown-part',
+      ]);
+      for (const [call, field, reason] of cases) {
+        const error = await testTool.rejectionOf(call());
+        assert.ok(error instanceof BucketInputError, `${field} ${reason}: ${String(error)}`);
+        testMatch.like(error.params, { field, reason });
+      }
+      await bucket.abortMultipart(upload);
     });
   });
 

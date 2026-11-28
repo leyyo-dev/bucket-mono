@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type {
   BlobClient,
@@ -16,6 +17,7 @@ import {
   BucketAuthenticationError,
   BucketBase,
   BucketConflictError,
+  BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
   BucketQuotaError,
@@ -29,6 +31,9 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
+  type BucketMultipartStart,
+  type BucketPart,
+  type BucketPartLimits,
   type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
@@ -111,6 +116,16 @@ const CREATE_ONLY = { conditions: { ifNoneMatch: '*' } } as const;
 const DELETE_BATCH = 100;
 const STREAM_BUFFER_BYTES = 8 * 1024 * 1024;
 const STREAM_CONCURRENCY = 4;
+/** The limits of the blocks of a block blob (service version 2019-12-12 and later). */
+const PART_LIMITS: BucketPartLimits = Object.freeze({
+  minPartBytes: 1,
+  maxPartBytes: 4000 * 1024 * 1024,
+  maxParts: 50_000,
+});
+/** The random part of an upload id: 12 bytes, 16 characters of base64url. */
+const NONCE = /^[A-Za-z0-9_-]{16}$/;
+/** The entity tag of a part: its MD5 in hex. */
+const MD5_HEX = /^[0-9a-f]{32}$/;
 /** How far back a user delegation link starts, for clocks that differ. */
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
@@ -125,6 +140,13 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
  * `Storage Blob Delegator`). A `put` link needs the `x-ms-blob-type: BlockBlob` header on the
  * upload, and Azure does not hold it to the given media type nor to a size: a SAS signs no
  * request header, so `canBindSize` is `false` and `signUrl` refuses `contentLengthBytes`.
+ *
+ * Multipart uploads are blocks of the blob (`Put Block`, then `Put Block List`), 1 byte to
+ * 4000 MiB, at most 50000. Azure has no upload of its own: the upload id carries a random nonce
+ * and the media type, headers and metadata the list is committed with (so it may be a few KB
+ * long), and a block id is the nonce, the part number and the MD5 of the part. Uncommitted
+ * blocks cannot be removed on their own: `abortMultipart` does nothing, and Azure drops them
+ * after 7 days; a part written after it, or after the completion, is not refused.
  */
 export class BucketAzure extends BucketBase<
   BlobServiceClient,
@@ -415,6 +437,86 @@ export class BucketAzure extends BucketBase<
     return `${blob.url}?${query.toString()}`;
   }
 
+  /**
+   *
+   */
+  override get hasMultipart(): boolean {
+    return true;
+  }
+
+  /**
+   *
+   */
+  override get partLimits(): BucketPartLimits {
+    return PART_LIMITS;
+  }
+
+  protected override startParts(
+    _native: BlobServiceClient,
+    _key: string,
+    start: BucketMultipartStart,
+  ): Promise<string> {
+    const nonce = randomBytes(12).toString('base64url');
+    const headers = Buffer.from(JSON.stringify(start)).toString('base64url');
+    return Promise.resolve(`${nonce}.${headers}`);
+  }
+
+  protected override async writePart(
+    native: BlobServiceClient,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    bytes: Uint8Array,
+  ): Promise<string> {
+    const { nonce } = this._uploadOf(uploadId);
+    const md5 = createHash('md5').update(bytes).digest();
+    const etag = md5.toString('hex');
+    await this._blobOf(native, key)
+      .getBlockBlobClient()
+      .stageBlock(this._blockIdOf(nonce, partNumber, etag), bytes, bytes.byteLength, {
+        transactionalContentMD5: md5,
+      });
+    return etag;
+  }
+
+  protected override async completeParts(
+    native: BlobServiceClient,
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+  ): Promise<string> {
+    const { nonce, start } = this._uploadOf(uploadId);
+    if (parts.some((p) => !MD5_HEX.test(p.etag))) {
+      throw this.partFailure(key);
+    }
+    try {
+      const answer = await this._blobOf(native, key)
+        .getBlockBlobClient()
+        .commitBlockList(
+          parts.map((p) => this._blockIdOf(nonce, p.partNumber, p.etag)),
+          {
+            blobHTTPHeaders: {
+              blobContentType: start.contentType,
+              ...(start.contentDisposition === undefined
+                ? {}
+                : { blobContentDisposition: start.contentDisposition }),
+              ...(start.cacheControl === undefined ? {} : { blobCacheControl: start.cacheControl }),
+            },
+            metadata: { ...start.metadata },
+          },
+        );
+      return this.etagOf(answer.etag);
+    } catch (e) {
+      // A block id that was never staged: a part not written, or an entity tag of another write.
+      throw this.fieldOf(e, 'code') === 'InvalidBlockList' ? this.partFailure(key) : e;
+    }
+  }
+
+  protected override abortParts(): Promise<void> {
+    // Uncommitted blocks cannot be removed on their own; Azure drops them after 7 days.
+    return Promise.resolve();
+  }
+
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
     const code = this.fieldOf(e, 'code');
     const name = this.fieldOf(e, 'name');
@@ -524,6 +626,42 @@ export class BucketAzure extends BucketBase<
     } catch {
       return false;
     }
+  }
+
+  /**
+   * The nonce and the start of an upload id made by `startParts`.
+   * @throws {BucketReportedError} of `BucketInputError` for an id of something else.
+   */
+  private _uploadOf(uploadId: string): { nonce: string; start: BucketMultipartStart } {
+    const dot = uploadId.indexOf('.');
+    const nonce = uploadId.slice(0, dot);
+    if (dot < 0 || !NONCE.test(nonce)) {
+      throw new BucketReportedError(BucketInputError, 'The upload id is not one of this driver');
+    }
+    let start: unknown;
+    try {
+      start = JSON.parse(Buffer.from(uploadId.slice(dot + 1), 'base64url').toString('utf8'));
+    } catch (e) {
+      throw BucketReportedError.of(BucketInputError, 'The upload id is not one of this driver', e);
+    }
+    if (
+      typeof start !== 'object' ||
+      start === null ||
+      typeof (start as { contentType?: unknown }).contentType !== 'string'
+    ) {
+      throw new BucketReportedError(BucketInputError, 'The upload id is not one of this driver');
+    }
+    return { nonce, start: start as BucketMultipartStart };
+  }
+
+  /**
+   * The block id of a part: the nonce, the part number and its MD5, all of one length (a blob
+   * takes block ids of one length only), base64 as Azure wants it.
+   */
+  private _blockIdOf(nonce: string, partNumber: number, etag: string): string {
+    return Buffer.from(`${nonce}-${String(partNumber).padStart(5, '0')}-${etag}`).toString(
+      'base64',
+    );
   }
 
   /** The blob of a full key. */

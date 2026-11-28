@@ -63,6 +63,12 @@ export class FakeBucket extends BucketMemory {
   failClose: Error | undefined;
   /** When set, the next read gives it as the body, with the info of the stored object. */
   nextBody: Readable | undefined;
+  /** Whether it has the multipart uploads of the memory bucket; `false` acts a driver without. */
+  hasParts = true;
+
+  override get hasMultipart(): boolean {
+    return this.hasParts;
+  }
 
   static override create(name?: string): BucketSetup<FakeBucket, BucketOptions> {
     return new BucketSetup<FakeBucket, BucketOptions>(

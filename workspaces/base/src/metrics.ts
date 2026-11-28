@@ -2,10 +2,10 @@ import { metricFactory, testResets, type MetricCounter, type MetricHistogram } f
 
 /**
  * An operation of a bucket that is measured; `read` counts as `get`, `exists` as `stat`,
- * `deleteMany` as `delete`.
+ * `deleteMany` as `delete`, every call of a multipart upload as `multipart`.
  */
 export type BucketOperation =
-  'connect' | 'put' | 'get' | 'stat' | 'list' | 'copy' | 'delete' | 'sign' | 'ping';
+  'connect' | 'put' | 'get' | 'stat' | 'list' | 'copy' | 'delete' | 'sign' | 'ping' | 'multipart';
 
 /**
  * How an operation ended: `not-found` for a `BucketObjectNotFoundError`, `conflict` for a

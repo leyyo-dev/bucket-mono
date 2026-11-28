@@ -102,6 +102,14 @@ the web `ReadableStream` or `Blob` it answers with on its fetch handler (edge ru
 it is; a body of another kind fails with `BucketStorageError`. A stream given to `put` reaches
 the multipart upload (`Upload`) as a Node.js stream.
 
+`startMultipart`, `putPart`, `completeMultipart` and `abortMultipart` are S3's own multipart
+upload (`CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`,
+`AbortMultipartUpload`) on every vendor, with S3's limits (`partLimits`: 5 MiB to 5 GiB a part
+but the last, 10000 parts); checked on MinIO. An upload that is gone is `BucketObjectNotFoundError`
+(`NoSuchUpload`), a part S3 does not have `BucketInputError` with `reason: 'unknown-part'`. R2
+takes parts of one size but the last. A bucket lifecycle rule (`AbortIncompleteMultipartUpload`)
+removes the parts of uploads nobody completed or aborted.
+
 A driver of its own (a subclass) overrides three protected getters: `preset` (the client options
 the storage needs), `hasConditionalPut` and `isEndpointRequired`.
 

@@ -272,6 +272,51 @@ export interface BucketLinkRequest {
   readonly contentDisposition?: string;
 }
 
+/**
+ * The options of `startMultipart`: those of `put` but `canOverwrite`; the completed upload always
+ * writes its key.
+ */
+export type BucketMultipartOptions = Omit<BucketPutOptions, 'canOverwrite'>;
+
+/**
+ * A multipart upload begun by `startMultipart`: its key and the storage's id of it. Both are plain
+ * text, so a caller may keep them and go on from another process.
+ */
+export interface BucketMultipart {
+  /** The key of the object the upload writes, without the prefix of the connection. */
+  readonly key: string;
+  /** The id the storage gave the upload. */
+  readonly uploadId: string;
+}
+
+/** A part written by `putPart`; `completeMultipart` takes the parts in the order of the object. */
+export interface BucketPart {
+  /** The number of the part, from 1; the parts are put together in its order. */
+  readonly partNumber: number;
+  /** The entity tag of the part, as the storage gave it. */
+  readonly etag: string;
+  /** The size of the part. */
+  readonly sizeBytes: number;
+}
+
+/** The limits of the parts of a driver (`partLimits`). */
+export interface BucketPartLimits {
+  /** The smallest size of a part but the last one. */
+  readonly minPartBytes: number;
+  /** The largest size of a part. */
+  readonly maxPartBytes: number;
+  /** The most parts of one upload; part numbers run from 1 to it. */
+  readonly maxParts: number;
+}
+
+/** What a driver gets to start a multipart upload: the options of `startMultipart`, completed. */
+export interface BucketMultipartStart {
+  readonly contentType: string;
+  readonly contentDisposition?: string;
+  readonly cacheControl?: string;
+  readonly metadata: BucketMetadata;
+}
+
 /** The name of a bucket connection created without one. */
 export const BUCKET_DEFAULT_NAME = 'main';
 
@@ -407,6 +452,12 @@ const MAX_TIMER_MS = 2_147_483_647;
 const PROCESS_SCOPE: readonly BucketConnectionScope[] = Object.freeze(['process']);
 const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_READ_BYTES = 64 * 1024 * 1024;
+/** The limits of the parts of S3, the default of a driver with multipart uploads. */
+const S3_PART_LIMITS: BucketPartLimits = Object.freeze({
+  minPartBytes: 5 * 1024 * 1024,
+  maxPartBytes: 5 * 1024 * 1024 * 1024,
+  maxParts: 10_000,
+});
 
 /**
  * A named connection to one bucket of an object storage. Drivers extend it; it opens on its first
@@ -698,6 +749,20 @@ export abstract class BucketBase<
   // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- BucketAzure overrides it with a getter
   get canBindSize(): boolean {
     return true;
+  }
+
+  /**
+   * Whether the driver has multipart uploads (`startMultipart`, `putPart`, `completeMultipart`,
+   * `abortMultipart`); the base refuses them on a driver without.
+   */
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- drivers with multipart uploads override it with a getter
+  get hasMultipart(): boolean {
+    return false;
+  }
+
+  /** The limits of the parts of a multipart upload; S3's (5 MiB to 5 GiB, 10000 parts) by default. */
+  get partLimits(): BucketPartLimits {
+    return S3_PART_LIMITS;
   }
 
   /**
@@ -1052,6 +1117,125 @@ export abstract class BucketBase<
   }
 
   /**
+   * Begins a multipart upload of an object: its parts are written one by one (`putPart`, from any
+   * process, in any order) and the object appears only when `completeMultipart` puts them
+   * together. An upload never completed holds its parts until `abortMultipart`, or until the
+   * storage removes them (a lifecycle rule of the bucket).
+   * @throws {BucketInputError} for a wrong key or metadata, and the other error classes.
+   * @throws {DeveloperError} `leyyo.bucket.no-multipart` when the driver has none (`hasMultipart`).
+   */
+  startMultipart(key: string, options: BucketMultipartOptions = {}): Promise<BucketMultipart> {
+    return this._measure('multipart', async () => {
+      if (!this.hasMultipart || this.startParts === undefined) {
+        throw this._noMultipart();
+      }
+      const full = this._keyOf(key, 'multipart');
+      const metadata = options.metadata ?? {};
+      this._checkMetadata(metadata);
+      const start: BucketMultipartStart = {
+        contentType: options.contentType ?? DEFAULT_TYPE,
+        ...(options.contentDisposition === undefined
+          ? {}
+          : { contentDisposition: options.contentDisposition }),
+        ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
+        metadata,
+      };
+      const native = await this._nativeFor('multipart');
+      try {
+        return {
+          key,
+          uploadId: await this.startParts(native, full, start),
+        };
+      } catch (e) {
+        throw this.mapError(e, 'multipart', key);
+      }
+    });
+  }
+
+  /**
+   * Writes a part of a multipart upload; writing a number again replaces its part.
+   * @throws {BucketInputError} for a wrong upload, part number (1 to `partLimits.maxParts`) or
+   * bytes (1 to `partLimits.maxPartBytes`), {BucketObjectNotFoundError} when the upload is gone
+   * (completed or aborted), and the other error classes.
+   * @throws {DeveloperError} `leyyo.bucket.no-multipart` when the driver has none.
+   */
+  putPart(upload: BucketMultipart, partNumber: number, bytes: Uint8Array): Promise<BucketPart> {
+    return this._measure('multipart', async () => {
+      if (!this.hasMultipart || this.writePart === undefined) {
+        throw this._noMultipart();
+      }
+      const full = this._multipartKeyOf(upload);
+      const limits = this.partLimits;
+      if (!Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > limits.maxParts) {
+        throw this._partError(upload.key, 'partNumber', 'out-of-range');
+      }
+      if (!(bytes instanceof Uint8Array)) {
+        throw this._partError(upload.key, 'bytes', 'wrong-type');
+      }
+      if (bytes.byteLength === 0 || bytes.byteLength > limits.maxPartBytes) {
+        throw this._partError(upload.key, 'bytes', 'out-of-range');
+      }
+      const native = await this._nativeFor('multipart');
+      try {
+        const etag = await this.writePart(native, full, upload.uploadId, partNumber, bytes);
+        return { partNumber, etag, sizeBytes: bytes.byteLength };
+      } catch (e) {
+        throw this.mapError(e, 'multipart', upload.key);
+      }
+    });
+  }
+
+  /**
+   * Puts the parts of a multipart upload together into its object, in the order of their numbers;
+   * the upload is gone after it.
+   * @throws {BucketInputError} for no parts, numbers not in rising order, or a part smaller than
+   * `partLimits.minPartBytes` that is not the last; {BucketObjectNotFoundError} when the upload is
+   * gone, and the other error classes.
+   * @throws {DeveloperError} `leyyo.bucket.no-multipart` when the driver has none.
+   */
+  completeMultipart(
+    upload: BucketMultipart,
+    parts: readonly BucketPart[],
+  ): Promise<BucketPutResult> {
+    return this._measure('multipart', async () => {
+      if (!this.hasMultipart || this.completeParts === undefined) {
+        throw this._noMultipart();
+      }
+      const full = this._multipartKeyOf(upload);
+      this._checkParts(upload.key, parts);
+      const native = await this._nativeFor('multipart');
+      try {
+        return {
+          key: upload.key,
+          etag: await this.completeParts(native, full, upload.uploadId, parts),
+        };
+      } catch (e) {
+        throw this.mapError(e, 'multipart', upload.key);
+      }
+    });
+  }
+
+  /**
+   * Gives up a multipart upload and removes its parts; an upload that is gone is not an error.
+   * @throws {BucketInputError} for a wrong upload, and the other error classes.
+   * @throws {DeveloperError} `leyyo.bucket.no-multipart` when the driver has none.
+   */
+  abortMultipart(upload: BucketMultipart): Promise<void> {
+    return this._measure('multipart', async () => {
+      if (!this.hasMultipart || this.abortParts === undefined) {
+        throw this._noMultipart();
+      }
+      const full = this._multipartKeyOf(upload);
+      const native = await this._nativeFor('multipart');
+      try {
+        await this.abortParts(native, full, upload.uploadId);
+      } catch (e) {
+        throw this.mapError(e, 'multipart', upload.key);
+      }
+    });
+  }
+
+  /**
    * The health check of the bucket: checks that it exists, measured as `ping`.
    * @throws {BucketUnavailableError} when the connection is not open, and the other error classes.
    */
@@ -1087,6 +1271,19 @@ export abstract class BucketBase<
    */
   protected failure(cls: BucketErrorClass, op: string, key?: string): BaseError {
     return new cls(this._paramsOf(op, this._shortOrUndefined(key)));
+  }
+
+  /**
+   * The failure of a completion whose parts the storage does not have (a part number never
+   * written, or an entity tag of another write), for a driver that checks them itself: a
+   * `BucketInputError` with `field: 'parts'` and `reason: 'unknown-part'`, of the full key.
+   */
+  protected partFailure(key: string): BaseError {
+    return new BucketInputError({
+      ...this._paramsOf('multipart', this._shortOrUndefined(key)),
+      field: 'parts',
+      reason: 'unknown-part',
+    });
   }
 
   /** A field of a library error (`code`, `name`, `statusCode`, ...); `undefined` without it. */
@@ -1221,6 +1418,82 @@ export abstract class BucketBase<
   protected abstract signLink(native: N, key: string, request: BucketLinkRequest): Promise<string>;
   /** The error class of a library error; `undefined` for `BucketStorageError`. */
   protected abstract errorClassOf(e: unknown): BucketErrorClass | undefined;
+
+  /**
+   * Begins a multipart upload of the full key and gives its id; a driver with `hasMultipart`
+   * has it and the other part methods.
+   */
+  protected startParts?(native: N, key: string, start: BucketMultipartStart): Promise<string>;
+  /** Writes a part of an upload and gives its entity tag. */
+  protected writePart?(
+    native: N,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    bytes: Uint8Array,
+  ): Promise<string>;
+  /** Puts the parts (checked, in rising order) together and gives the entity tag of the object. */
+  protected completeParts?(
+    native: N,
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+  ): Promise<string>;
+  /** Removes an upload and its parts; one that is gone is not an error. */
+  protected abortParts?(native: N, key: string, uploadId: string): Promise<void>;
+
+  /** The error of a multipart call on a driver without them. */
+  private _noMultipart(): DeveloperError {
+    return new DeveloperError('leyyo.bucket.no-multipart', 'This bucket has no multipart uploads', {
+      bucket: this.name,
+      tech: this.tech,
+      hint: `The ${this.tech} driver cannot write an object in parts, so startMultipart, putPart, completeMultipart and abortMultipart have nothing to call.`,
+      fix: 'Check bucket.hasMultipart before a multipart upload and write the object with bucket.put(key, stream) otherwise.',
+    });
+  }
+
+  /**
+   * The full key of an upload, its id checked.
+   * @throws {BucketInputError} for a wrong key or an empty id.
+   */
+  private _multipartKeyOf(upload: BucketMultipart): string {
+    const full = this._keyOf(upload.key, 'multipart');
+    if (typeof upload.uploadId !== 'string' || upload.uploadId === '') {
+      throw this._partError(upload.key, 'uploadId', 'empty');
+    }
+    return full;
+  }
+
+  /**
+   * Checks the parts of a completion: at least one, numbers in rising order, each but the last at
+   * least `partLimits.minPartBytes`.
+   * @throws {BucketInputError} with `field: 'parts'`.
+   */
+  private _checkParts(key: string, parts: readonly BucketPart[]): void {
+    if (parts.length === 0) {
+      throw this._partError(key, 'parts', 'empty');
+    }
+    const { minPartBytes, maxParts } = this.partLimits;
+    let last = 0;
+    for (const part of parts) {
+      const number = part.partNumber;
+      if (!Number.isSafeInteger(number) || number <= last || number > maxParts) {
+        throw this._partError(key, 'parts', 'not-in-order');
+      }
+      if (typeof part.etag !== 'string' || part.etag === '') {
+        throw this._partError(key, 'parts', 'empty-etag');
+      }
+      last = number;
+    }
+    if (parts.slice(0, -1).some((p) => p.sizeBytes < minPartBytes)) {
+      throw this._partError(key, 'parts', 'too-small');
+    }
+  }
+
+  /** A `BucketInputError` of a multipart call. */
+  private _partError(key: string, field: string, reason: string): BucketInputError {
+    return new BucketInputError({ ...this._paramsOf('multipart', key), field, reason });
+  }
 
   /**
    * Opens an object: the work of `get` and `read`. `onSettle` hears once when the body is done:

@@ -20,6 +20,6 @@ s3VendorSuite({
     responseChecksumValidation: 'WHEN_REQUIRED',
   },
   gaps: {
-    '1.3': 'SeaweedFS takes application/octet-stream as no type and sniffs the content',
+    'bucket-t47': 'SeaweedFS takes application/octet-stream as no type and sniffs the content',
   },
 });

@@ -207,6 +207,10 @@ describe.skipIf(connectionString === undefined)('suite', () => {
           connectionString,
         })
         .attach(),
+    gaps: {
+      'bucket-t300':
+        'Azure has no multipart upload of its own: uncommitted blocks stay until it drops them (7 days)',
+    },
     // An upload through a SAS link names the blob type.
     fetchLink: (url, init) =>
       fetch(url, {

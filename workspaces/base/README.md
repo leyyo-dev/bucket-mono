@@ -53,18 +53,19 @@ class AvatarService {
 }
 ```
 
-| Member                                                 | What it does                                                                                    |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `put(key, body, options?)`                             | writes text, bytes or a stream (web, async iterable, Node.js), with its media type and metadata |
-| `get(key, { range? })`                                 | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes           |
-| `read(key, { maxBytes? })`, `stat(key)`, `exists(key)` | the whole object (64 MiB at most by default); what the storage knows of it; whether it exists   |
-| `list({ prefix, delimiter, limit, cursor })`           | a page in key order, groups under a delimiter, `cursor` for the next                            |
-| `copy(from, to, options?)`                             | inside the bucket, with the media type and metadata                                             |
-| `delete(key)`, `deleteMany(keys)`                      | a missing object is not an error                                                                |
-| `signUrl(key, { method, expiresInSeconds, ... })`      | a link that reads (`get`) or writes (`put`) one object, up to 7 days                            |
-| `ping()`                                               | the health check: the bucket exists                                                             |
-| `native`, `mapError(e, op?)`                           | the library's client, once open; its errors turned into the classes below                       |
-| `buckets.get(name?)`, `buckets.get(Class, name?)`      | the connection of a name, typed by its class                                                    |
+| Member                                                                                                                     | What it does                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `put(key, body, options?)`                                                                                                 | writes text, bytes or a stream (web, async iterable, Node.js), with its media type and metadata |
+| `get(key, { range? })`                                                                                                     | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes           |
+| `read(key, { maxBytes? })`, `stat(key)`, `exists(key)`                                                                     | the whole object (64 MiB at most by default); what the storage knows of it; whether it exists   |
+| `list({ prefix, delimiter, limit, cursor })`                                                                               | a page in key order, groups under a delimiter, `cursor` for the next                            |
+| `copy(from, to, options?)`                                                                                                 | inside the bucket, with the media type and metadata                                             |
+| `delete(key)`, `deleteMany(keys)`                                                                                          | a missing object is not an error                                                                |
+| `signUrl(key, { method, expiresInSeconds, ... })`                                                                          | a link that reads (`get`) or writes (`put`) one object, up to 7 days                            |
+| `ping()`                                                                                                                   | the health check: the bucket exists                                                             |
+| `startMultipart(key, options?)`, `putPart(upload, n, bytes)`, `completeMultipart(upload, parts)`, `abortMultipart(upload)` | an object written in parts, from any process; `hasMultipart`, `partLimits`                      |
+| `native`, `mapError(e, op?)`                                                                                               | the library's client, once open; its errors turned into the classes below                       |
+| `buckets.get(name?)`, `buckets.get(Class, name?)`                                                                          | the connection of a name, typed by its class                                                    |
 
 Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
@@ -101,6 +102,23 @@ it:
 
 The bound is exact, not a maximum: a maximum needs a POST form policy on S3
 (`content-length-range`), which is another kind of link than a URL to `PUT` to.
+
+A multipart upload writes an object in parts that may come from different processes (the chunks
+of a resumable upload reaching any pod): `startMultipart` gives `{ key, uploadId }`, plain text to
+keep; each `putPart(upload, partNumber, bytes)` gives a part (`{ partNumber, etag, sizeBytes }`)
+to keep with it; `completeMultipart(upload, parts)` puts them together in the order of their
+numbers, and `abortMultipart(upload)` gives the upload up. `hasMultipart` says whether the driver
+has them (S3 and its vendors, Azure, the file system and SFTP drivers by emulation, the memory
+bucket; not GCS nor GridFS yet), and the base refuses them elsewhere with the developer error
+`leyyo.bucket.no-multipart`. `partLimits` gives the smallest part but the last, the largest part
+and the most parts (S3: 5 MiB, 5 GiB, 10000; Azure: 1 byte, 4000 MiB, 50000); the base checks them
+before the call (`BucketInputError` with `field` `partNumber`, `bytes`, `uploadId` or `parts`).
+
+```ts
+const upload = await bucket.startMultipart('videos/a.mp4', { contentType: 'video/mp4' });
+const parts = [await bucket.putPart(upload, 1, first), await bucket.putPart(upload, 2, last)];
+await bucket.completeMultipart(upload, parts);
+```
 
 Errors: `BucketUnavailableError` (503), `BucketTimeoutError` (504: a request that did not
 finish in time), `BucketQuotaError` (429: the storage throttled it), `BucketAuthenticationError` and `BucketNotFoundError` (500: refused

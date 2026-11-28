@@ -531,3 +531,22 @@ describe('time limits (dsr.10.3)', () => {
     assert.equal(await textOf(kept.body), 'abc');
   });
 });
+
+describe('multipart', () => {
+  test('[bucket-t302] a driver without multipart uploads says so and the base refuses every call', async () => {
+    const bucket = FakeBucket.create('no-parts').configure({ name: 'no-parts' }).attach();
+    bucket.hasParts = false;
+    await bucket.connect();
+    assert.equal(bucket.hasMultipart, false);
+    testMatch.like(bucket.partLimits, { minPartBytes: 5_242_880, maxParts: 10_000 });
+    const upload = { key: 'a.bin', uploadId: 'u-1' };
+    for (const call of [
+      () => bucket.startMultipart('a.bin'),
+      () => bucket.putPart(upload, 1, new Uint8Array([1])),
+      () => bucket.completeMultipart(upload, [{ partNumber: 1, etag: 'e', sizeBytes: 1 }]),
+      () => bucket.abortMultipart(upload),
+    ]) {
+      testMatch.like(await testTool.rejectionOf(call()), { code: 'leyyo.bucket.no-multipart' });
+    }
+  });
+});

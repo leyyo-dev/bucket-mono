@@ -18,6 +18,8 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
+  type BucketMultipartStart,
+  type BucketPart,
   type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
@@ -86,7 +88,16 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   RequestTimeout: BucketTimeoutError,
   TimeoutError: BucketTimeoutError,
   XMinioServerNotInitialized: BucketUnavailableError,
+  // A multipart upload that was completed or aborted (2026-11-28).
+  NoSuchUpload: BucketObjectNotFoundError,
 };
+
+/** Errors of a completion whose parts do not fit: a part not written, out of order, too small. */
+const PART_NAMES: ReadonlySet<string> = new Set([
+  'InvalidPart',
+  'InvalidPartOrder',
+  'EntityTooSmall',
+]);
 
 /** HTTP statuses of an S3 answer whose error has no known name. */
 const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
@@ -113,7 +124,9 @@ const DELETE_BATCH = 1000;
  * Every vendor driver extends it (`BucketAws`, `BucketMinio`, `BucketR2`, ...) and sets what its
  * storage needs: `preset`, `hasConditionalPut`, `isEndpointRequired`.
  *
- * A stream is uploaded in parts (`Upload` of `@aws-sdk/lib-storage`); bytes in one request. The
+ * A stream is uploaded in parts (`Upload` of `@aws-sdk/lib-storage`); bytes in one request. Its
+ * multipart uploads are S3's own (`CreateMultipartUpload`, `UploadPart`,
+ * `CompleteMultipartUpload`, `AbortMultipartUpload`) with S3's limits (`partLimits`). The
  * SDK is loaded when the bucket opens (`await import(...)`), so importing the driver loads none;
  * applications take it from `@leyyo/bucket-s3/sdk`.
  * `copy` with `canOverwrite: false` checks the target first, so two copies at the same moment may
@@ -444,6 +457,118 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       expiresIn: request.expiresInSeconds,
       ...(request.method === 'put' ? { signableHeaders: new Set(signed) } : {}),
     });
+  }
+
+  /**
+   *
+   */
+  override get hasMultipart(): boolean {
+    return true;
+  }
+
+  protected override async startParts(
+    native: S3Client,
+    key: string,
+    start: BucketMultipartStart,
+  ): Promise<string> {
+    const { CreateMultipartUploadCommand } = await s3Sdk.client();
+    const answer = await this._bounded((o) =>
+      native.send(
+        new CreateMultipartUploadCommand({
+          Bucket: this.bucketName,
+          Key: key,
+          ContentType: start.contentType,
+          ...(start.contentDisposition === undefined
+            ? {}
+            : { ContentDisposition: start.contentDisposition }),
+          ...(start.cacheControl === undefined ? {} : { CacheControl: start.cacheControl }),
+          Metadata: { ...start.metadata },
+        }),
+        o,
+      ),
+    );
+    if (answer.UploadId === undefined || answer.UploadId === '') {
+      throw new BucketReportedError(BucketStorageError, 'The storage gave no upload id');
+    }
+    return answer.UploadId;
+  }
+
+  protected override async writePart(
+    native: S3Client,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    bytes: Uint8Array,
+  ): Promise<string> {
+    const { UploadPartCommand } = await s3Sdk.client();
+    const answer = await this._bounded((o) =>
+      native.send(
+        new UploadPartCommand({
+          Bucket: this.bucketName,
+          Key: key,
+          UploadId: uploadId,
+          PartNumber: partNumber,
+          Body: bytes,
+          ContentLength: bytes.byteLength,
+        }),
+        o,
+      ),
+    );
+    return this.etagOf(answer.ETag);
+  }
+
+  protected override async completeParts(
+    native: S3Client,
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+  ): Promise<string> {
+    const { CompleteMultipartUploadCommand } = await s3Sdk.client();
+    try {
+      const answer = await this._bounded((o) =>
+        native.send(
+          new CompleteMultipartUploadCommand({
+            Bucket: this.bucketName,
+            Key: key,
+            UploadId: uploadId,
+            // The entity tags as S3 gave them, in quotes.
+            MultipartUpload: {
+              Parts: parts.map((p) => ({ PartNumber: p.partNumber, ETag: `"${p.etag}"` })),
+            },
+          }),
+          o,
+        ),
+      );
+      return this.etagOf(answer.ETag);
+    } catch (e) {
+      const name = this.fieldOf(e, 'name');
+      throw typeof name === 'string' && PART_NAMES.has(name) ? this.partFailure(key) : e;
+    }
+  }
+
+  protected override async abortParts(
+    native: S3Client,
+    key: string,
+    uploadId: string,
+  ): Promise<void> {
+    const { AbortMultipartUploadCommand } = await s3Sdk.client();
+    try {
+      await this._bounded((o) =>
+        native.send(
+          new AbortMultipartUploadCommand({
+            Bucket: this.bucketName,
+            Key: key,
+            UploadId: uploadId,
+          }),
+          o,
+        ),
+      );
+    } catch (e) {
+      // An upload that is gone (completed, aborted, removed by a lifecycle rule) is not an error.
+      if (this.errorClassOf(e) !== BucketObjectNotFoundError) {
+        throw e;
+      }
+    }
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {

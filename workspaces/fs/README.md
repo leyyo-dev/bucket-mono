@@ -200,6 +200,13 @@ wrong. The signature covers the full key (the `prefix` of the connection include
 `link.baseUrl` is an absolute URL; the start refuses another. Without it, `hasLinks` is `false`
 and `signUrl` is refused.
 
+Multipart uploads are emulated, with S3's limits (`partLimits`), so code written for a storage
+with parts runs here too: an upload is `<root>/.leyyo-tmp/mp-<id>.json` (its key and headers,
+written again by every part), a part `mp-<id>-<number>-<md5>` next to it, and the completion
+writes the parts in order as one object, like a `put` of a stream, then deletes them. The SFTP
+driver does the same. An upload left alone longer than `sweep.maxAgeMs` is swept with the other
+temporary files.
+
 A `put` link signed with `contentLengthBytes` carries the size in its signature; `checkLink`
 refuses it unless its third argument, the request's `Content-Length`, is that size (a chunked
 request without one is refused too) and gives the size back as `contentLengthBytes`. Node's HTTP

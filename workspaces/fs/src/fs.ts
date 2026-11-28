@@ -6,6 +6,7 @@ import {
   BucketAuthenticationError,
   BucketBase,
   BucketConflictError,
+  BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
   bucketPager,
@@ -21,6 +22,8 @@ import {
   type BucketListRequest,
   type BucketListResult,
   type BucketMetadata,
+  type BucketMultipartStart,
+  type BucketPart,
   type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
@@ -175,6 +178,10 @@ const OLD_DATA_FILE = /^[0-9a-f]{40}$/;
 const FOLDER_TO_ESCAPE = /\.json~*$/;
 const ESCAPED_FOLDER = /\.json~+$/;
 const DEFAULT_REQUEST_MS = 5000;
+/** The files of a multipart upload in `.leyyo-tmp` start with it. */
+const PARTS = 'mp-';
+/** An upload id of the driver: a UUID. */
+const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_SWEEP_AGE_MS = 86_400_000;
 const DEFAULT_SWEEP_INTERVAL_MS = 3_600_000;
@@ -204,6 +211,12 @@ const log = logger.named('leyyo.bucket.BucketFs');
  * (at connect, then hourly) settles the intents and deletes the files of `.leyyo-tmp` that are
  * older than `sweep.maxAgeMs` (24 hours). Links need `link` in the options and a route of the
  * application that checks them with `checkLink`.
+ *
+ * Multipart uploads are emulated with the limits of S3 (`partLimits`): the upload is
+ * `<root>/.leyyo-tmp/mp-<id>.json` (its key and headers, written again by every part), a part is
+ * `mp-<id>-<number>-<md5>` there, and the completion writes the parts in order as one object,
+ * like a `put` of a stream, then deletes them. An upload left alone longer than `sweep.maxAgeMs`
+ * is swept with the other temporary files.
  */
 export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends BucketBase<
   BucketFsNative,
@@ -789,6 +802,94 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     return Promise.resolve(url.toString());
   }
 
+  /**
+   *
+   */
+  override get hasMultipart(): boolean {
+    return true;
+  }
+
+  protected override async startParts(
+    native: BucketFsNative,
+    key: string,
+    start: BucketMultipartStart,
+  ): Promise<string> {
+    const uploadId = randomUUID();
+    await native.files.mkdir(native.temporary, true);
+    await native.files.writeFile(
+      this._partsPathOf(native, uploadId),
+      JSON.stringify({ key, start }),
+    );
+    return uploadId;
+  }
+
+  protected override async writePart(
+    native: BucketFsNative,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    bytes: Uint8Array,
+  ): Promise<string> {
+    const { files } = native;
+    const upload = await this._partsOf(native, key, uploadId);
+    const etag = createHash('md5').update(bytes).digest('hex');
+    const temporary = files.join(native.temporary, randomUUID());
+    try {
+      const output = await this._ready(files.createWriteStream(temporary));
+      await pipeline(Readable.from([bytes]), output);
+      await files.rename(temporary, this._partPathOf(native, uploadId, partNumber, etag), true);
+    } finally {
+      await files.unlink(temporary).catch(() => undefined);
+    }
+    // Written again, so the sweep never takes an upload that still gets parts.
+    await files.writeFile(this._partsPathOf(native, uploadId), JSON.stringify(upload));
+    return etag;
+  }
+
+  protected override async completeParts(
+    native: BucketFsNative,
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+  ): Promise<string> {
+    const { files } = native;
+    const { start } = await this._partsOf(native, key, uploadId);
+    const paths = parts.map((p) => this._partPathOf(native, uploadId, p.partNumber, p.etag));
+    for (const [index, path] of paths.entries()) {
+      const found = await files.stat(path);
+      if (found?.isFile !== true || found.size !== parts[index]?.sizeBytes) {
+        throw this.partFailure(key);
+      }
+    }
+    const open = (path: string): Promise<Readable> => this._ready(files.createReadStream(path));
+    const body = ReadableStream.from(
+      (async function* concat(): AsyncGenerator<Uint8Array> {
+        for (const path of paths) {
+          for await (const chunk of await open(path)) {
+            yield chunk as Uint8Array;
+          }
+        }
+      })(),
+    );
+    const etag = await this.writeObject(native, key, { ...start, body, canOverwrite: true });
+    await this._dropParts(native, uploadId);
+    return etag;
+  }
+
+  protected override async abortParts(
+    native: BucketFsNative,
+    key: string,
+    uploadId: string,
+  ): Promise<void> {
+    if (!UPLOAD_ID.test(uploadId)) {
+      return;
+    }
+    const raw = await native.files.readFile(this._partsPathOf(native, uploadId));
+    if (raw !== undefined && (JSON.parse(raw) as { key?: unknown }).key === key) {
+      await this._dropParts(native, uploadId);
+    }
+  }
+
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
     return (this._files ?? bucketFsLocalFiles).errorClassOf(e);
   }
@@ -855,6 +956,61 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * The upload of an id, when it writes the key.
+   * @throws {BucketReportedError} of `BucketInputError` for an id that is no UUID,
+   * of `BucketObjectNotFoundError` when the upload is gone or writes another key.
+   */
+  private async _partsOf(
+    native: BucketFsNative,
+    key: string,
+    uploadId: string,
+  ): Promise<{ key: string; start: BucketMultipartStart }> {
+    if (!UPLOAD_ID.test(uploadId)) {
+      throw new BucketReportedError(BucketInputError, 'The upload id is not one of this driver');
+    }
+    const raw = await native.files.readFile(this._partsPathOf(native, uploadId));
+    const upload =
+      raw === undefined
+        ? undefined
+        : (JSON.parse(raw) as { key: string; start: BucketMultipartStart });
+    if (upload?.key !== key) {
+      throw new BucketReportedError(BucketObjectNotFoundError);
+    }
+    return upload;
+  }
+
+  /** Deletes the record and every part of an upload. */
+  private async _dropParts(native: BucketFsNative, uploadId: string): Promise<void> {
+    const { files } = native;
+    const own = `${PARTS}${uploadId}-`;
+    for (const entry of (await files.readdir(native.temporary)) ?? []) {
+      if (entry.isFile && entry.name.startsWith(own)) {
+        await files.unlink(files.join(native.temporary, entry.name));
+      }
+    }
+    await files.unlink(this._partsPathOf(native, uploadId));
+  }
+
+  /** The record of an upload: `<root>/.leyyo-tmp/mp-<id>.json`. */
+  private _partsPathOf(native: BucketFsNative, uploadId: string): string {
+    return native.files.join(native.temporary, `${PARTS}${uploadId}${META_SUFFIX}`);
+  }
+
+  /** A part of an upload: `<root>/.leyyo-tmp/mp-<id>-<number>-<md5>`. */
+  private _partPathOf(
+    native: BucketFsNative,
+    uploadId: string,
+    partNumber: number,
+    etag: string,
+  ): string {
+    const safe = /^[0-9a-f]{32}$/.test(etag) ? etag : 'x';
+    return native.files.join(
+      native.temporary,
+      `${PARTS}${uploadId}-${String(partNumber).padStart(5, '0')}-${safe}`,
+    );
   }
 
   /**
