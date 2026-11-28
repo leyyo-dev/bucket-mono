@@ -7,6 +7,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
+  BucketInputError,
   BucketObjectNotFoundError,
   BucketQuotaError,
   BucketRangeError,
@@ -217,6 +218,80 @@ describe.skipIf(apiEndpoint === undefined)('suite', () => {
         })
         .attach(),
     ...(process.env['GOOGLE_APPLICATION_CREDENTIALS'] === undefined ? {} : { fetchLink: fetch }),
+  });
+});
+
+describe.skipIf(apiEndpoint === undefined)('multipart by compose', () => {
+  const opened: BucketGcs[] = [];
+  afterAll(async () => {
+    await Promise.all(opened.map((b) => b.close()));
+  });
+
+  const attach = (name: string): BucketGcs =>
+    BucketGcs.create(name)
+      .configure({
+        name: env['name'] ?? 'leyyo-test',
+        prefix: `compose-${String(Date.now())}`,
+        shouldCreate: true,
+        projectId: env['projectId'] ?? 'leyyo-test',
+        apiEndpoint,
+      })
+      .attach();
+  const open = async (name: string): Promise<BucketGcs> => {
+    const bucket = attach(name);
+    opened.push(bucket);
+    await bucket.connect();
+    return bucket;
+  };
+
+  test('[bucket-t303] more than 32 parts are composed in chained steps, in the order of their numbers', async () => {
+    const bucket = await open('compose-chain');
+    const upload = await bucket.startMultipart('chain.txt', { contentType: 'text/plain' });
+    const count = 70;
+    const numbers = Array.from({ length: count }, (_, index) => index + 1).reverse();
+    const parts = [];
+    for (const number of numbers) {
+      parts.push(
+        await bucket.putPart(upload, number, new TextEncoder().encode(`${String(number)},`)),
+      );
+    }
+    parts.sort((a, b) => a.partNumber - b.partNumber);
+    await bucket.completeMultipart(upload, parts);
+    const read = new TextDecoder().decode(await bucket.read('chain.txt'));
+    assert.equal(
+      read,
+      Array.from({ length: count }, (_, index) => `${String(index + 1)},`).join(''),
+    );
+    testMatch.like(await bucket.stat('chain.txt'), { contentType: 'text/plain' });
+    // Only the object is left: the parts and the steps are deleted.
+    const listed = await bucket.list({ limit: 100 });
+    assert.deepEqual(
+      listed.items.map((i) => i.key),
+      ['chain.txt'],
+    );
+    const [rest] = await bucket.native
+      .bucket(env['name'] ?? 'leyyo-test')
+      .getFiles({ prefix: `${String(bucket.prefix)}/.leyyo-parts/` });
+    assert.equal(rest.length, 0);
+    await bucket.delete('chain.txt');
+  }, 60_000);
+
+  test('[bucket-t304] the part objects of an open upload are never listed; an id of something else is BucketInputError', async () => {
+    const bucket = await open('compose-hidden');
+    const upload = await bucket.startMultipart('hidden.txt');
+    await bucket.putPart(upload, 1, new TextEncoder().encode('x'));
+    const listed = await bucket.list({ limit: 100, delimiter: '/' });
+    assert.deepEqual(listed.items, []);
+    assert.deepEqual(listed.prefixes, []);
+    await assert.rejects(
+      bucket.putPart({ ...upload, uploadId: '../other' }, 1, new TextEncoder().encode('x')),
+      BucketInputError,
+    );
+    await bucket.abortMultipart(upload);
+    await assert.rejects(
+      bucket.putPart(upload, 1, new TextEncoder().encode('x')),
+      BucketObjectNotFoundError,
+    );
   });
 });
 

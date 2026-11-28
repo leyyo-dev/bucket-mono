@@ -358,3 +358,46 @@ await bucket.put('upload.bin', request.body!); // the web stream of a fetch Requ
 every runtime and `fetch` share, while the Node.js stream stays one call away.
 
 **bucket-u291** bucket-t289, bucket-t290
+
+## An object written in parts from any pod (2026-11-28)
+
+**Situation.** A resumable upload of a 2 GB video reaches the service chunk by chunk, each chunk
+on whichever pod the load balancer picks. The service wants to hand each chunk to the storage as it
+arrives, instead of keeping every chunk until the last one and writing the file again, and the
+object must appear only when every part is there.
+
+**In NestJS.** The AWS SDK's `CreateMultipartUpload`, `UploadPart` and
+`CompleteMultipartUpload` are called by hand; `Upload` of `@aws-sdk/lib-storage` splits one stream
+in one process and cannot go on from another pod. Azure's blocks (`stageBlock`,
+`commitBlockList`) are another API, a folder has none, and the part limits and errors of each
+storage are learned when a call fails.
+
+**What Leyyo offers.** `startMultipart(key, options)` gives `{ key, uploadId }`, plain text a
+caller keeps in its store; `putPart(upload, partNumber, bytes)` gives `{ partNumber, etag,
+sizeBytes }`; `completeMultipart(upload, parts)` puts the parts together in the order of their
+numbers and `abortMultipart(upload)` gives the upload up. S3 and every S3 vendor use S3's own
+multipart upload, Azure the blocks of the blob, the file system and SFTP drivers emulate it in
+`.leyyo-tmp`, and the memory bucket keeps the parts in memory. `hasMultipart` and `partLimits`
+(S3's 5 MiB, 5 GiB and 10000 by default) say what the driver takes.
+
+```ts
+const upload = await bucket.startMultipart('videos/a.mp4', { contentType: 'video/mp4' });
+const parts = [await bucket.putPart(upload, 1, first), await bucket.putPart(upload, 2, last)];
+await bucket.completeMultipart(upload, parts);
+```
+
+**What it brings.**
+
+- Parts written from any process, on S3, its vendors, Azure, a folder and SFTP, through one API.
+- A wrong part number, an empty part, an empty upload id, parts out of order or too small, and a
+  part the storage does not have are refused with `BucketInputError` naming the field, before or
+  instead of the storage's own error; an upload that is gone is `BucketObjectNotFoundError`.
+- A driver without parts (GCS and GridFS for now) says so with `hasMultipart: false`, and every
+  call there is the developer error `leyyo.bucket.no-multipart`, so a caller falls back to `put`
+  with a stream.
+
+**Why it is shaped this way.** Azure has no upload of its own: the upload id carries a nonce and
+the headers the block list is committed with, so it is longer than S3's, and `abortMultipart` does
+nothing there (Azure drops uncommitted blocks after 7 days).
+
+**bucket-u305** bucket-t299, bucket-t300, bucket-t301, bucket-t302

@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { File, FileMetadata, Storage, StorageOptions } from '@google-cloud/storage';
@@ -6,6 +7,7 @@ import {
   BucketAuthenticationError,
   BucketBase,
   BucketConflictError,
+  BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
   BucketQuotaError,
@@ -19,6 +21,9 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
+  type BucketMultipartStart,
+  type BucketPart,
+  type BucketPartLimits,
   type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
@@ -78,6 +83,32 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
 /** Only an object that does not exist yet: generation 0. */
 const CREATE_ONLY = { preconditionOpts: { ifGenerationMatch: 0 } } as const;
 const DELETE_BATCH = 100;
+/** The most source objects of one compose request. */
+const COMPOSE_SOURCES = 32;
+/**
+ * The limits of the parts: compose takes parts of any size (an object is at most 5 TiB) and sets
+ * no limit on the components of an object; S3's 10000 parts keep the chained composes of one
+ * completion at 323.
+ */
+const PART_LIMITS: BucketPartLimits = Object.freeze({
+  minPartBytes: 1,
+  maxPartBytes: 5 * 1024 * 1024 * 1024 * 1024,
+  maxParts: 10_000,
+});
+/** The folder of the part objects, under the prefix of the connection. */
+const PARTS = '.leyyo-parts';
+/** The object of an upload in its folder: its key and headers. */
+const UPLOAD_FILE = 'upload.json';
+/** An upload id made by `startParts`. */
+const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The entity tag of a part: its MD5 in hex. */
+const MD5_HEX = /^[0-9a-f]{32}$/;
+
+/** What the object of an upload holds. */
+interface GcsUpload {
+  readonly key: string;
+  readonly start: BucketMultipartStart;
+}
 
 /**
  * A bucket of Google Cloud Storage through `@google-cloud/storage`:
@@ -86,6 +117,14 @@ const DELETE_BATCH = 100;
  * `canOverwrite: false` is atomic (`ifGenerationMatch: 0`), for `put` and `copy`. Links are V4
  * signed URLs; they need credentials with a private key (a service account), not those of the
  * metadata server alone.
+ *
+ * Multipart uploads compose part objects, so parts are taken in any order like S3's: an upload is
+ * the folder `.leyyo-parts/<id>/` under the prefix of the connection (hidden from `list`), with
+ * `upload.json` (its key and headers) and a part object `<number>-<md5>` per part; the completion
+ * composes the parts in the order of their numbers, 32 at a time and chained for more, into the
+ * object, then deletes the folder; an abort deletes it. An upload never completed or aborted keeps
+ * its parts: a lifecycle rule of the bucket (`matchesPrefix: ['.leyyo-parts/']`, an age of some
+ * days) removes them.
  */
 export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   private readonly _library: BucketGcsNative;
@@ -237,12 +276,21 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     });
     const prefixes = (answer as { prefixes?: string[] } | undefined)?.prefixes ?? [];
     const token = (next as { pageToken?: string } | null | undefined)?.pageToken;
+    const parts = `${this._partsRoot()}/`;
     return {
-      items: files.map((f) => {
-        const info = this._infoOf(f.name, f.metadata);
-        return { key: info.key, size: info.size, etag: info.etag, lastModified: info.lastModified };
-      }),
-      prefixes: [...prefixes].sort(),
+      // The part objects of multipart uploads are never listed.
+      items: files
+        .filter((f) => !f.name.startsWith(parts))
+        .map((f) => {
+          const info = this._infoOf(f.name, f.metadata);
+          return {
+            key: info.key,
+            size: info.size,
+            etag: info.etag,
+            lastModified: info.lastModified,
+          };
+        }),
+      prefixes: prefixes.filter((p) => p !== parts).sort(),
       ...(token === undefined ? {} : { cursor: token }),
     };
   }
@@ -299,6 +347,98 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     return url;
   }
 
+  /**
+   *
+   */
+  override get hasMultipart(): boolean {
+    return true;
+  }
+
+  /**
+   *
+   */
+  override get partLimits(): BucketPartLimits {
+    return PART_LIMITS;
+  }
+
+  protected override async startParts(
+    native: Storage,
+    key: string,
+    start: BucketMultipartStart,
+  ): Promise<string> {
+    const uploadId = randomUUID();
+    const upload: GcsUpload = { key, start };
+    await this._fileOf(native, this._partKeyOf(uploadId, UPLOAD_FILE)).save(
+      JSON.stringify(upload),
+      { contentType: 'application/json', resumable: false },
+    );
+    return uploadId;
+  }
+
+  protected override async writePart(
+    native: Storage,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    bytes: Uint8Array,
+  ): Promise<string> {
+    await this._uploadOf(native, key, uploadId);
+    const etag = createHash('md5').update(bytes).digest('hex');
+    await this._fileOf(native, this._partKeyOf(uploadId, this._partNameOf(partNumber, etag))).save(
+      Buffer.from(bytes),
+      { contentType: 'application/octet-stream', resumable: false },
+    );
+    return etag;
+  }
+
+  protected override async completeParts(
+    native: Storage,
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+  ): Promise<string> {
+    const { start } = await this._uploadOf(native, key, uploadId);
+    if (parts.some((p) => !MD5_HEX.test(p.etag))) {
+      throw this.partFailure(key);
+    }
+    const sizes = new Map(
+      (await this._partFilesOf(native, uploadId)).map((f) => [f.name, Number(f.metadata.size)]),
+    );
+    const names = parts.map((p) =>
+      this._partKeyOf(uploadId, this._partNameOf(p.partNumber, p.etag)),
+    );
+    if (names.some((n, index) => sizes.get(n) !== parts[index]?.sizeBytes)) {
+      throw this.partFailure(key);
+    }
+    const etag = await this._compose(native, key, uploadId, names, start);
+    try {
+      await this._dropParts(native, uploadId);
+    } catch (e) {
+      // The object is written; the parts left behind go with the lifecycle rule of the bucket.
+      log.warn('The parts of a completed upload were not deleted', {
+        bucket: this.name,
+        uploadId,
+        error: e,
+      });
+    }
+    return etag;
+  }
+
+  protected override async abortParts(
+    native: Storage,
+    key: string,
+    uploadId: string,
+  ): Promise<void> {
+    if (!UPLOAD_ID.test(uploadId)) {
+      return;
+    }
+    const upload = await this._findUploadOf(native, uploadId);
+    // Parts left by a completion whose clean-up failed have no upload object; they go too.
+    if (upload === undefined || upload.key === key) {
+      await this._dropParts(native, uploadId);
+    }
+  }
+
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
     // GCS gives the HTTP status in `code`, a socket its error code.
     const code = this.fieldOf(e, 'code');
@@ -327,6 +467,121 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
         return typeof reason === 'string' && RATE_LIMITS.has(reason);
       })
     );
+  }
+
+  /** The folder of the part objects of every upload: under the prefix of the connection. */
+  private _partsRoot(): string {
+    return this.prefix === undefined ? PARTS : `${this.prefix}/${PARTS}`;
+  }
+
+  /** The full key of an object in the folder of an upload. */
+  private _partKeyOf(uploadId: string, name: string): string {
+    return `${this._partsRoot()}/${uploadId}/${name}`;
+  }
+
+  /** The name of a part object: its number, padded so the folder lists in order, and its MD5. */
+  private _partNameOf(partNumber: number, etag: string): string {
+    return `${String(partNumber).padStart(5, '0')}-${etag}`;
+  }
+
+  /**
+   * The upload of an id, for the full key it writes.
+   * @throws {BucketReportedError} of `BucketInputError` for an id of something else, of
+   * `BucketObjectNotFoundError` when the upload is gone (completed or aborted) or writes another key.
+   */
+  private async _uploadOf(native: Storage, key: string, uploadId: string): Promise<GcsUpload> {
+    if (!UPLOAD_ID.test(uploadId)) {
+      throw new BucketReportedError(BucketInputError, 'The upload id is not one of this driver');
+    }
+    const upload = await this._findUploadOf(native, uploadId);
+    if (upload?.key !== key) {
+      throw new BucketReportedError(BucketObjectNotFoundError, 'The upload is gone');
+    }
+    return upload;
+  }
+
+  /** The upload of an id; `undefined` when its object is gone. */
+  private async _findUploadOf(native: Storage, uploadId: string): Promise<GcsUpload | undefined> {
+    try {
+      const [raw] = await this._fileOf(native, this._partKeyOf(uploadId, UPLOAD_FILE)).download();
+      return JSON.parse(raw.toString('utf8')) as GcsUpload;
+    } catch (e) {
+      if (this.fieldOf(e, 'code') === 404) {
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
+  /** The objects in the folder of an upload: its parts, the upload and the composed steps. */
+  private async _partFilesOf(native: Storage, uploadId: string): Promise<File[]> {
+    const [files] = await native
+      .bucket(this.bucketName)
+      .getFiles({ prefix: this._partKeyOf(uploadId, '') });
+    return files;
+  }
+
+  /** Deletes the folder of an upload. */
+  private async _dropParts(native: Storage, uploadId: string): Promise<void> {
+    const files = await this._partFilesOf(native, uploadId);
+    // The upload object first: a part written meanwhile finds the upload gone.
+    const upload = this._partKeyOf(uploadId, UPLOAD_FILE);
+    if (files.some((f) => f.name === upload)) {
+      await this.deleteObjects(native, [upload]);
+    }
+    await this.deleteObjects(
+      native,
+      files.map((f) => f.name).filter((n) => n !== upload),
+    );
+  }
+
+  /**
+   * Composes part objects into the object of the key, in their order: 32 at a time, each step
+   * into an object of the upload's folder that the next step starts with, the last one into the
+   * key with the headers of the upload. Gives the entity tag of the object.
+   */
+  private async _compose(
+    native: Storage,
+    key: string,
+    uploadId: string,
+    names: readonly string[],
+    start: BucketMultipartStart,
+  ): Promise<string> {
+    let sources = names.slice(0, COMPOSE_SOURCES);
+    let rest = names.slice(COMPOSE_SOURCES);
+    for (let step = 1; rest.length > 0; step++) {
+      const target = this._partKeyOf(uploadId, `step-${String(step)}`);
+      await this._composeInto(native, target, sources, { contentType: 'application/octet-stream' });
+      sources = [target, ...rest.slice(0, COMPOSE_SOURCES - 1)];
+      rest = rest.slice(COMPOSE_SOURCES - 1);
+    }
+    const metadata = await this._composeInto(native, key, sources, {
+      contentType: start.contentType,
+      ...(start.contentDisposition === undefined
+        ? {}
+        : { contentDisposition: start.contentDisposition }),
+      ...(start.cacheControl === undefined ? {} : { cacheControl: start.cacheControl }),
+      metadata: { ...start.metadata },
+    });
+    return metadata.etag ?? '';
+  }
+
+  /**
+   * One compose request: the sources into the target with its headers. The library's `combine`
+   * sends only the media type of the target, so the request is made here.
+   */
+  private async _composeInto(
+    native: Storage,
+    target: string,
+    sources: readonly string[],
+    destination: FileMetadata,
+  ): Promise<FileMetadata> {
+    const [answer] = await this._fileOf(native, target).request({
+      method: 'POST',
+      uri: '/compose',
+      json: { destination, sourceObjects: sources.map((name) => ({ name })) },
+    });
+    return answer as FileMetadata;
   }
 
   /** The options of the client: `.native(...)`, the options over it. */

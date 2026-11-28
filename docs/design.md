@@ -130,12 +130,28 @@ only when the parts are put together.
   | Azure              | blocks of the blob (`Put Block`, `Put Block List`), 1 byte to 4000 MiB, 50000; the id carries the headers |
   | File system, SFTP  | emulated: parts in `.leyyo-tmp`, written as one object at the completion; S3's limits                     |
   | Memory             | parts in memory; S3's limits                                                                              |
-  | GCS, GridFS        | none yet (`hasMultipart` is `false`)                                                                      |
+  | GCS                | part objects composed at the completion (`compose`, 32 at a time, chained); 1 byte to 5 TiB, 10000        |
+  | GridFS             | none yet (`hasMultipart` is `false`)                                                                      |
 - Azure has no upload of its own: the upload id is a random nonce with the media type, headers and
   metadata the block list is committed with (a few KB at most), and a block id is the nonce, the
   part number and the part's MD5 (all block ids of a blob have one length). Uncommitted blocks
   cannot be removed alone: `abortMultipart` does nothing and Azure drops them after 7 days, so a
   part after an abort or a completion is not refused there (bucket-t300 is a gap of its suite).
+- GCS (2026-11-28, the user's choice of composing over resumable sessions): a resumable session
+  takes its bytes only in order and in multiples of 256 KiB, which breaks "parts in any order", so
+  each part is an object of its own, composed at the completion. An upload is the folder
+  `.leyyo-parts/<uuid>/` under the prefix of the connection: `upload.json` (the key and the
+  headers; its absence is an upload that is gone) and a part object `<number>-<md5>` per part, the
+  MD5 in hex being the entity tag. The completion lists the folder (a part missing or of another
+  size is `unknown-part`), composes the parts in the order of their numbers, 32 at a time, each step
+  into a `step-<n>` object the next one starts with, the last into the key with the headers (the
+  compose request is sent by the driver: the library's `combine` sends only the media type), then
+  deletes the folder, `upload.json` first. An abort deletes the folder. The folder is never listed
+  (`list` filters it). Compose has no smallest part and sets no limit on the components of an
+  object (an object is at most 5 TiB); 10000 parts keep a completion at 323 compose calls. An
+  upload never completed nor aborted keeps its parts: a lifecycle rule of the bucket
+  (`matchesPrefix: ['.leyyo-parts/']`, an age of some days) removes them. fake-gcs-server
+  (ly-fake-gcs) composes, with the headers of the destination, so the suite runs on it.
 - R2 takes parts of one size but the last; a caller that writes parts of different sizes sees
   R2 refuse the completion.
 
