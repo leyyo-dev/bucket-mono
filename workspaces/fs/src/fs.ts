@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable, Transform, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DeveloperError, logger, type HookSet } from '@leyyo/core';
+import { backgroundWork, DeveloperError, logger, type HookSet, type StopWork } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketBase,
@@ -211,7 +211,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
 > {
   private _files: BucketFsFiles | undefined;
   private _hasIntentFolder = false;
-  private _sweepTimer: NodeJS.Timeout | undefined;
+  private _stopSweeps: StopWork | undefined;
   private _sweeping: Promise<unknown> | undefined;
   private _isClosing = false;
   private _layoutPass: FsLayoutPass | undefined;
@@ -253,10 +253,9 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     this._sweepInBackground();
     const intervalMs = this._sweepOf().intervalMs;
     if (intervalMs > 0) {
-      this._sweepTimer = setInterval(() => {
+      this._stopSweeps = backgroundWork.every('leyyo.bucket.BucketFs.sweep', intervalMs, () => {
         this._sweepInBackground();
-      }, intervalMs);
-      this._sweepTimer.unref();
+      });
     }
   }
 
@@ -266,8 +265,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
    * (a copy on a hung mount is not limited) is given up with a warning.
    */
   override async close(): Promise<void> {
-    clearInterval(this._sweepTimer);
-    this._sweepTimer = undefined;
+    this._stopSweeps?.();
+    this._stopSweeps = undefined;
     this._isClosing = true;
     const sweeping = this._sweeping;
     if (sweeping !== undefined) {
@@ -1098,12 +1097,15 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
   }
 
-  /** Starts a sweep unless one runs; its failure is logged, never thrown. */
+  /**
+   * Starts a sweep unless one runs; its failure is logged, never thrown. The sweep is deferred work
+   * of `backgroundWork`, so the stop of the application waits for one still removing files.
+   */
   private _sweepInBackground(): void {
     if (!this.isConnected || this._sweeping !== undefined) {
       return;
     }
-    this._sweeping = this._sweep(this.native)
+    const sweeping = this._sweep(this.native)
       .catch((e: unknown) => {
         log.warn('the sweep of a file system bucket failed; the next one tries again', e, {
           bucket: this.name,
@@ -1112,6 +1114,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       .finally(() => {
         this._sweeping = undefined;
       });
+    this._sweeping = sweeping;
+    backgroundWork.defer(sweeping);
   }
 
   /** The work of `sweep`. */

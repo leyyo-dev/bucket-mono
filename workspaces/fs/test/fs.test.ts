@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { backgroundWork, config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { testKit } from '@leyyo/test';
 import { vitestKit } from '@leyyo/test/vitest';
@@ -540,6 +540,7 @@ async function age(path: string): Promise<void> {
 
 describe('sweep', () => {
   afterEach(() => {
+    backgroundWork.$testReset();
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
@@ -688,6 +689,49 @@ describe('sweep', () => {
     await bucket.close();
     assert.ok(Date.now() - startedAt < 1000);
     assert.equal(bucket.isConnected, false);
+  });
+
+  test('[bucket-t298] a running sweep is deferred work of backgroundWork, so the stop waits for it', async () => {
+    const own = vitestKit.tempFolder({}).path;
+    const hash = createHash('sha1').update('a.txt').digest('hex');
+    await mkdir(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6)), { recursive: true });
+    await writeFile(join(own, 'files', hash.slice(0, 3), hash.slice(3, 6), hash), 'old');
+    await mkdir(join(own, '.leyyo-meta', 'files'), { recursive: true });
+    await writeFile(
+      join(own, '.leyyo-meta', 'files', 'a.txt.json'),
+      JSON.stringify({
+        key: 'a.txt',
+        hash,
+        size: 3,
+        lastModified: new Date().toISOString(),
+        etag: 'e',
+        contentType: 'text/plain',
+        metadata: {},
+      }),
+    );
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let copies = 0;
+    // The copy of the move of the old layout waits until the test releases it.
+    const holding = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      copyFile: async (from: string, to: string) => {
+        copies++;
+        await held;
+        await bucketFsLocalFiles.copyFile(from, to);
+      },
+    });
+    const bucket = FilesFs.over('sweep-pending', holding)
+      .configure({ name: 'files', root: own, shouldCreate: true, sweep: { intervalMs: 0 } })
+      .attach();
+    await bucket.connect();
+    await testTool.until(() => copies === 1, { timeoutMs: 1000 });
+    assert.equal(backgroundWork.pending, 1);
+    release();
+    await backgroundWork.settle();
+    assert.equal(backgroundWork.pending, 0);
+    await bucket.close();
   });
 });
 
