@@ -93,9 +93,11 @@ ignores the header, the others are not known to keep it) it checks the target fi
 `copy` everywhere. Links are presigned URLs; a `put` link signs the `Content-Type`, so an upload of
 another media type is refused, and with `contentLengthBytes` the `Content-Length` too, so an
 upload of another size is refused (MinIO, Garage and SeaweedFS checked on their containers; AWS
-checks every signed header; Ceph, R2, B2, Wasabi and Spaces are not checked yet). `get` gives the body as a Node `Readable` also where the SDK
-answers with a web `ReadableStream` or a `Blob` (its fetch handler, edge runtimes); a body of
-another kind fails with `BucketStorageError`.
+checks every signed header; Ceph, R2, B2, Wasabi and Spaces are not checked yet). `get` gives the body as a web `ReadableStream`, as every
+driver does (`nodeStream()` for a Node.js `Readable`): the SDK's Node.js stream is converted, and
+the web `ReadableStream` or `Blob` it answers with on its fetch handler (edge runtimes) is taken as
+it is; a body of another kind fails with `BucketStorageError`. A stream given to `put` reaches
+the multipart upload (`Upload`) as a Node.js stream.
 
 A driver of its own (a subclass) overrides three protected getters: `preset` (the client options
 the storage needs), `hasConditionalPut` and `isEndpointRequired`.

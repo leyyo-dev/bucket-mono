@@ -39,18 +39,18 @@ document, widecolumn).
 
 ## Objects
 
-| Call                                         | What it does                                                             |
-| -------------------------------------------- | ------------------------------------------------------------------------ |
-| `put(key, body, options?)`                   | writes text, bytes or a stream; media type, disposition, cache, metadata |
-| `get(key, { range? })`                       | `{ info, body }`, the body a stream; a range reads only those bytes      |
-| `read(key, { maxBytes? })`                   | the whole object as bytes, 64 MiB at most by default                     |
-| `stat(key)`, `exists(key)`                   | what the storage knows of it; whether it exists                          |
-| `list({ prefix, delimiter, limit, cursor })` | a page in key order, groups under the delimiter, a cursor                |
-| `copy(from, to, options?)`                   | inside the bucket, with the media type and metadata                      |
-| `delete(key)`, `deleteMany`                  | a missing object is not an error                                         |
-| `signUrl(key, options?)`                     | a link that reads (`get`) or writes (`put`) one object until it expires  |
-| `ping()`                                     | the health check: the bucket exists                                      |
-| `native`                                     | the library's client, for everything else                                |
+| Call                                         | What it does                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `put(key, body, options?)`                   | writes text, bytes or a stream (web, async iterable, Node.js); media type, disposition, cache, metadata |
+| `get(key, { range? })`                       | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes                   |
+| `read(key, { maxBytes? })`                   | the whole object as bytes, 64 MiB at most by default                                                    |
+| `stat(key)`, `exists(key)`                   | what the storage knows of it; whether it exists                                                         |
+| `list({ prefix, delimiter, limit, cursor })` | a page in key order, groups under the delimiter, a cursor                                               |
+| `copy(from, to, options?)`                   | inside the bucket, with the media type and metadata                                                     |
+| `delete(key)`, `deleteMany`                  | a missing object is not an error                                                                        |
+| `signUrl(key, options?)`                     | a link that reads (`get`) or writes (`put`) one object until it expires                                 |
+| `ping()`                                     | the health check: the bucket exists                                                                     |
+| `native`                                     | the library's client, for everything else                                                               |
 
 - Metadata names are lowercase letters, digits and `_`, starting with a letter; values are
   printable ASCII, 2 KB in all. That is what every storage keeps unchanged (S3 lowercases names,
@@ -250,7 +250,34 @@ opened by the bucket when the bucket opens.
 - `requestTimeoutMs` is `timeoutMS` of every call (the driver's client-side operation timeout,
   5 minutes by default, `0` none), never of a whole upload or download stream, so a large transfer
   is not cut; a stream fails only where MongoDB stalls for that long (`idleRead`, `idleWrite` of
-  the base).
+  the base, on web streams: MongoDB's Node.js streams go through `Readable.toWeb` and
+  `Readable.fromWeb`).
+
+## Bodies as web streams (2026-11-28, bucket-21)
+
+- `BucketObject.body` is a web `ReadableStream<Uint8Array>` on every driver and runtime, and
+  `nodeStream()` gives it as a Node.js `Readable` (`Readable.fromWeb`, made once and kept, so every
+  call gives the same stream). The web stream is the type that `fetch`, `Response` and every runtime
+  share; Node.js code is one call away from its `pipe`. Breaking: `object.body.pipe(res)` becomes
+  `object.nodeStream().pipe(res)`, `object.body.destroy()` becomes `object.body.cancel()`.
+- `BucketBody` of `put` is text, bytes, a web stream, an async iterable of bytes or a Node.js
+  `Readable`. Every stream becomes one web stream that reads one chunk of the source for each read of
+  the driver (`BodyStream`); a text chunk is written as UTF-8, any other chunk that is not bytes
+  fails the `put` with `BucketInputError` (`field: 'body'`) and closes the source. A failed `put`
+  closes the source whatever the driver did with the stream.
+- The protected contract is on web streams too (third-party drivers change): `readObject` returns a
+  `BucketRead` (`{ info, body }`, a web body) and the base adds `nodeStream()`; `BucketWrite.body` is
+  a `Uint8Array` or a web stream; `idleRead` and `idleWrite` take web streams. A library's Node.js
+  stream crosses with `Readable.toWeb` and `Readable.fromWeb`.
+- The guards (`IdleGuard` for `idleRead` and `idleWrite`, `UnreadGuard` for
+  `downloadIdleTimeoutMs`) are pull-based `ReadableStream`s over the source with `highWaterMark: 0`,
+  not a `TransformStream`: a chunk of the source is read only when the reader asks for one, with no
+  buffer in between, so a guard sees whether the reader waits for the storage or the storage's bytes
+  wait for the reader. A `TransformStream` queues on both of its sides and reads ahead, so a full
+  queue would hide a stalled reader and a slow reader would look like a stalled storage. Cancelling
+  or failing a guarded stream cancels its source. The unread timer starts when `get` returns the
+  body.
+- A `get` is measured when its body ends, fails or is cancelled (`onSettle` of the guard).
 
 ## Upload validators and the probe (2026-11-26)
 

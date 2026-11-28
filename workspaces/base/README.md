@@ -50,18 +50,18 @@ class AvatarService {
 }
 ```
 
-| Member                                                 | What it does                                                                                  |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `put(key, body, options?)`                             | writes text, bytes or a stream, with its media type, headers, metadata                        |
-| `get(key, { range? })`                                 | `{ info, body }`, the body a stream; a range reads only those bytes                           |
-| `read(key, { maxBytes? })`, `stat(key)`, `exists(key)` | the whole object (64 MiB at most by default); what the storage knows of it; whether it exists |
-| `list({ prefix, delimiter, limit, cursor })`           | a page in key order, groups under a delimiter, `cursor` for the next                          |
-| `copy(from, to, options?)`                             | inside the bucket, with the media type and metadata                                           |
-| `delete(key)`, `deleteMany(keys)`                      | a missing object is not an error                                                              |
-| `signUrl(key, { method, expiresInSeconds, ... })`      | a link that reads (`get`) or writes (`put`) one object, up to 7 days                          |
-| `ping()`                                               | the health check: the bucket exists                                                           |
-| `native`, `mapError(e, op?)`                           | the library's client, once open; its errors turned into the classes below                     |
-| `buckets.get(name?)`, `buckets.get(Class, name?)`      | the connection of a name, typed by its class                                                  |
+| Member                                                 | What it does                                                                                    |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `put(key, body, options?)`                             | writes text, bytes or a stream (web, async iterable, Node.js), with its media type and metadata |
+| `get(key, { range? })`                                 | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes           |
+| `read(key, { maxBytes? })`, `stat(key)`, `exists(key)` | the whole object (64 MiB at most by default); what the storage knows of it; whether it exists   |
+| `list({ prefix, delimiter, limit, cursor })`           | a page in key order, groups under a delimiter, `cursor` for the next                            |
+| `copy(from, to, options?)`                             | inside the bucket, with the media type and metadata                                             |
+| `delete(key)`, `deleteMany(keys)`                      | a missing object is not an error                                                                |
+| `signUrl(key, { method, expiresInSeconds, ... })`      | a link that reads (`get`) or writes (`put`) one object, up to 7 days                            |
+| `ping()`                                               | the health check: the bucket exists                                                             |
+| `native`, `mapError(e, op?)`                           | the library's client, once open; its errors turned into the classes below                       |
+| `buckets.get(name?)`, `buckets.get(Class, name?)`      | the connection of a name, typed by its class                                                    |
 
 Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
@@ -107,6 +107,69 @@ credentials or rights, the bucket itself missing; problems of the setup),
 `BucketObjectTooLargeError` (413, an object larger than the `maxBytes` of `read`) and
 `BucketStorageError` for anything else. The params hold the connection, the operation and the
 key; the original error is the cause.
+
+## Bodies
+
+The body of a `get` is a web stream, `ReadableStream<Uint8Array>`, on every driver and every
+runtime; `nodeStream()` gives the same content as a Node.js `Readable`, for Node.js code that pipes.
+Read one of the two to the end, or stop it: `body.cancel()`, or `destroy()` of the Node.js stream.
+`nodeStream()` takes over `body`, so read only one of them; every call gives the same stream.
+
+```ts
+const object = await bucket.get('report.pdf'); // then one of these:
+
+// the web stream: a Response of a fetch handler, async iteration, node:stream/consumers
+return new Response(object.body, { headers: { 'Content-Type': object.info.contentType } });
+for await (const chunk of object.body) {
+  /* a Uint8Array */
+}
+const content = await text(object.body); // `text`, `buffer`, `json` of node:stream/consumers
+
+// the Node.js stream: pipe it into a response or a file
+object.nodeStream().pipe(res);
+await pipeline(object.nodeStream(), createWriteStream(path)); // node:stream/promises
+```
+
+`put` takes text (written as UTF-8), bytes (`Uint8Array`, a `Buffer` too), a web stream, an async
+iterable of bytes, or a Node.js `Readable` (`BucketBody`). A text chunk of a stream (a `Readable`
+with an encoding) is written as UTF-8; any other chunk that is not bytes fails the `put` with
+`BucketInputError` (`field: 'body'`). A stream that was not written whole is closed (its file or
+socket does not stay open), and a stream with `canOverwrite: false` is the developer error
+`leyyo.bucket.stream-create-only`.
+
+The unread timer of `downloadIdleTimeoutMs` starts when `get` returns the body and runs again after
+every chunk the reader took, so a body that nobody starts to read is failed too.
+
+### Moving from a Node.js body (breaking)
+
+Before `@leyyo/bucket` 2.0.27 `body` was a Node.js `Readable`. It no longer has `.pipe`, `.on`,
+`.once` or `.destroy`; a project changes these lines:
+
+| Before                                             | Now                                                   |
+| -------------------------------------------------- | ----------------------------------------------------- |
+| `object.body.pipe(res)`                            | `object.nodeStream().pipe(res)`                       |
+| `pipeline(object.body, out)`                       | `pipeline(object.nodeStream(), out)`                  |
+| `object.body.on('data', ...)`, `.once('end', ...)` | `object.nodeStream().on(...)`, or `for await` on body |
+| `object.body.destroy()`                            | `await object.body.cancel()`                          |
+| a function typed `(body: Readable)` given `body`   | give it `object.nodeStream()`                         |
+
+These keep working as they are: `for await (const chunk of object.body)` (the chunks are
+`Uint8Array`s, no longer `Buffer`s: `Buffer.from(chunk)` where a `Buffer` is needed) and `buffer`,
+`text`, `json` of `node:stream/consumers`. `put` still takes a Node.js `Readable`.
+
+### Writing a driver
+
+The protected contract of `BucketBase` is on web streams too, so a driver of another repo changes
+with it:
+
+- `readObject` returns a `BucketRead` (`{ info, body }`, `body` a web stream), not a
+  `BucketObject`; a library's Node.js stream goes in as `Readable.toWeb(stream)`. The base adds
+  `nodeStream()`, the unread timer and the metrics.
+- `BucketWrite.body` of `writeObject` is a `Uint8Array` or a web stream: every stream the caller
+  gave (an async iterable, a Node.js stream) is a web stream there. A library that needs a Node.js
+  stream gets `Readable.fromWeb(body)`.
+- `idleRead(source, ms)` takes and gives a web stream; `idleWrite(body, ms, write)` takes a web
+  stream and hands `write` a web stream.
 
 ## Hooks
 

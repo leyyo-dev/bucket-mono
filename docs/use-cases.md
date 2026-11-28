@@ -40,8 +40,8 @@ class AvatarService {
   rules everywhere.
 - Each S3 vendor has its own package with the presets it needs (path-style addresses, region,
   checksums only where required), so SDK defaults that break MinIO or Garage are handled once.
-- `get` gives a Node `Readable` on every driver, also when the S3 SDK answers with a web
-  `ReadableStream` or a `Blob`.
+- `get` gives a web `ReadableStream` on every driver (`nodeStream()` for a Node.js `Readable`),
+  also when the S3 SDK answers with a web `ReadableStream` or a `Blob`.
 - The drivers have run on local MinIO, Garage, SeaweedFS, Ceph RGW, fake-gcs-server and Azurite;
   the suites on real AWS, R2, B2, Wasabi, Spaces, GCS and Azure accounts are still to run
   (todo [1]).
@@ -300,3 +300,41 @@ is planned for the end of the leyyo work (the user, 2026-11-13).
   and error rules above.
 
 **bucket-u20**
+
+## One body for Node.js and web code (2026-11-28)
+
+**Situation.** A service streams downloads to an HTTP response on Node.js, and another hands the
+same objects to a fetch handler (`Response`) or reads them with `for await`. Uploads come from
+a file (`createReadStream`), from a `fetch` body (a web stream) or from a generator that yields
+bytes as a socket delivers them.
+
+**In NestJS.** `StreamableFile` takes a Node.js `Readable` or a `Buffer`; each storage SDK gives its
+own body type (the AWS SDK a Node.js stream on Node.js and a web stream or `Blob` on its fetch
+handler, GCS and GridFS Node.js streams), and the service converts between them by hand.
+
+**What Leyyo offers.** `BucketObject.body` is a web `ReadableStream<Uint8Array>` on every driver;
+`nodeStream()` gives the same content as one Node.js `Readable` for `pipe` and `pipeline`. `put`
+takes text, bytes, a web stream, an async iterable of bytes or a Node.js `Readable`, text chunks
+written as UTF-8.
+
+```ts
+const object = await bucket.get('report.pdf');
+object.nodeStream().pipe(res); // Node.js
+// or: return new Response(object.body); // a fetch handler
+
+await bucket.put('upload.bin', request.body!); // the web stream of a fetch Request
+```
+
+**What it brings.**
+
+- One body type whatever the driver, with the platform's standard stream as the default.
+- Node.js code keeps `pipe` and `pipeline` through `nodeStream()`; `for await` and
+  `node:stream/consumers` work on both.
+- A chunk that is not bytes or text fails the `put` with `BucketInputError`, not deep inside a
+  storage SDK.
+
+**Why it is shaped this way.** Breaking for code that used `body` as a Node.js stream
+(`object.body.pipe(res)` becomes `object.nodeStream().pipe(res)`); the web stream is the type that
+every runtime and `fetch` share, while the Node.js stream stays one call away.
+
+**bucket-u291** bucket-t289, bucket-t290
