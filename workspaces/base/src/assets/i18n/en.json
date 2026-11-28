@@ -1,4 +1,8 @@
 {
+  "leyyo.bucket.BucketConnectionScope": {
+    "process": "One client for the process",
+    "request": "One client per request"
+  },
   "leyyo.bucket.error": {
     "BucketUnavailableError": "Bucket {{bucket}} is unavailable ({{op}})",
     "BucketAuthenticationError": "Bucket {{bucket}} refused the credentials or a right ({{op}})",

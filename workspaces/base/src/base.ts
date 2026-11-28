@@ -22,6 +22,7 @@ import { BucketReportedError } from './bucket-reported.error.ts';
 import { BucketStorageError } from './bucket-storage.error.ts';
 import { BucketTimeoutError } from './bucket-timeout.error.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
+import type { BucketConnectionScope } from './bucket-connection-scope.ts';
 import { BucketConfig } from './config/bucket.config.ts';
 import { bucketHooks, type BucketHook } from './hooks.ts';
 import { BodyStream } from './body-stream.ts';
@@ -312,6 +313,13 @@ export interface BucketOptions {
    * never cut.
    */
   readonly downloadIdleTimeoutMs?: number | undefined;
+  /**
+   * How long the client of the connection lives: `process` (default), one client for the process;
+   * `request`, one client per request, only on a driver that runs per request
+   * (`connectionScopes`), else a developer error (`leyyo.bucket.unsupported-scope`). Given in code
+   * only: no driver config reads it, as it follows the runtime, not the deployment.
+   */
+  readonly connectionScope?: BucketConnectionScope | undefined;
 }
 
 /**
@@ -391,6 +399,8 @@ const DEFAULT_REQUEST_MS = 300_000;
 const DEFAULT_DOWNLOAD_IDLE_MS = 60_000;
 /** The longest time a Node.js timer keeps; a longer one would fire at once. */
 const MAX_TIMER_MS = 2_147_483_647;
+/** The scopes of a driver that opens one client for the process. */
+const PROCESS_SCOPE: readonly BucketConnectionScope[] = Object.freeze(['process']);
 const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_READ_BYTES = 64 * 1024 * 1024;
 
@@ -463,8 +473,9 @@ export abstract class BucketBase<
 
   /**
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave,
-   * and the hooks `.hook(...)` gave.
-   * @throws {DeveloperError} `leyyo.bucket.invalid-name`.
+   * and the hooks `.hook(...)` gave. Options given in code are checked here; a config when it is
+   * read.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-name`, `leyyo.bucket.unsupported-scope`.
    */
   protected constructor(
     tech: string,
@@ -486,6 +497,9 @@ export abstract class BucketBase<
     this._bucketSettings = settings;
     this._bucketLibrary = library;
     this._bucketHooks = hooks;
+    if ('options' in settings) {
+      this._checkScope(settings.options);
+    }
   }
 
   /**
@@ -528,13 +542,17 @@ export abstract class BucketBase<
    * The options, resolved once and checked: those given in code, or the values of the config, read
    * after the config is loaded. Drivers read them when they open, never in their constructor.
    * @throws {ConfigLoadError}, {DeveloperError} `leyyo.bucket.wrong-config`,
-   * `leyyo.bucket.invalid-options`.
+   * `leyyo.bucket.invalid-options`, `leyyo.bucket.unsupported-scope`.
    */
   protected resolved(): O {
     if (this._bucketResolved === undefined) {
       const read = sourceSettings.read(this._bucketSettings, { area: 'bucket', name: this.name });
       const options = 'options' in read ? read.options : this.toOptions(read.config);
       this._checkOptions(options);
+      if (!('options' in read)) {
+        // Options in code were checked at attach; a driver may turn the config's values.
+        this._checkScope(options);
+      }
       this._bucketPrefix = this._prefixOf(options.prefix);
       this._bucketResolved = options;
     }
@@ -607,7 +625,10 @@ export abstract class BucketBase<
   }
 
   /**
-   * The client of the driver's library, for what Leyyo does not offer.
+   * The client of the driver's library, for what Leyyo does not offer. With `connectionScope`
+   * `process` it is one object for the process; with `request` it may be the client of the
+   * current request only: read it where it is used, never keep it in a field or across requests
+   * (Workers refuse a socket of another request).
    * @throws {DeveloperError} `leyyo.bucket.not-open` before `connect`.
    */
   get native(): N {
@@ -628,6 +649,25 @@ export abstract class BucketBase<
   /** What the driver does with its storage: the `static direction` of its class. */
   get direction(): ConnectionDirection {
     return (this.constructor as { direction?: ConnectionDirection }).direction ?? 'outbound';
+  }
+
+  /**
+   * How long the client of the connection lives: `process` (default), one client opened once and
+   * shared by every call until shutdown, so `native` is the same object for every call; `request`,
+   * one client per request (an edge driver), so `native` belongs to the request that reads it and
+   * is never kept beyond it. Read from the options, so after the config is loaded for a config
+   * source.
+   */
+  get connectionScope(): BucketConnectionScope {
+    return this._scopeOf(this.resolved());
+  }
+
+  /**
+   * The connection scopes the driver runs: `process` only; a driver that opens a client per
+   * request adds `request`. Asked while the connection is built, so a getter, never a field.
+   */
+  protected get connectionScopes(): readonly BucketConnectionScope[] {
+    return PROCESS_SCOPE;
   }
 
   /** Whether the connection is open. */
@@ -1560,6 +1600,35 @@ export abstract class BucketBase<
         fix: `Correct ${wrong} of the "${this.name}" bucket: name a non-empty text, linkTtlSeconds a whole number of seconds from 1 to 604800 (7 days; 3600 by default), requestTimeoutMs and downloadIdleTimeoutMs whole numbers of milliseconds from 0 (no limit) to 2147483647; or leave the optional ones out.`,
       });
     }
+  }
+
+  /**
+   * Refuses a `connectionScope` the driver does not run.
+   * @throws {DeveloperError} `leyyo.bucket.unsupported-scope`.
+   */
+  private _checkScope(options: O): void {
+    const scope = this._scopeOf(options);
+    if (this.connectionScopes.includes(scope)) {
+      return;
+    }
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.bucket.unsupported-scope',
+      `${driver} (${this.name}) does not run with the connection scope ${scope}`,
+      {
+        bucket: this.name,
+        driver,
+        scope,
+        scopes: [...this.connectionScopes],
+        hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
+        fix: `Leave connectionScope out of the options of ${driver} (process), or use a driver that runs per request.`,
+      },
+    );
+  }
+
+  /** The `connectionScope` of the options; `process` without it. */
+  private _scopeOf(options: O): BucketConnectionScope {
+    return options.connectionScope ?? 'process';
   }
 
   /** Whether a time in milliseconds fits a timer: a whole number from 0 to 2147483647. */

@@ -17,7 +17,7 @@ import {
 } from '@leyyo/bucket';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
-// Every exported error class has an en text (the leyyo `txt` rule); the package has no literals.
+// Every exported error class and literal value has an en text (the leyyo `txt` rule).
 const texts = en as Record<string, Record<string, string> | undefined>;
 
 describe('en texts', () => {

@@ -1,4 +1,5 @@
 import './guard.ts';
+import './literals.ts';
 
 export {
   BUCKET_DEFAULT_NAME,
@@ -39,6 +40,10 @@ export { BucketReportedError } from './bucket-reported.error.ts';
 export { BucketStorageError } from './bucket-storage.error.ts';
 export { BucketTimeoutError } from './bucket-timeout.error.ts';
 export { BucketUnavailableError } from './bucket-unavailable.error.ts';
+export {
+  BucketConnectionScopeItems,
+  type BucketConnectionScope,
+} from './bucket-connection-scope.ts';
 export type { BucketErrorClass } from './base.ts';
 export { BucketHost } from './host.ts';
 export type { BucketHook } from './hooks.ts';
