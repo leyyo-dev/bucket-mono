@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing/suite';
+import { bucketSuite } from '@leyyo/bucket-testing';
 import { BUCKET_AWS_CONFIG, BucketAws, BucketAwsConfig } from '@leyyo/bucket-aws';
 
 afterEach(() => {

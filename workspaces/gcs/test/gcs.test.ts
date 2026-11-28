@@ -16,7 +16,7 @@ import {
   BucketUnavailableError,
   type BucketLinkRequest,
 } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing/suite';
+import { bucketSuite } from '@leyyo/bucket-testing';
 import type { Storage } from '@google-cloud/storage';
 import {
   BUCKET_GCS_CONFIG,

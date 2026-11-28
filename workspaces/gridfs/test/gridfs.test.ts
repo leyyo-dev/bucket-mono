@@ -14,7 +14,7 @@ import {
   BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing/suite';
+import { bucketSuite } from '@leyyo/bucket-testing';
 import { documents } from '@leyyo/document';
 import { DocumentMongodb } from '@leyyo/document-mongodb';
 import { mongodb } from '@leyyo/document-mongodb/sdk';

@@ -18,7 +18,7 @@ import {
   BucketUnavailableError,
   type BucketLinkRequest,
 } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing/suite';
+import { bucketSuite } from '@leyyo/bucket-testing';
 import { BUCKET_S3_CONFIG, BucketS3, BucketS3Config, type BucketS3Options } from '@leyyo/bucket-s3';
 import { s3 } from '@leyyo/bucket-s3/sdk';
 

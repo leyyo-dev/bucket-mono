@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-fs",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "The file system driver of the Leyyo bucket base: a mounted folder (disk, NFS, SMB, Kubernetes volume) as a bucket",
   "keywords": [
     "leyyo",
@@ -62,8 +62,9 @@
     "@leyyo/bucket": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.126",
     "@leyyo/bucket": "*",
+    "@leyyo/bucket-testing": "*",
+    "@leyyo/core": "^2.0.126",
     "@leyyo/test": "^2.0.27"
   }
 }

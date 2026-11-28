@@ -164,7 +164,7 @@ No key, prefix or metadata in a label.
 ## Testing
 
 `@leyyo/bucket/testing` has `BucketMemory` for tests of code that uses a bucket, and
-`bucketSuite` (of `@leyyo/bucket/testing/suite`), the behaviour every driver passes; the memory bucket passes it too.
+`bucketSuite` (of `@leyyo/bucket-testing`), the behaviour every driver passes; the memory bucket passes it too.
 
 ## File system layout (2026-11-08)
 

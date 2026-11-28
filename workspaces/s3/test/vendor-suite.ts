@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed, type AnyClass } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing/suite';
+import { bucketSuite } from '@leyyo/bucket-testing';
 import type { BucketS3, BucketS3Options } from '@leyyo/bucket-s3';
 
 /** A vendor driver on the S3 driver, as its tests use it. */

@@ -16,7 +16,7 @@ import {
   BucketTimeoutError,
   BucketUnavailableError,
 } from '@leyyo/bucket';
-import { bucketSuite } from '@leyyo/bucket/testing/suite';
+import { bucketSuite } from '@leyyo/bucket-testing';
 import { azureCredentials } from '@leyyo/cloud-azure';
 import {
   BUCKET_AZURE_CONFIG,

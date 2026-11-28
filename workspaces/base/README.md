@@ -331,7 +331,7 @@ metadata. The checks run and the metrics reach the metrics endpoint once the app
 ## Testing
 
 `@leyyo/bucket/testing` has `BucketMemory` (for tests of code that uses a bucket) and
-`bucketSuite` (of `@leyyo/bucket/testing/suite`), the tests every driver passes; the memory bucket passes them too.
+`bucketSuite` (of `@leyyo/bucket-testing`), the tests every driver passes; the memory bucket passes them too.
 
 ```ts
 import { BucketMemory } from '@leyyo/bucket/testing';
