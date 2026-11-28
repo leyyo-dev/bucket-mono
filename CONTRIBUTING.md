@@ -102,21 +102,23 @@ standard TC39 decorators, `@leyyo/core` imported first.
   driver (in a temporary folder) run the shared suite always, without a server.
 - Every other driver runs the shared suite of `@leyyo/bucket/testing/suite` (`bucketSuite`) when its own
   keys are set (`dsr.7.1`) and is skipped otherwise; each also has tests without a server (setup,
-  config and error mapping). The values are in the "Env" blocks of the Docker catalog; a storage
+  config and error mapping). The values are in the "Env" blocks of the leyyo catalog
+  (`docker-compose/test-containers/README.md` of leyyo/docker-compose; start a container with
+  `docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile <name> up -d`); a storage
   that differs in a way the driver cannot change skips a test with `gaps` and a reason:
   | Keys                                                                                                                                             | Local container   |
   | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
-  | `BUCKET_S3_ENDPOINT`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NAME`                                                                            | `my-minio`        |
-  | `BUCKET_MINIO_*` (the same keys)                                                                                                                 | `my-minio`        |
-  | `BUCKET_SEAWEEDFS_*`                                                                                                                             | `my-seaweedfs`    |
-  | `BUCKET_GARAGE_*` (with `_REGION=garage`)                                                                                                        | `my-garage`       |
-  | `BUCKET_CEPH_*` (the endpoint by IP)                                                                                                             | `my-ceph` (amd64) |
+  | `BUCKET_S3_ENDPOINT`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NAME`                                                                            | `ly-minio`        |
+  | `BUCKET_MINIO_*` (the same keys)                                                                                                                 | `ly-minio`        |
+  | `BUCKET_SEAWEEDFS_*`                                                                                                                             | `ly-seaweedfs`    |
+  | `BUCKET_GARAGE_*` (with `_REGION=garage`)                                                                                                        | `ly-garage`       |
+  | `BUCKET_CEPH_*` (the endpoint by IP)                                                                                                             | `ly-ceph` (amd64) |
   | `BUCKET_AWS_NAME`, `_REGION`, credentials of the SDK's chain                                                                                     | none              |
   | `BUCKET_R2_*`, `BUCKET_B2_*`, `BUCKET_WASABI_*`, `BUCKET_SPACES_*`                                                                               | none (an account) |
-  | `BUCKET_GCS_API_ENDPOINT`, `_PROJECT_ID`, `_NAME`                                                                                                | `my-fake-gcs`     |
-  | `BUCKET_AZURE_CONNECTION_STRING`, `_NAME`                                                                                                        | `my-azurite`      |
-  | `BUCKET_GRIDFS_URL`, `_DATABASE` (the keys but the URL and the password fall back to `DOCUMENT_MONGODB_*`)                                       | `my-mongo`        |
-  | `BUCKET_SFTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_HOST_FINGERPRINT`, `_ROOT`, `_NAME` (the keys but the secrets fall back to `LEGACY_SFTP_*`) | `my-openssh`      |
+  | `BUCKET_GCS_API_ENDPOINT`, `_PROJECT_ID`, `_NAME`                                                                                                | `ly-fake-gcs`     |
+  | `BUCKET_AZURE_CONNECTION_STRING`, `_NAME`                                                                                                        | `ly-azurite`      |
+  | `BUCKET_GRIDFS_URL`, `_DATABASE` (the keys but the URL and the password fall back to `DOCUMENT_MONGODB_*`)                                       | `ly-mongo`        |
+  | `BUCKET_SFTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_HOST_FINGERPRINT`, `_ROOT`, `_NAME` (the keys but the secrets fall back to `LEGACY_SFTP_*`) | `ly-openssh`      |
 - The contract of every data source area (pool, setup, host, attach guard, optional connections,
   closed and dropped connections, health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in
   `workspaces/base/test/contract.test.ts`, through the fake bucket; the guard tests of every
@@ -132,11 +134,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Run the server suites one at a time when the Docker machine is busy; a slow container fails the
   `beforeAll` hook after 10 seconds.
 - The S3 suite has run on MinIO, Garage, SeaweedFS and Ceph RGW:
-  | `S3_VENDOR` | Local container                                          | Setup                                                                                              |
-  | ----------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-  | `garage`    | `dxflrs/garage:v2.1.0` with a `garage.toml`              | `layout assign`, `layout apply`, `key import`, `bucket create`, `bucket allow`; `S3_REGION=garage` |
-  | `seaweedfs` | `chrislusf/seaweedfs server -s3 -s3.config=<identities>` | none; bucket-t47 fails there (it sniffs `application/octet-stream`, see the s3 README)             |
-  | `ceph`      | `quay.io/ceph/demo` (amd64, `DEMO_DAEMONS=osd,rgw`)      | `CEPH_DEMO_ACCESS_KEY`, `CEPH_DEMO_SECRET_KEY`; the URL by IP (`127.0.0.1`), not `localhost`       |
+  | `S3_VENDOR` | Local container   | Setup                                                                                              |
+  | ----------- | ----------------- | -------------------------------------------------------------------------------------------------- |
+  | `garage`    | `ly-garage`       | `layout assign`, `layout apply`, `key import`, `bucket create`, `bucket allow`; `S3_REGION=garage` |
+  | `seaweedfs` | `ly-seaweedfs`    | none; bucket-t47 fails there (it sniffs `application/octet-stream`, see the s3 README)             |
+  | `ceph`      | `ly-ceph` (amd64) | `CEPH_DEMO_ACCESS_KEY`, `CEPH_DEMO_SECRET_KEY`; the URL by IP (`127.0.0.1`), not `localhost`       |
 
 ## Before committing
 

@@ -39,7 +39,7 @@ function clientConfigOf(bucket: BucketS3): Record<string, unknown> {
 /**
  * The tests every vendor driver on the S3 driver shares: the preset, the shared suite when
  * `{prefix}_ENDPOINT` is set (with `_NAME`, `_REGION`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY`,
- * the Docker catalog's "Env" block of the container), the config and the sealed fields.
+ * the "Env" block of the container in the leyyo catalog), the config and the sealed fields.
  */
 export function s3VendorSuite(target: S3VendorTarget): void {
   const { driver, prefix } = target;

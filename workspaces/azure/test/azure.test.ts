@@ -192,7 +192,8 @@ describe('errors', () => {
 });
 
 // The suite runs when BUCKET_AZURE_CONNECTION_STRING is set, with _NAME (locally Azurite,
-// my-azurite: UseDevelopmentStorage=true, container leyyo-test); skipped otherwise.
+// ly-azurite: the full connection string of its "Env" block in the leyyo catalog, container
+// leyyo-test); skipped otherwise.
 const env = testTool.envOf('BUCKET_AZURE');
 const connectionString = env['connectionString'];
 describe.skipIf(connectionString === undefined)('suite', () => {

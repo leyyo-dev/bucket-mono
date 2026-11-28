@@ -264,6 +264,9 @@ for a connection that reads its config.
   runs per request adds `request` to its `connectionScopes`.
 - The scope does not change when a connection opens: a `process` connection is still left for its
   first call unless it is eager.
+- A driver that shares an attached connection of another repo's driver (`dsr.5.5`: bucket-sftp on
+  legacy-sftp, bucket-gridfs on document-mongodb) takes `connectionScope: 'process'` as the default
+  it is when it compares the parameters: named on one side only, the connection is still shared.
 
 ## Optional connections
 

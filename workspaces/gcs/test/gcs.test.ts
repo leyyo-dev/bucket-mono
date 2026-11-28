@@ -200,7 +200,7 @@ describe('errors', () => {
 });
 
 // The suite runs when BUCKET_GCS_API_ENDPOINT is set, with _PROJECT_ID and _NAME (locally
-// fake-gcs-server, my-fake-gcs: http://localhost:4443, bucket leyyo-test); skipped otherwise.
+// fake-gcs-server, ly-fake-gcs: http://localhost:34443, bucket leyyo-test); skipped otherwise.
 // Links need a service account key, so they run only with GOOGLE_APPLICATION_CREDENTIALS.
 const env = testTool.envOf('BUCKET_GCS');
 const apiEndpoint = env['apiEndpoint'];

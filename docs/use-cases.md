@@ -182,7 +182,8 @@ more server to run.
 **In NestJS.** `GridFSBucket` of the MongoDB driver used directly.
 
 **What Leyyo offers.** `@leyyo/bucket-gridfs` keeps objects in GridFS behind the same API, sharing
-the client of an attached `@leyyo/document-mongodb` store with the same parameters. It has no
+the client of an attached `@leyyo/document-mongodb` store with the same parameters (naming the
+default `connectionScope: 'process'` on one side only still shares it). It has no
 links; downloads go through the service.
 
 **What it brings.**
@@ -191,7 +192,7 @@ links; downloads go through the service.
 - A write uploads a new revision and deletes the older ones, so a reader sees the old or the new
   object, never a mix.
 
-**bucket-u15**
+**bucket-u15** bucket-t100
 
 ## One error class set, throttling as 429 (2026-11-14, 2026-11-15)
 

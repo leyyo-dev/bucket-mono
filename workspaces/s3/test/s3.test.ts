@@ -151,7 +151,7 @@ describe('errors', () => {
 });
 
 // The suite runs when BUCKET_S3_ENDPOINT is set, with _NAME, _REGION, _ACCESS_KEY_ID,
-// _SECRET_ACCESS_KEY and _FORCE_PATH_STYLE (locally MinIO, my-minio); skipped otherwise. The
+// _SECRET_ACCESS_KEY and _FORCE_PATH_STYLE (locally MinIO, ly-minio); skipped otherwise. The
 // generic driver checks the target before a put with canOverwrite: false.
 const env = testTool.envOf('BUCKET_S3');
 const endpoint = env['endpoint'];

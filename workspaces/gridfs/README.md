@@ -125,5 +125,5 @@ collections.
 
 ## Tests
 
-`BUCKET_GRIDFS_URL='mongodb://127.0.0.1:27017/?directConnection=true' BUCKET_GRIDFS_DATABASE=leyyo_test npm test`
-runs the shared suite and the GridFS tests against `my-mongo`; without the URL they are skipped.
+`BUCKET_GRIDFS_URL='mongodb://127.0.0.1:57017/?directConnection=true' BUCKET_GRIDFS_DATABASE=leyyo_test npm test`
+runs the shared suite and the GridFS tests against `ly-mongo`; without the URL they are skipped.

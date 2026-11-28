@@ -145,8 +145,8 @@ describe('errors', () => {
   });
 });
 
-// The suite runs when BUCKET_GRIDFS_URL is set, with _DATABASE (locally my-mongo:
-// mongodb://127.0.0.1:27017/?directConnection=true, database leyyo_test); skipped otherwise.
+// The suite runs when BUCKET_GRIDFS_URL is set, with _DATABASE (locally ly-mongo:
+// mongodb://127.0.0.1:57017/?directConnection=true, database leyyo_test); skipped otherwise.
 const env = testTool.envOf('BUCKET_GRIDFS');
 const url = env['url'];
 const database = env['database'] ?? 'leyyo_test';
