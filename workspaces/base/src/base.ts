@@ -318,6 +318,8 @@ export interface BucketOptions {
    * `request`, one client per request, only on a driver that runs per request
    * (`connectionScopes`), else a developer error (`leyyo.bucket.unsupported-scope`). Given in code
    * only: no driver config reads it, as it follows the runtime, not the deployment.
+   * It never opens at start: with `eager: true` or `BUCKET_EAGER=true` the request scope is a
+   * developer error (`leyyo.bucket.eager-request`).
    */
   readonly connectionScope?: BucketConnectionScope | undefined;
 }
@@ -475,7 +477,8 @@ export abstract class BucketBase<
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave,
    * and the hooks `.hook(...)` gave. Options given in code are checked here; a config when it is
    * read.
-   * @throws {DeveloperError} `leyyo.bucket.invalid-name`, `leyyo.bucket.unsupported-scope`.
+   * @throws {DeveloperError} `leyyo.bucket.invalid-name`, `leyyo.bucket.unsupported-scope`,
+   * `leyyo.bucket.eager-request`.
    */
   protected constructor(
     tech: string,
@@ -541,8 +544,9 @@ export abstract class BucketBase<
   /**
    * The options, resolved once and checked: those given in code, or the values of the config, read
    * after the config is loaded. Drivers read them when they open, never in their constructor.
-   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.bucket.wrong-config`,
-   * `leyyo.bucket.invalid-options`, `leyyo.bucket.unsupported-scope`.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.core.config.wrong-config`,
+   * `leyyo.bucket.invalid-options`, `leyyo.bucket.unsupported-scope`,
+   * `leyyo.bucket.eager-request`.
    */
   protected resolved(): O {
     if (this._bucketResolved === undefined) {
@@ -1335,6 +1339,9 @@ export abstract class BucketBase<
       return true;
     }
     const area = config.isLoaded ? config.get(BucketConfig).eager : undefined;
+    if (this._isPerRequest(area)) {
+      return false;
+    }
     return (
       area ??
       options.eager ??
@@ -1607,12 +1614,15 @@ export abstract class BucketBase<
   }
 
   /**
-   * Refuses a `connectionScope` the driver does not run.
-   * @throws {DeveloperError} `leyyo.bucket.unsupported-scope`.
+   * Refuses a `connectionScope` the driver does not run, and `eager: true` with the request scope.
+   * @throws {DeveloperError} `leyyo.bucket.unsupported-scope`, `leyyo.bucket.eager-request`.
    */
   private _checkScope(options: O): void {
     const scope = this._scopeOf(options);
     if (this.connectionScopes.includes(scope)) {
+      if (scope === 'request' && (options as { readonly eager?: boolean }).eager === true) {
+        this._refuseEagerRequest('eager: true');
+      }
       return;
     }
     const driver = this.constructor.name;
@@ -1633,6 +1643,40 @@ export abstract class BucketBase<
   /** The `connectionScope` of the options; `process` without it. */
   private _scopeOf(options: O): BucketConnectionScope {
     return options.connectionScope ?? 'process';
+  }
+
+  /**
+   * Whether the connection has the request scope, so nothing opens it at start: its client opens
+   * per request.
+   * @throws {DeveloperError} `leyyo.bucket.eager-request` when `BUCKET_EAGER` (`area`) turns it on.
+   */
+  private _isPerRequest(area: boolean | undefined): boolean {
+    if (this._scopeOf(this.resolved()) !== 'request') {
+      return false;
+    }
+    if (area === true) {
+      this._refuseEagerRequest('BUCKET_EAGER=true');
+    }
+    return true;
+  }
+
+  /**
+   * Refuses to open a connection with the request scope at start.
+   * @throws {DeveloperError} `leyyo.bucket.eager-request`.
+   */
+  private _refuseEagerRequest(given: string): never {
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.bucket.eager-request',
+      `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
+      {
+        bucket: this.name,
+        driver,
+        given,
+        hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the connection cannot be eager.',
+        fix: `Leave eager out of the options of the "${this.name}" connection (or set it false) and unset BUCKET_EAGER and BUCKET_<DRIVER>_EAGER, or use connectionScope process.`,
+      },
+    );
   }
 
   /** Whether a time in milliseconds fits a timer: a whole number from 0 to 2147483647. */
