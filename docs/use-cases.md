@@ -295,6 +295,10 @@ refused at attach, or at start when the options come from a config, never ignore
 **bucket-e295** bucket-t293 — A driver that lists `request` in its `connectionScopes` runs per
 request, and a bucket of that scope still opens on its first call.
 
+**bucket-d296** bucket-t293 — `eager` with `connectionScope: 'request'`: refused
+(`leyyo.bucket.eager-request`), the option at attach, or `BUCKET_EAGER=true` at start; never
+ignored.
+
 ## Signed CDN links (planned, todo [6])
 
 Links point at the storage itself today. A CDN in front of public objects, with signed CDN URLs,
