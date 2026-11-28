@@ -45,6 +45,8 @@ npm install --save-dev vitest @leyyo/bucket-testing
 
 ```ts
 import { bucketSuite } from '@leyyo/bucket-testing';
+
+bucketSuite(2, { attach, fetchLink });
 ```
 
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
@@ -53,4 +55,9 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/bucket/testing`.
 
 ## Exports
 
-- `bucketSuite`
+- `bucketSuite`: the behaviour every bucket driver must have; it works under a prefix of its own, deletes what it wrote and closes the bucket at the end.
+
+Types:
+
+- `BucketSuiteTarget`: what the suite runs on.
+- `BucketSuiteFetch`: what a link test sends: `fetch`, or a function that answers the link another way.
