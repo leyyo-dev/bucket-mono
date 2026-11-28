@@ -376,9 +376,11 @@ storage are learned when a call fails.
 caller keeps in its store; `putPart(upload, partNumber, bytes)` gives `{ partNumber, etag,
 sizeBytes }`; `completeMultipart(upload, parts)` puts the parts together in the order of their
 numbers and `abortMultipart(upload)` gives the upload up. S3 and every S3 vendor use S3's own
-multipart upload, Azure the blocks of the blob, the file system and SFTP drivers emulate it in
-`.leyyo-tmp`, and the memory bucket keeps the parts in memory. `hasMultipart` and `partLimits`
-(S3's 5 MiB, 5 GiB and 10000 by default) say what the driver takes.
+multipart upload, Azure the blocks of the blob, GCS composes part objects kept in
+`.leyyo-parts/<uuid>/` (32 per compose request, chained), the file system and SFTP drivers emulate
+it in `.leyyo-tmp`, and the memory bucket keeps the parts in memory. `hasMultipart` and `partLimits`
+(S3's 5 MiB, 5 GiB and 10000 by default; GCS 1 byte, 5 TiB and 10000) say what the driver
+takes.
 
 ```ts
 const upload = await bucket.startMultipart('videos/a.mp4', { contentType: 'video/mp4' });
@@ -388,16 +390,21 @@ await bucket.completeMultipart(upload, parts);
 
 **What it brings.**
 
-- Parts written from any process, on S3, its vendors, Azure, a folder and SFTP, through one API.
+- Parts written from any process, on S3, its vendors, Azure, GCS, a folder and SFTP, through one
+  API.
 - A wrong part number, an empty part, an empty upload id, parts out of order or too small, and a
   part the storage does not have are refused with `BucketInputError` naming the field, before or
   instead of the storage's own error; an upload that is gone is `BucketObjectNotFoundError`.
-- A driver without parts (GCS and GridFS for now) says so with `hasMultipart: false`, and every
+- A driver without parts (GridFS for now) says so with `hasMultipart: false`, and every
   call there is the developer error `leyyo.bucket.no-multipart`, so a caller falls back to `put`
   with a stream.
 
 **Why it is shaped this way.** Azure has no upload of its own: the upload id carries a nonce and
 the headers the block list is committed with, so it is longer than S3's, and `abortMultipart` does
-nothing there (Azure drops uncommitted blocks after 7 days).
+nothing there (Azure drops uncommitted blocks after 7 days). GCS has no multipart upload of S3's
+kind: a resumable session takes its bytes only in order and in multiples of 256 KiB, which breaks
+parts in any order, so each part is an object of its own, composed at the completion and never
+listed; an upload left open keeps its parts until a lifecycle rule of the bucket on `.leyyo-parts/`
+removes them.
 
-**bucket-u305** bucket-t299, bucket-t300, bucket-t301, bucket-t302
+**bucket-u305** bucket-t299, bucket-t300, bucket-t301, bucket-t302, bucket-t303, bucket-t304
