@@ -40,10 +40,17 @@ afterEach(() => {
 });
 
 describe('shareOf (dsr.5.5)', () => {
-  test('[bucket-t100] shares the attached connection with the same parameters', () => {
+  test('[bucket-t100] shares the attached connection with the same parameters, also one that names the process scope', () => {
     const attached = new Root('files', { ...server, timeoutMs: undefined });
     const other = new Root('reports', { ...server, user: 'bob' });
     assert.equal(SharingBucket.share(new Root('main', server), [other, attached]), attached);
+    // `connectionScope: 'process'` is the default: named on one side only, still shared (sql-22).
+    const named = new Root('named', { ...server, connectionScope: 'process' });
+    assert.equal(SharingBucket.share(new Root('main', server), [other, named]), named);
+    assert.equal(
+      SharingBucket.share(new Root('main', { ...server, connectionScope: 'process' }), [attached]),
+      attached,
+    );
   });
 
   test('[bucket-t101] opens its own when the parameters, the native or the class differ', () => {

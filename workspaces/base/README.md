@@ -65,7 +65,7 @@ class AvatarService {
 
 Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
-connections share a bucket), `shouldCreate`, `eager` (see "When a connection opens"), `linkTtlSeconds` (3600) and `requestTimeoutMs` (`dsr.10.3`: 5 minutes by default,
+connections share a bucket), `shouldCreate`, `eager` (see "When a connection opens"), `connectionScope` (options in code only, see "Connection scope"), `linkTtlSeconds` (3600) and `requestTimeoutMs` (`dsr.10.3`: 5 minutes by default,
 5 seconds for the file system and SFTP drivers, `0` for no limit). A request that runs out of it,
 or a transfer whose storage stalls that long, fails with `BucketTimeoutError`; a long transfer that
 keeps moving is never cut. `downloadIdleTimeoutMs` (60 seconds by default, `0` for none) ends the
@@ -246,6 +246,25 @@ included. `BUCKET_EAGER=true` makes operations open every bucket at start withou
 at bootstrap by default; `eager: false` leaves it for its first call. `bucket.$leyyo.isEager()`
 tells what was decided.
 
+### Connection scope
+
+`connectionScope` of the options (`BucketOptions`, a `BucketConnectionScope`) says how long the
+client lives: `process` (the default) opens it once (at bootstrap when a connection is eager, else
+on its first call) and shares it with every call until shutdown, so `native` is one object for the
+process. `request` is for runtimes that forbid reusing a socket across requests (Cloudflare
+Workers): one client per request, so `native` belongs to the request that reads it and is never kept
+in a field or across requests. `bucket.connectionScope` tells the scope, once the config is loaded
+for a connection that reads its config.
+
+- It is given in code only (`.configure({ connectionScope })`): no driver config reads it, since it
+  follows the runtime, not the deployment.
+- Every driver runs `process` only today, `BucketMemory` included. `request` on one is the developer
+  error `leyyo.bucket.unsupported-scope`, never ignored: at `.attach()` for options in code, or at
+  start when a driver turns the values of its config into options that ask for it. A driver that
+  runs per request adds `request` to its `connectionScopes`.
+- The scope does not change when a connection opens: a `process` connection is still left for its
+  first call unless it is eager.
+
 ## Optional connections
 
 Every connection is required: an eager one (or one with `shouldCreate`) that cannot open at
@@ -336,23 +355,26 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                               | Message                                                      |
-| ---------------------------------- | ------------------------------------------------------------ |
-| `leyyo.core.setup.attached`        | This bucket setup is already attached; create a new one      |
-| `leyyo.bucket.duplicate-name`      | A bucket of this name is already attached                    |
-| `leyyo.bucket.invalid-name`        | A bucket name is kebab-case                                  |
-| `leyyo.bucket.invalid-options`     | The prefix of a bucket is a key                              |
-| `leyyo.bucket.missing-options`     | A bucket setup needs .configure(...) before .attach()        |
-| `leyyo.bucket.no-links`            | This bucket cannot sign links                                |
-| `leyyo.bucket.no-size-binding`     | This bucket cannot bind the size of a link                   |
-| `leyyo.bucket.not-found`           | No bucket of this name                                       |
-| `leyyo.bucket.not-open`            | The native client exists once the bucket is open             |
-| `leyyo.core.setup.repeated-option` | .${method}() can be called once on a bucket setup            |
-| `leyyo.bucket.stream-create-only`  | canOverwrite: false needs a text or bytes body, not a stream |
-| `leyyo.bucket.wrong-class`         | The bucket of this name is of another class                  |
+| Code                               | Message                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| `leyyo.core.setup.attached`        | This bucket setup is already attached; create a new one                  |
+| `leyyo.bucket.duplicate-name`      | A bucket of this name is already attached                                |
+| `leyyo.bucket.invalid-name`        | A bucket name is kebab-case                                              |
+| `leyyo.bucket.invalid-options`     | The prefix of a bucket is a key                                          |
+| `leyyo.bucket.missing-options`     | A bucket setup needs .configure(...) before .attach()                    |
+| `leyyo.bucket.no-links`            | This bucket cannot sign links                                            |
+| `leyyo.bucket.no-size-binding`     | This bucket cannot bind the size of a link                               |
+| `leyyo.bucket.not-found`           | No bucket of this name                                                   |
+| `leyyo.bucket.not-open`            | The native client exists once the bucket is open                         |
+| `leyyo.core.setup.repeated-option` | .${method}() can be called once on a bucket setup                        |
+| `leyyo.bucket.stream-create-only`  | canOverwrite: false needs a text or bytes body, not a stream             |
+| `leyyo.bucket.unsupported-scope`   | ${driver} (${this.name}) does not run with the connection scope ${scope} |
+| `leyyo.bucket.wrong-class`         | The bucket of this name is of another class                              |
 
 ## Literals
 
-The package defines no literals.
+| Type                    | List                         | Values               |
+| ----------------------- | ---------------------------- | -------------------- |
+| `BucketConnectionScope` | `BucketConnectionScopeItems` | `process`, `request` |
 
 <!-- lists:end -->
