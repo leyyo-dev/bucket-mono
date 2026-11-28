@@ -21,7 +21,7 @@ import {
   type BucketListRequest,
   type BucketListResult,
   type BucketMetadata,
-  type BucketObject,
+  type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
   type BucketSettings,
@@ -534,14 +534,15 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const temporary = files.join(native.temporary, randomUUID());
     const md5 = createHash('md5');
     let size = 0;
-    const source = write.body instanceof Readable ? write.body : Readable.from([write.body]);
+    const source =
+      write.body instanceof Uint8Array ? ReadableStream.from([write.body]) : write.body;
     let intent: FsIntent;
     let output: Writable;
     try {
       intent = await this._intentOf(native, key, file);
       output = await this._ready(files.createWriteStream(temporary));
     } catch (e) {
-      source.destroy();
+      await source.cancel().catch(() => undefined);
       throw e;
     }
     let etag: string;
@@ -556,7 +557,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         });
         // The upload fails where the file system stops taking bytes, never for a slow source.
         await this.idleWrite(source, this._requestMs(), (guarded) =>
-          pipeline(guarded, counting, output),
+          pipeline(Readable.fromWeb(guarded), counting, output),
         );
         await files.mkdir(files.dirname(target), true);
         await files.rename(temporary, target, false);
@@ -595,7 +596,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     native: BucketFsNative,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     const meta = await this._readMeta(native, key);
     if (meta === undefined) {
       throw new BucketReportedError(BucketObjectNotFoundError, 'No metadata of the key');
@@ -612,7 +613,10 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       ),
     );
     // The bytes fail where the file system stalls, never where the reader is slow.
-    return { info: this._infoOf(meta), body: this.idleRead(file, this._requestMs()) };
+    return {
+      info: this._infoOf(meta),
+      body: this.idleRead(Readable.toWeb(file) as ReadableStream<Uint8Array>, this._requestMs()),
+    };
   }
 
   protected async statObject(

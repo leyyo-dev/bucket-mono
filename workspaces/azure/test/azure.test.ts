@@ -397,7 +397,7 @@ describe('time limits (dsr.10.3)', () => {
       const error = await testTool.rejectionOf(
         (async () => {
           for await (const chunk of body) {
-            assert.ok(chunk !== undefined);
+            assert.ok(chunk.byteLength >= 0);
           }
         })(),
       );

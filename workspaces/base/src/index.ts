@@ -20,6 +20,7 @@ export {
   type BucketObject,
   type BucketObjectInfo,
   type BucketPutOptions,
+  type BucketRead,
   type BucketReadOptions,
   type BucketPutResult,
   type BucketRange,

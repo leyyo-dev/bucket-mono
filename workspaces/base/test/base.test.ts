@@ -370,8 +370,12 @@ describe('time limits (dsr.10.3)', () => {
   /** The time-limit helpers a driver gets from the base. */
   interface Limits {
     requestTimeoutOf(fallback?: number): number;
-    idleRead(source: Readable, ms: number): Readable;
-    idleWrite<T>(body: Readable, ms: number, write: (body: Readable) => Promise<T>): Promise<T>;
+    idleRead(source: ReadableStream<Uint8Array>, ms: number): ReadableStream<Uint8Array>;
+    idleWrite<T>(
+      body: ReadableStream<Uint8Array>,
+      ms: number,
+      write: (body: ReadableStream<Uint8Array>) => Promise<T>,
+    ): Promise<T>;
   }
 
   let count = 0;
@@ -389,26 +393,38 @@ describe('time limits (dsr.10.3)', () => {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /** A Node.js stream as the web stream a driver gives the helpers. */
+  function web(stream: Readable): ReadableStream<Uint8Array> {
+    return Readable.toWeb(stream) as ReadableStream<Uint8Array>;
+  }
+
+  /** The web stream of an upload as the Node.js stream a library takes, one chunk ahead. */
+  function node(stream: ReadableStream<Uint8Array>): Readable {
+    return Readable.fromWeb(stream, { highWaterMark: 1 });
+  }
+
   /** A source of `count` chunks, one every `gapMs`, that never ends with `isOpen`. */
-  function source(count: number, gapMs: number, isOpen = false): Readable {
-    return Readable.from(
-      (async function* () {
-        for (let index = 0; index < count; index++) {
-          await delay(gapMs);
-          yield Buffer.from('x');
-        }
-        if (isOpen) {
-          await new Promise(() => undefined);
-        }
-      })(),
+  function source(count: number, gapMs: number, isOpen = false): ReadableStream<Uint8Array> {
+    return web(
+      Readable.from(
+        (async function* () {
+          for (let index = 0; index < count; index++) {
+            await delay(gapMs);
+            yield Buffer.from('x');
+          }
+          if (isOpen) {
+            await new Promise(() => undefined);
+          }
+        })(),
+      ),
     );
   }
 
   /** All the bytes of a stream as text, read with `gapMs` between chunks. */
-  async function textOf(body: Readable, gapMs = 0): Promise<string> {
+  async function textOf(body: ReadableStream<Uint8Array>, gapMs = 0): Promise<string> {
     let text = '';
-    for await (const chunk of body as AsyncIterable<Buffer>) {
-      text += chunk.toString();
+    for await (const chunk of body) {
+      text += Buffer.from(chunk).toString();
       await delay(gapMs);
     }
     return text;
@@ -430,7 +446,7 @@ describe('time limits (dsr.10.3)', () => {
     const stalled = await testTool.rejectionOf(textOf(limits.idleRead(source(1, 0, true), 100)));
     assert.ok(stalled instanceof BucketReportedError && stalled.kind === BucketTimeoutError);
     assert.equal(await textOf(limits.idleRead(source(4, 60), 100)), 'xxxx');
-    const big = Readable.from(Array.from({ length: 8 }, () => Buffer.alloc(65_536, 'y')));
+    const big = web(Readable.from(Array.from({ length: 8 }, () => Buffer.alloc(65_536, 'y'))));
     assert.equal((await textOf(limits.idleRead(big, 100), 60)).length, 8 * 65_536);
     assert.equal(await textOf(limits.idleRead(source(2, 0), 0)), 'xx');
   });
@@ -445,9 +461,9 @@ describe('time limits (dsr.10.3)', () => {
       final: () => undefined,
     });
     for (const sink of [stuck, silent]) {
-      const body = Readable.from(Array.from({ length: 64 }, () => Buffer.alloc(65_536)));
+      const body = web(Readable.from(Array.from({ length: 64 }, () => Buffer.alloc(65_536))));
       const error = await testTool.rejectionOf(
-        limits.idleWrite(body, 100, (guarded) => pipeline(guarded, sink)),
+        limits.idleWrite(body, 100, (guarded) => pipeline(node(guarded), sink)),
       );
       assert.ok(error instanceof BucketReportedError && error.kind === BucketTimeoutError);
     }
@@ -459,8 +475,8 @@ describe('time limits (dsr.10.3)', () => {
         setTimeout(callback, 60);
       },
     });
-    const body = Readable.from(Array.from({ length: 6 }, () => Buffer.alloc(1024)));
-    await limits.idleWrite(body, 100, (guarded) => pipeline(guarded, slow));
+    const body = web(Readable.from(Array.from({ length: 6 }, () => Buffer.alloc(1024))));
+    await limits.idleWrite(body, 100, (guarded) => pipeline(node(guarded), slow));
     assert.equal(size, 6 * 1024);
     const taken: Buffer[] = [];
     const sink = new Writable({
@@ -469,7 +485,7 @@ describe('time limits (dsr.10.3)', () => {
         callback();
       },
     });
-    await limits.idleWrite(source(4, 60), 100, (guarded) => pipeline(guarded, sink));
+    await limits.idleWrite(source(4, 60), 100, (guarded) => pipeline(node(guarded), sink));
     assert.equal(Buffer.concat(taken).toString(), 'xxxx');
   });
   test('[bucket-t91] a download nobody reads fails after downloadIdleTimeoutMs and closes its source; a slow reader and 0 are never cut', async () => {
@@ -491,17 +507,17 @@ describe('time limits (dsr.10.3)', () => {
     const left = chunks();
     bucket.nextBody = left;
     const unread = await bucket.get('big.bin');
-    const error = await new Promise<unknown>((resolve) => unread.body.once('error', resolve));
+    await delay(200);
+    const error = await testTool.rejectionOf(unread.body.getReader().read());
     assert.ok(error instanceof BucketTimeoutError);
-    assert.ok(unread.body.destroyed);
     await testTool.settle(10);
     assert.ok(left.destroyed);
     // A reader that takes a chunk now and then, each within the limit, is never cut.
     bucket.nextBody = Readable.from(Array.from({ length: 8 }, () => Buffer.alloc(65_536, 'y')));
     const slow = await bucket.get('big.bin');
     let size = 0;
-    for await (const chunk of slow.body as AsyncIterable<Buffer>) {
-      size += chunk.length;
+    for await (const chunk of slow.body) {
+      size += chunk.byteLength;
       await delay(60);
     }
     assert.equal(size, 8 * 65_536);

@@ -19,7 +19,7 @@ import {
   type BucketListItem,
   type BucketListRequest,
   type BucketListResult,
-  type BucketObject,
+  type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
   type BucketSettings,
@@ -251,8 +251,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
       ...(write.cacheControl === undefined ? {} : { cacheControl: write.cacheControl }),
       user: { ...write.metadata },
     };
-    const body =
-      write.body instanceof Readable ? write.body : Readable.from([Buffer.from(write.body)]);
+    const body = write.body instanceof Uint8Array ? ReadableStream.from([write.body]) : write.body;
     return this._upload(native, key, metadata, body, write.canOverwrite);
   }
 
@@ -260,7 +259,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     native: BucketGridfsClient,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     const file = await this._newestOf(native, key);
     if (file === undefined) {
       throw new BucketReportedError(BucketObjectNotFoundError);
@@ -274,7 +273,10 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
         ? {}
         : { start: range.start, end: Math.min((range.end ?? file.length) + 1, file.length) }),
     });
-    return { info: this._infoOf(file), body: this.idleRead(body, this.requestTimeoutOf()) };
+    return {
+      info: this._infoOf(file),
+      body: this.idleRead(this._webOf(body), this.requestTimeoutOf()),
+    };
   }
 
   protected async statObject(
@@ -404,12 +406,11 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
       throw new BucketReportedError(BucketConflictError);
     }
     const download = native.gridfs.openDownloadStream(source._id);
-    const body = this.idleRead(download, this.requestTimeoutOf());
+    const body = this.idleRead(this._webOf(download), this.requestTimeoutOf());
     try {
       return await this._upload(native, to, source.metadata ?? {}, body, canOverwrite);
     } catch (e) {
       // A failed upload leaves the download where it stopped: its cursor is closed now.
-      body.destroy();
       download.destroy();
       throw e;
     }
@@ -479,12 +480,14 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     native: BucketGridfsClient,
     key: string,
     metadata: FileMetadata,
-    body: Readable,
+    body: ReadableStream<Uint8Array>,
     canOverwrite: boolean,
   ): Promise<string> {
     const upload = native.gridfs.openUploadStream(key, { metadata });
     try {
-      await this.idleWrite(body, this.requestTimeoutOf(), (guarded) => pipeline(guarded, upload));
+      await this.idleWrite(body, this.requestTimeoutOf(), (guarded) =>
+        pipeline(Readable.fromWeb(guarded), upload),
+      );
     } catch (e) {
       // The chunks written so far; the file document is written only at the end. After a stall
       // the server may not answer the abort either, so it is not waited for then.
@@ -550,6 +553,11 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
       .listCollections({ name }, { nameOnly: true, ...this._timeoutOf() })
       .toArray();
     return found.length > 0;
+  }
+
+  /** A download of MongoDB as the web stream the base guards. */
+  private _webOf(stream: Readable): ReadableStream<Uint8Array> {
+    return Readable.toWeb(stream) as ReadableStream<Uint8Array>;
   }
 
   /** What the storage knows of an object, from its file document. */

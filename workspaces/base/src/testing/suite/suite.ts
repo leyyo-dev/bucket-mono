@@ -135,6 +135,60 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
       assert.equal(text(await buffer(rest.body)), '789');
     });
 
+    test(`[bucket-t289] writes a web stream, an async iterable and a Node.js stream of text; a chunk that is no bytes is BucketInputError`, async () => {
+      const encoder = new TextEncoder();
+      const web = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('web '));
+          controller.enqueue(encoder.encode('stream'));
+          controller.close();
+        },
+      });
+      await bucket.put('web.txt', web);
+      assert.equal(text(await bucket.read('web.txt')), 'web stream');
+      await bucket.put(
+        'iterable.txt',
+        (async function* () {
+          // Each chunk comes later, as from a socket.
+          yield await Promise.resolve(encoder.encode('async '));
+          yield await Promise.resolve(encoder.encode('iterable'));
+        })(),
+      );
+      assert.equal(text(await bucket.read('iterable.txt')), 'async iterable');
+      const node = Readable.from([Buffer.from('çok '), Buffer.from('güzel')]);
+      node.setEncoding('utf8');
+      await bucket.put('node.txt', node);
+      assert.equal(text(await bucket.read('node.txt')), 'çok güzel');
+      const wrong = (async function* () {
+        yield await Promise.resolve(encoder.encode('x'));
+        yield await Promise.resolve(42 as unknown as Uint8Array);
+      })();
+      const error = await testTool.rejectionOf(bucket.put('wrong.txt', wrong));
+      assert.ok(error instanceof BucketInputError);
+      assert.equal(error.params['field'], 'body');
+    });
+
+    test(`[bucket-t290] a body is a web stream; nodeStream gives it as one Node.js stream`, async () => {
+      await bucket.put('both.txt', '0123456789');
+      const web = await bucket.get('both.txt');
+      assert.ok(web.body instanceof ReadableStream);
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of web.body) {
+        chunks.push(chunk);
+      }
+      assert.equal(text(Buffer.concat(chunks)), '0123456789');
+      const part = await bucket.get('both.txt', { range: { start: 3, end: 5 } });
+      const node = part.nodeStream();
+      assert.ok(node instanceof Readable);
+      assert.equal(part.nodeStream(), node);
+      assert.equal(text(await buffer(node)), '345');
+      const left = await bucket.get('both.txt');
+      await left.body.cancel();
+      const destroyed = (await bucket.get('both.txt')).nodeStream();
+      destroyed.destroy();
+      assert.equal(text(await bucket.read('both.txt')), '0123456789');
+    });
+
     test(`[bucket-t49] tells whether an object exists`, async () => {
       assert.equal(await bucket.exists('bytes.bin'), true);
       assert.equal(await bucket.exists('missing.bin'), false);

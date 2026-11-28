@@ -460,7 +460,7 @@ describe('get bodies', () => {
     return Buffer.concat(chunks).toString('utf8');
   }
 
-  test('[bucket-t228] a web ReadableStream body (fetch handler, edge runtimes) is read as a Node stream', async () => {
+  test('[bucket-t228] a web ReadableStream body (fetch handler, edge runtimes) is taken as it is', async () => {
     const bucket = BucketS3.create('web-body').configure(OPTIONS).attach();
     const web = new ReadableStream<Uint8Array>({
       start(controller) {

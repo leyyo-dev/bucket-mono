@@ -322,11 +322,11 @@ describe('reads', () => {
         readObject(
           native: Storage,
           key: string,
-        ): Promise<{ info: { size: number }; body: Readable }>;
+        ): Promise<{ info: { size: number }; body: ReadableStream<Uint8Array> }>;
       }
     ).readObject(fake, 'a.txt');
-    const chunks: Buffer[] = [];
-    for await (const chunk of object.body as AsyncIterable<Buffer>) {
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of object.body) {
       chunks.push(chunk);
     }
     assert.equal(asked.at(-1), '7');
@@ -348,7 +348,8 @@ describe('time limits (dsr.10.3)', () => {
         writeObject(native: Storage, key: string, write: object): Promise<string>;
       }
     ).writeObject(fake, 'a.txt', {
-      body,
+      // A driver gets every stream body as a web stream.
+      body: Readable.toWeb(body),
       contentType: 'text/plain',
       metadata: {},
       canOverwrite: true,

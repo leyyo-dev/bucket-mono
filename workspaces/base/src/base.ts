@@ -1,4 +1,4 @@
-import { PassThrough, pipeline, Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
@@ -24,6 +24,7 @@ import { BucketTimeoutError } from './bucket-timeout.error.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
 import { BucketConfig } from './config/bucket.config.ts';
 import { bucketHooks, type BucketHook } from './hooks.ts';
+import { BodyStream } from './body-stream.ts';
 import { IdleGuard, UnreadGuard } from './idle-guard.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
 import type { BucketAuthenticationError } from './bucket-authentication.error.ts';
@@ -45,8 +46,12 @@ export type BucketErrorClass =
   | typeof BucketObjectTooLargeError
   | typeof BucketStorageError;
 
-/** What `put` writes: text (UTF-8), bytes or a Node.js stream. */
-export type BucketBody = string | Uint8Array | Readable;
+/**
+ * What `put` writes: text (UTF-8), bytes, a web stream, an async iterable of bytes, or a Node.js
+ * stream (`Readable`, also when it gives text chunks).
+ */
+export type BucketBody =
+  string | Uint8Array | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array> | Readable;
 
 /**
  * The user metadata of an object. Names are lowercase letters, digits and `_`, starting with a
@@ -128,8 +133,21 @@ export interface BucketReadOptions {
 export interface BucketObject {
   /** What the storage knows of the object. */
   readonly info: BucketObjectInfo;
-  /** The content; read it to the end or destroy it. */
-  readonly body: Readable;
+  /** The content as a web stream; read it to the end or cancel it. */
+  readonly body: ReadableStream<Uint8Array>;
+  /**
+   * The content as a Node.js stream, for Node.js code (`pipeline`, `res.pipe`); read it to the end
+   * or destroy it. It takes over `body`, so read one of the two; every call gives the same stream.
+   */
+  nodeStream(): Readable;
+}
+
+/** What a driver reads: what the storage knows of an object and its content as a web stream. */
+export interface BucketRead {
+  /** What the storage knows of the object; its key is full. */
+  readonly info: BucketObjectInfo;
+  /** The content; Node.js streams of a library become web streams with `Readable.toWeb`. */
+  readonly body: ReadableStream<Uint8Array>;
 }
 
 /** How `list` lists objects. */
@@ -209,8 +227,12 @@ export interface BucketSignOptions {
 
 /** What a driver writes: the body and the options of `put`, completed and checked. */
 export interface BucketWrite {
-  /** Bytes or a stream; text is already bytes. */
-  readonly body: Uint8Array | Readable;
+  /**
+   * Bytes or a web stream; text is already bytes, and every stream the caller gave (an async
+   * iterable, a Node.js stream) is a web stream here. A library that needs a Node.js stream gets
+   * `Readable.fromWeb(body)`.
+   */
+  readonly body: Uint8Array | ReadableStream<Uint8Array>;
   /** The media type. */
   readonly contentType: string;
   /** The `Content-Disposition`. */
@@ -730,13 +752,15 @@ export abstract class BucketBase<
     if (body instanceof Readable) {
       // A driver reads the stream only after its own awaits (a check, an open file, a session):
       // an error of the stream before then (a file that does not exist) would have no listener
-      // and end the process. The error stays on the stream, and the driver's pipeline throws it.
+      // and end the process. The error stays on the stream, and its first read throws it.
       body.on('error', () => undefined);
     }
     return this._measure('put', async () => {
+      let source: BodyStream | undefined;
       try {
+        source = this._sourceOf(body);
         const full = this._keyOf(key, 'put');
-        const write = this._writeOf(body, options);
+        const write = this._writeOf(body, source, options);
         const native = await this._nativeFor('put');
         try {
           return { key, etag: await this.writeObject(native, full, write) };
@@ -745,9 +769,7 @@ export abstract class BucketBase<
         }
       } catch (e) {
         // A stream that was not written whole is closed, so its file or socket does not stay open.
-        if (body instanceof Readable) {
-          body.destroy();
-        }
+        source?.abort();
         throw e;
       }
     });
@@ -763,37 +785,19 @@ export abstract class BucketBase<
    */
   async get(key: string, options: BucketGetOptions = {}): Promise<BucketObject> {
     const outcome = this._begin('get');
-    let object: BucketObject;
     try {
-      object = await this._open(key, options);
+      // Without an error the body ended or the caller stopped reading it.
+      return await this._open(key, options, (e) => {
+        if (e === undefined) {
+          outcome.done();
+        } else {
+          outcome.failed(e);
+        }
+      });
     } catch (e) {
       outcome.failed(e);
       throw e;
     }
-    const { body } = object;
-    let isSettled = false;
-    const settle = (e?: unknown): void => {
-      if (isSettled) {
-        return;
-      }
-      isSettled = true;
-      if (e === undefined) {
-        outcome.done();
-      } else {
-        outcome.failed(e);
-      }
-    };
-    body.once('end', () => {
-      settle();
-    });
-    body.once('error', (e: unknown) => {
-      settle(e);
-    });
-    body.once('close', () => {
-      // Closed after an error, the error was first; without one the caller stopped reading.
-      settle();
-    });
-    return object;
   }
 
   /**
@@ -816,20 +820,36 @@ export abstract class BucketBase<
       const tooLarge = (): BucketObjectTooLargeError =>
         new BucketObjectTooLargeError({ ...this._paramsOf('get', key), maxBytes });
       if (object.info.size > maxBytes) {
-        object.body.destroy();
+        await object.body.cancel().catch(() => undefined);
         throw tooLarge();
       }
-      const chunks: Buffer[] = [];
+      const reader = object.body.getReader();
+      const chunks: Uint8Array[] = [];
       let size = 0;
-      // The size of the info may be stale; the bytes read count. Leaving the loop destroys the body.
-      for await (const chunk of object.body as AsyncIterable<Buffer>) {
-        size += chunk.length;
-        if (size > maxBytes) {
-          throw tooLarge();
+      // The size of the info may be stale; the bytes read count. A failed read cancels the body.
+      try {
+        for (;;) {
+          const result = await reader.read();
+          if (result.done) {
+            break;
+          }
+          size += result.value.byteLength;
+          if (size > maxBytes) {
+            throw tooLarge();
+          }
+          chunks.push(result.value);
         }
-        chunks.push(chunk);
+      } catch (e) {
+        await reader.cancel(e).catch(() => undefined);
+        throw e;
       }
-      return new Uint8Array(Buffer.concat(chunks, size));
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return bytes;
     });
   }
 
@@ -1061,34 +1081,33 @@ export abstract class BucketBase<
   /**
    * The body of a download that fails with `BucketTimeoutError` when the storage sends nothing for
    * `ms` while it is read; a slow reader never trips it, so a large download is never cut. `0`
-   * gives the body as it is.
+   * gives the body as it is. A Node.js stream of a library goes in as `Readable.toWeb(stream)`.
    */
-  protected idleRead(source: Readable, ms: number): Readable {
+  protected idleRead(source: ReadableStream<Uint8Array>, ms: number): ReadableStream<Uint8Array> {
     if (ms <= 0) {
       return source;
     }
-    const guard: IdleGuard = new IdleGuard(ms, 'read', () => {
-      guard.destroy(this._idleError(ms, 'download'));
+    const guard: IdleGuard = new IdleGuard(source, {
+      ms,
+      mode: 'read',
+      onIdle: () => {
+        guard.fail(this._idleError(ms, 'download'));
+      },
+      errorOf: (e) => this._streamError(e),
     });
-    source.on('error', (e: unknown) => {
-      guard.destroy(this._streamError(e));
-    });
-    guard.on('close', () => {
-      source.destroy();
-    });
-    return source.pipe(guard);
+    return guard.readable;
   }
 
   /**
    * Runs an upload of `body` (`write` gets the stream to upload) and fails it with
    * `BucketTimeoutError` when the storage takes no bytes for `ms`, or does not answer within `ms`
    * of the last byte; a slow source never trips it, so a large upload is never cut. `0` runs the
-   * upload without a limit.
+   * upload without a limit. A library that needs a Node.js stream gets `Readable.fromWeb(body)`.
    */
   protected async idleWrite<T>(
-    body: Readable,
+    body: ReadableStream<Uint8Array>,
     ms: number,
-    write: (body: Readable) => Promise<T>,
+    write: (body: ReadableStream<Uint8Array>) => Promise<T>,
   ): Promise<T> {
     if (ms <= 0) {
       return write(body);
@@ -1097,21 +1116,18 @@ export abstract class BucketBase<
     const expired = new Promise<never>((_resolve, reject) => {
       onIdle = reject;
     });
-    const guard: IdleGuard = new IdleGuard(ms, 'write', () => {
-      const e = this._idleError(ms, 'upload');
-      onIdle(e);
-      // Still uploading, the error stops the pipeline of the driver and the storage's stream.
-      guard.destroy(e);
+    const guard: IdleGuard = new IdleGuard(body, {
+      ms,
+      mode: 'write',
+      onIdle: () => {
+        const e = this._idleError(ms, 'upload');
+        onIdle(e);
+        // Still uploading, the error stops the driver's read of the body and cancels the body.
+        guard.fail(e);
+      },
+      errorOf: (e) => this._streamError(e),
     });
-    // A pipeline, not a pipe: a body that failed before (a file that does not exist, read only
-    // after the driver's own awaits) fails the guard at once instead of leaving it waiting.
-    // Node gives `undefined`, not the `null` of its types, when the body ended well.
-    pipeline(body, guard, (e: unknown) => {
-      if (e !== undefined && e !== null) {
-        guard.destroy(this._streamError(e));
-      }
-    });
-    const work = write(guard);
+    const work = write(guard.readable);
     // The work of a stalled storage may settle later; its error then has nobody to go to.
     work.catch(() => undefined);
     try {
@@ -1137,7 +1153,7 @@ export abstract class BucketBase<
   /** Writes an object of the full key and gives its entity tag. */
   protected abstract writeObject(native: N, key: string, write: BucketWrite): Promise<string>;
   /** Opens an object of the full key; its info carries the full key. */
-  protected abstract readObject(native: N, key: string, range?: BucketRange): Promise<BucketObject>;
+  protected abstract readObject(native: N, key: string, range?: BucketRange): Promise<BucketRead>;
   /** What the storage knows of an object of the full key, or `undefined` when there is none. */
   protected abstract statObject(native: N, key: string): Promise<BucketObjectInfo | undefined>;
   /** A page of objects; keys and prefixes are full. */
@@ -1156,8 +1172,15 @@ export abstract class BucketBase<
   /** The error class of a library error; `undefined` for `BucketStorageError`. */
   protected abstract errorClassOf(e: unknown): BucketErrorClass | undefined;
 
-  /** Opens an object: the work of `get` and `read`. */
-  private async _open(key: string, options: BucketGetOptions): Promise<BucketObject> {
+  /**
+   * Opens an object: the work of `get` and `read`. `onSettle` hears once when the body is done:
+   * without an argument when it ended or its reader stopped, with the error when it failed.
+   */
+  private async _open(
+    key: string,
+    options: BucketGetOptions,
+    onSettle?: (e?: unknown) => void,
+  ): Promise<BucketObject> {
     const full = this._keyOf(key, 'get');
     const range = options.range;
     if (range !== undefined && !this._isRange(range)) {
@@ -1168,13 +1191,22 @@ export abstract class BucketBase<
       });
     }
     const native = await this._nativeFor('get');
-    let object: BucketObject;
+    let object: BucketRead;
     try {
       object = await this.readObject(native, full, range);
     } catch (e) {
       throw this.mapError(e, 'get', key);
     }
-    return { info: { ...object.info, key }, body: this._bodyOf(object.body, key) };
+    const body = this._bodyOf(object.body, key, onSettle);
+    let node: Readable | undefined;
+    return {
+      info: { ...object.info, key },
+      body,
+      nodeStream: () => {
+        node ??= Readable.fromWeb(body);
+        return node;
+      },
+    };
   }
 
   /** What the storage knows of an object, or `undefined`: the work of `stat` and `exists`. */
@@ -1195,17 +1227,18 @@ export abstract class BucketBase<
    * takes no bytes for `downloadIdleTimeoutMs` while bytes wait for it fails with
    * `BucketTimeoutError`, which destroys the source and gives back what holds it open.
    */
-  private _bodyOf(source: Readable, key: string): Readable {
+  private _bodyOf(
+    source: ReadableStream<Uint8Array>,
+    key: string,
+    onSettle?: (e?: unknown) => void,
+  ): ReadableStream<Uint8Array> {
     const ms = this.resolved().downloadIdleTimeoutMs ?? DEFAULT_DOWNLOAD_IDLE_MS;
-    const body = ms > 0 ? new UnreadGuard(ms, () => this._unreadError(ms, key)) : new PassThrough();
-    source.on('error', (e: unknown) => {
-      body.destroy(this.mapError(e, 'get', key));
-    });
-    body.on('close', () => {
-      source.destroy();
-    });
-    source.pipe(body);
-    return body;
+    return new UnreadGuard(source, {
+      ms,
+      unreadError: () => this._unreadError(ms, key),
+      errorOf: (e) => this.mapError(e, 'get', key),
+      ...(onSettle === undefined ? {} : { onSettle }),
+    }).readable;
   }
 
   /** The failure of a download its reader left unread. */
@@ -1265,14 +1298,35 @@ export abstract class BucketBase<
     );
   }
 
-  /** The write of `put`: text as bytes, the defaults, the metadata checked. */
-  private _writeOf(body: BucketBody, options: BucketPutOptions): BucketWrite {
-    const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body;
-    if (!(bytes instanceof Uint8Array) && !(bytes instanceof Readable)) {
+  /**
+   * The stream of a stream body of `put`; `undefined` for text and bytes.
+   * @throws {BucketInputError} for a body that is none of them.
+   */
+  private _sourceOf(body: BucketBody): BodyStream | undefined {
+    if (typeof body === 'string' || body instanceof Uint8Array) {
+      return undefined;
+    }
+    const wrong = (): BucketInputError =>
+      new BucketInputError({ ...this._paramsOf('put'), field: 'body', reason: 'wrong-type' });
+    if (!BodyStream.isSource(body)) {
+      throw wrong();
+    }
+    return new BodyStream(body, wrong);
+  }
+
+  /** The write of `put`: text as bytes, a stream as its web stream, the defaults, the metadata checked. */
+  private _writeOf(
+    body: BucketBody,
+    source: BodyStream | undefined,
+    options: BucketPutOptions,
+  ): BucketWrite {
+    const text = typeof body === 'string' ? new TextEncoder().encode(body) : undefined;
+    const bytes = source?.stream ?? text ?? (body instanceof Uint8Array ? body : undefined);
+    if (bytes === undefined) {
       throw new BucketInputError({ ...this._paramsOf('put'), field: 'body', reason: 'wrong-type' });
     }
     const canOverwrite = options.canOverwrite ?? true;
-    if (!canOverwrite && bytes instanceof Readable) {
+    if (!canOverwrite && source !== undefined) {
       throw new DeveloperError(
         'leyyo.bucket.stream-create-only',
         'canOverwrite: false needs a text or bytes body, not a stream',

@@ -19,7 +19,7 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
-  type BucketObject,
+  type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
   type BucketSettings,
@@ -180,11 +180,11 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       },
       ...(write.canOverwrite ? {} : CREATE_ONLY),
     };
-    if (write.body instanceof Readable) {
+    if (!(write.body instanceof Uint8Array)) {
       // A resumable upload goes through gaxios, whose timeout would limit the whole upload; the
       // stream is limited where the storage stalls instead.
       await this.idleWrite(write.body, this.requestTimeoutOf(), (body) =>
-        pipeline(body, file.createWriteStream(options)),
+        pipeline(Readable.fromWeb(body), file.createWriteStream(options)),
       );
     } else {
       await file.save(Buffer.from(write.body), { ...options, resumable: false });
@@ -196,7 +196,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     native: Storage,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     const [metadata] = await this._fileOf(native, key).getMetadata();
     const info = this._infoOf(key, metadata);
     if (range !== undefined && range.start >= info.size) {
@@ -209,7 +209,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       ...(range === undefined ? {} : { start: range.start, validation: false as const }),
       ...(range?.end === undefined ? {} : { end: range.end }),
     });
-    return { info, body };
+    return { info, body: Readable.toWeb(body) as ReadableStream<Uint8Array> };
   }
 
   protected async statObject(native: Storage, key: string): Promise<BucketObjectInfo | undefined> {

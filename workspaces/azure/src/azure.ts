@@ -29,7 +29,7 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
-  type BucketObject,
+  type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
   type BucketSettings,
@@ -229,9 +229,14 @@ export class BucketAzure extends BucketBase<
       ...(write.canOverwrite ? {} : CREATE_ONLY),
     };
     const answer =
-      write.body instanceof Readable
-        ? await blob.uploadStream(write.body, STREAM_BUFFER_BYTES, STREAM_CONCURRENCY, options)
-        : await blob.upload(write.body, write.body.byteLength, options);
+      write.body instanceof Uint8Array
+        ? await blob.upload(write.body, write.body.byteLength, options)
+        : await blob.uploadStream(
+            Readable.fromWeb(write.body),
+            STREAM_BUFFER_BYTES,
+            STREAM_CONCURRENCY,
+            options,
+          );
     return this.etagOf(answer.etag);
   }
 
@@ -239,7 +244,7 @@ export class BucketAzure extends BucketBase<
     native: BlobServiceClient,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     const answer = await this._blobOf(native, key).download(
       range?.start ?? 0,
       range?.end === undefined ? undefined : range.end - range.start + 1,
@@ -249,7 +254,10 @@ export class BucketAzure extends BucketBase<
       throw new BucketReportedError(BucketStorageError);
     }
     // The time limit of a request ends with the headers; the body is limited where it stalls.
-    const body = this.idleRead(stream, this.requestTimeoutOf());
+    const body = this.idleRead(
+      Readable.toWeb(stream) as ReadableStream<Uint8Array>,
+      this.requestTimeoutOf(),
+    );
     const total = /\/(\d+)$/.exec(answer.contentRange ?? '')?.[1];
     return {
       info: this._infoOf(key, {

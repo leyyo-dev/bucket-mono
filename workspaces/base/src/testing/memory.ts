@@ -1,6 +1,5 @@
 import type { HookSet } from '@leyyo/core';
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import {
   BucketBase,
@@ -14,7 +13,7 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
-  type BucketObject,
+  type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
   type BucketOptions,
@@ -119,7 +118,7 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
     native: MemoryObjects,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     const entry = native.get(key);
     if (entry === undefined) {
       return Promise.reject(this.failure(BucketObjectNotFoundError, 'get', key));
@@ -132,7 +131,7 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
       range === undefined
         ? entry.data
         : entry.data.subarray(range.start, Math.min(size, (range.end ?? size - 1) + 1));
-    return Promise.resolve({ info: entry.info, body: Readable.from([Buffer.from(data)]) });
+    return Promise.resolve({ info: entry.info, body: ReadableStream.from([data.slice()]) });
   }
 
   protected statObject(native: MemoryObjects, key: string): Promise<BucketObjectInfo | undefined> {

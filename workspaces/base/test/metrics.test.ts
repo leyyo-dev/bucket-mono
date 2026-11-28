@@ -10,7 +10,7 @@ import {
   BucketSetup,
   BucketUnavailableError,
   type BucketHook,
-  type BucketObject,
+  type BucketRead,
   type BucketOptions,
   type BucketRange,
   type BucketSettings,
@@ -40,7 +40,7 @@ class BreakingBucket extends FakeBucket {
     native: MemoryObjects,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     const object = await super.readObject(native, key, range);
     const body = Readable.from(
       (async function* () {
@@ -49,7 +49,7 @@ class BreakingBucket extends FakeBucket {
         throw fakeLibraryError('network', 'ECONNRESET');
       })(),
     );
-    return { info: object.info, body };
+    return { info: object.info, body: Readable.toWeb(body) as ReadableStream<Uint8Array> };
   }
 }
 
@@ -122,7 +122,10 @@ describe('get', () => {
     const object = await bucket.get('a.bin');
     // Nothing is recorded while the body is still being read.
     assert.equal(countOf(infra, 'bucket_operations_total', { op: 'get' }), 0);
-    const failure = await object.body.toArray().catch((e: unknown) => e);
+    const failure = await object
+      .nodeStream()
+      .toArray()
+      .catch((e: unknown) => e);
     assert.ok(failure instanceof BucketUnavailableError);
     const ops = 'bucket_operations_total';
     assert.equal(countOf(infra, ops, { connection: 'downloads', op: 'get', result: 'error' }), 1);
@@ -138,11 +141,11 @@ describe('get', () => {
     await bucket.put('a.txt', 'x'.repeat(10));
     const whole = await bucket.get('a.txt');
     assert.equal(
-      Buffer.concat((await whole.body.toArray()) as Buffer[]).toString(),
+      Buffer.concat((await whole.nodeStream().toArray()) as Buffer[]).toString(),
       'x'.repeat(10),
     );
     const left = await bucket.get('a.txt');
-    left.body.destroy();
+    await left.body.cancel();
     await testTool.settle(5);
     assert.equal(
       countOf(infra, 'bucket_operations_total', { connection: 'reads', op: 'get', result: 'ok' }),

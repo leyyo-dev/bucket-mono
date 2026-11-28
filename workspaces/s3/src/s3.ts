@@ -1,6 +1,5 @@
 import type { S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
 import { Readable } from 'node:stream';
-import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
@@ -19,7 +18,7 @@ import {
   type BucketLinkRequest,
   type BucketListRequest,
   type BucketListResult,
-  type BucketObject,
+  type BucketRead,
   type BucketObjectInfo,
   type BucketRange,
   type BucketSettings,
@@ -238,9 +237,12 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     ) {
       throw new BucketReportedError(BucketConflictError);
     }
-    if (write.body instanceof Readable) {
+    if (!(write.body instanceof Uint8Array)) {
       const { Upload } = await s3Sdk.storage();
-      const upload = new Upload({ client: native, params: { ...params, Body: write.body } });
+      const upload = new Upload({
+        client: native,
+        params: { ...params, Body: Readable.fromWeb(write.body) },
+      });
       const done = await upload.done();
       return this.etagOf(done.ETag);
     }
@@ -263,7 +265,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     native: S3Client,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     // The limit ends with the headers: send gives the answer with them, and the body is
     // limited by the idle guards of the base, so a large download is never cut.
     const { GetObjectCommand } = await s3Sdk.client();
@@ -296,19 +298,19 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   }
 
   /**
-   * The body of a get as a Node stream. The SDK gives a Node `Readable` on Node.js, but a web
-   * `ReadableStream` (or a `Blob`) where it runs on the fetch handler (edge runtimes, newer
-   * builds); those are converted with `Readable.fromWeb`. Anything else is `undefined`.
+   * The body of a get as a web stream. The SDK gives a Node `Readable` on Node.js, converted with
+   * `Readable.toWeb`, but a web `ReadableStream` (or a `Blob`) where it runs on the fetch handler
+   * (edge runtimes, newer builds), taken as it is. Anything else is `undefined`.
    */
-  private _streamOf(body: unknown): Readable | undefined {
+  private _streamOf(body: unknown): ReadableStream<Uint8Array> | undefined {
     if (body instanceof Readable) {
-      return body;
+      return Readable.toWeb(body) as ReadableStream<Uint8Array>;
     }
     if (body instanceof ReadableStream) {
-      return Readable.fromWeb(body);
+      return body as ReadableStream<Uint8Array>;
     }
     if (body instanceof Blob) {
-      return Readable.fromWeb(body.stream() as WebReadableStream);
+      return body.stream();
     }
     return undefined;
   }

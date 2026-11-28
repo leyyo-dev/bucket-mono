@@ -1,4 +1,4 @@
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import type { HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
@@ -8,7 +8,7 @@ import {
   BucketUnavailableError,
   type BucketErrorClass,
   BucketSetup,
-  type BucketObject,
+  type BucketRead,
   type BucketOptions,
   type BucketRange,
   type BucketSettings,
@@ -115,7 +115,7 @@ export class FakeBucket extends BucketMemory {
     native: MemoryObjects,
     key: string,
     range?: BucketRange,
-  ): Promise<BucketObject> {
+  ): Promise<BucketRead> {
     if (this.isDropped) {
       throw fakeLibraryError('network', 'dropped');
     }
@@ -125,8 +125,8 @@ export class FakeBucket extends BucketMemory {
     if (body === undefined) {
       return object;
     }
-    object.body.destroy();
-    return { info: object.info, body };
+    await object.body.cancel();
+    return { info: object.info, body: Readable.toWeb(body) as ReadableStream<Uint8Array> };
   }
 
   protected override errorClassOf(e: unknown): BucketErrorClass | undefined {
