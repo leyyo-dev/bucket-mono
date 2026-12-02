@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-minio",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "description": "The MinIO driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -58,12 +58,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.112",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/bucket": "^2.0.0",
     "@leyyo/bucket-s3": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.112",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/bucket": "*",
     "@leyyo/bucket-s3": "*",
     "@leyyo/test": "^2.0.27"

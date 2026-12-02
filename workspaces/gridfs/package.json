@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-gridfs",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "The MongoDB GridFS driver of the Leyyo bucket base, on @leyyo/document-mongodb",
   "keywords": [
     "leyyo",
@@ -58,7 +58,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.112",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/bucket": "^2.0.0",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-mongodb": "^2.0.12"
@@ -66,7 +66,7 @@
   "devDependencies": {
     "@leyyo/bucket": "*",
     "@leyyo/bucket-testing": "*",
-    "@leyyo/core": "^2.0.112",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-mongodb": "^2.0.12",
     "@leyyo/test": "^2.0.27"
