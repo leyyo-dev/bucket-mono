@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-azure",
-  "version": "2.0.23",
+  "version": "2.0.24",
   "description": "The Azure Blob Storage driver of the Leyyo bucket base, on @azure/storage-blob",
   "keywords": [
     "leyyo",
@@ -63,15 +63,15 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/bucket": "^2.0.0",
+    "@leyyo/bucket": "^2.0.40",
     "@leyyo/cloud-azure": "^0.1.0",
-    "@leyyo/core": "^2.0.141"
+    "@leyyo/core": "^2.0.144"
   },
   "devDependencies": {
     "@leyyo/bucket": "*",
     "@leyyo/bucket-testing": "*",
     "@leyyo/cloud-azure": "^0.1.0",
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.144",
     "@leyyo/test": "^2.0.27"
   },
   "dependencies": {

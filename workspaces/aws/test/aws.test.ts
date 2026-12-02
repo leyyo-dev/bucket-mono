@@ -79,7 +79,7 @@ describe('config', () => {
 
   test('[bucket-t27] reads BUCKET_AWS_*, the variables of the AWS SDK as aliases', () => {
     vi.stubEnv('AWS_REGION', 'eu-west-1');
-    vi.stubEnv('AWS_ENDPOINT_URL', 'http://localstack:4566');
+    vi.stubEnv('AWS_ENDPOINT_URL', 'https://localstack:4566');
     vi.stubEnv('BUCKET_AWS_NAME', 'files');
     vi.stubEnv('BUCKET_AWS_REGION', undefined);
     vi.stubEnv('BUCKET_AWS_ENDPOINT', undefined);
@@ -89,7 +89,7 @@ describe('config', () => {
     testMatch.like(main.$leyyo.options(), {
       name: 'files',
       region: 'eu-west-1',
-      endpoint: 'http://localstack:4566',
+      endpoint: 'https://localstack:4566',
     });
   });
 

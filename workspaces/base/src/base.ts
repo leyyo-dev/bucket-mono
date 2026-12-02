@@ -10,6 +10,9 @@ import {
   networkErrors,
   sourceHookTool,
   sourceSettings,
+  transportPolicy,
+  type TransportInsecure,
+  type TransportTls,
   type ErrorParams,
   type HookSet,
   type SourceSettings,
@@ -369,6 +372,31 @@ export interface BucketOptions {
    * (`leyyo.bucket.create-request`).
    */
   readonly connectionScope?: BucketConnectionScope | undefined;
+  /**
+   * The exception of the connection from the transport policy of `@leyyo/core` (`transportPolicy`,
+   * common-1660): an address of the driver that leaves the machine without verified TLS (an
+   * `http://` base URL or endpoint off loopback) is refused at attach, or at start for a config,
+   * unless the connection has `insecure: { reason }` (`BUCKET_<DRIVER>_INSECURE_REASON`). The
+   * reason is required in `staging` and `production`; every exception is warned about once and
+   * listed in the health output (`transport-exceptions`).
+   */
+  readonly insecure?: TransportInsecure | undefined;
+}
+
+/**
+ * An address a driver opens, as it reports it to the transport policy of `@leyyo/core`
+ * (`transportOf`).
+ */
+export interface BucketTransport {
+  /** The URL or `host[:port]` the driver connects to, after its defaults. */
+  readonly address: string;
+  /**
+   * How it is protected as the driver opens it; read from the scheme when missing: `https:` (and
+   * `wss:`) is `verified`, anything else `none`.
+   */
+  readonly tls?: TransportTls | undefined;
+  /** Whether it carries credentials (a key, a token, a signature); `true` when missing. */
+  readonly hasCredentials?: boolean | undefined;
 }
 
 /**
@@ -555,6 +583,7 @@ export abstract class BucketBase<
     this._bucketHooks = hooks;
     if ('options' in settings) {
       this._checkScope(settings.options);
+      this._reportTransport(settings.options);
     }
   }
 
@@ -595,6 +624,51 @@ export abstract class BucketBase<
   }
 
   /**
+   * The addresses the driver opens with `options`, after its defaults, for the transport policy of
+   * `@leyyo/core` (common-1660): checked at attach for options given in code, when the config is
+   * read for a config section (at start). None by default: a driver without a network, or one that
+   * checks its own connection.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the default reads nothing; drivers override it
+  protected transportOf(_options: O): readonly BucketTransport[] {
+    return [];
+  }
+
+  /**
+   * The `insecure` option of the connection for an `HttpClient` of `@leyyo/http`, which checks its
+   * `baseUrl` again when it is made: spread into its options, empty without an exception.
+   */
+  protected insecureOption(): { readonly insecure?: TransportInsecure } {
+    const { insecure } = this.resolved();
+    return insecure?.reason === undefined ? {} : { insecure };
+  }
+
+  /**
+   * Reports the addresses of `transportOf` to the transport policy of `@leyyo/core`.
+   * @throws {DeveloperError} `leyyo.core.transport.refused` off loopback without verified TLS and
+   * without an exception, `leyyo.core.transport.no-reason` for one without a reason in `staging` or
+   * `production`.
+   */
+  private _reportTransport(options: O): void {
+    const prefix = `BUCKET_${this.tech.replace(/-/g, '_').toUpperCase()}`;
+    for (const i of this.transportOf(options)) {
+      if (i.address.trim() === '') {
+        // A missing address is the driver's own error, at its open.
+        continue;
+      }
+      transportPolicy.check({
+        kind: this.tech,
+        name: this.name,
+        address: i.address,
+        tls: i.tls ?? (/^(https|wss):/i.test(i.address) ? 'verified' : 'none'),
+        hasCredentials: i.hasCredentials ?? true,
+        insecure: options.insecure,
+        setting: `the address of the bucket connection (${prefix}_*), or ${prefix}_INSECURE_REASON`,
+      });
+    }
+  }
+
+  /**
    * The options, resolved once and checked: those given in code, or the values of the config, read
    * after the config is loaded. Drivers read them when they open, never in their constructor.
    * @throws {ConfigLoadError}, {DeveloperError} `leyyo.core.config.wrong-config`,
@@ -609,6 +683,7 @@ export abstract class BucketBase<
       if (!('options' in read)) {
         // Options in code were checked at attach; a driver may turn the config's values.
         this._checkScope(options);
+        this._reportTransport(options);
       }
       this._bucketPrefix = this._prefixOf(options.prefix);
       this._bucketResolved = options;

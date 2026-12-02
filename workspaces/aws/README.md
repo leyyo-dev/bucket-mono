@@ -61,6 +61,8 @@ the client options of the AWS SDK. Without credentials the SDK's default chain g
 sources, a role option without `roleArn`) fail at connect with a `DeveloperError`
 (`leyyo.cloud.aws.*`).
 
+Since 2026-12-02 (common-1660) a plain `http://` `endpoint` off loopback is refused when the bucket is attached, or at start for a config (`leyyo.core.transport.refused`): the request signatures and the objects would cross the network in plain text. A storage on this machine (`http://localhost:9000`, a `my-*` container) needs nothing; another one goes over `https://`, or states why plain text is safe: `insecure: { reason }` (`BUCKET_AWS_INSECURE_REASON`) for this bucket, or `TRANSPORT_TRUSTED_HOSTS` with `TRANSPORT_TRUSTED_REASON` for a network behind a mesh doing mTLS.
+
 <!-- lists:start -->
 
 ## Environment variables

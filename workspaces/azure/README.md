@@ -110,6 +110,8 @@ list is committed with (a few KB at most), and a block id is the nonce, the part
 part's MD5. Uncommitted blocks cannot be removed on their own: `abortMultipart` does nothing and
 Azure drops them after 7 days, and a part written after an abort or a completion is not refused.
 
+Since 2026-12-02 (common-1660) a plain `http://` blob endpoint (`url`, or the `BlobEndpoint` or `DefaultEndpointsProtocol=http` of a connection string; `UseDevelopmentStorage=true` is Azurite on this machine) off loopback is refused when the bucket is attached, or at start for a config (`leyyo.core.transport.refused`): the request signatures and the objects would cross the network in plain text. A storage on this machine (`http://localhost:9000`, a `my-*` container) needs nothing; another one goes over `https://`, or states why plain text is safe: `insecure: { reason }` (`BUCKET_AZURE_INSECURE_REASON`) for this bucket, or `TRANSPORT_TRUSTED_HOSTS` with `TRANSPORT_TRUSTED_REASON` for a network behind a mesh doing mTLS. The SAS of a `url` is never shown in the report.
+
 <!-- lists:start -->
 
 ## Environment variables

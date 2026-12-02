@@ -1,6 +1,14 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError, envSource, registry, Sealed, type AnyClass } from '@leyyo/core';
+import {
+  config,
+  DeveloperError,
+  envSource,
+  registry,
+  Sealed,
+  transportPolicy,
+  type AnyClass,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket-testing';
@@ -49,10 +57,33 @@ export function s3VendorSuite(target: S3VendorTarget): void {
   });
 
   describe('setup', () => {
+    test(`[bucket-t307] ${target.label}: a plain http:// endpoint off loopback is refused at attach in production, accepted with insecure`, () => {
+      config.load({ sources: [testTool.source({ DEPLOY_ENV: 'production' })] });
+      try {
+        const endpoint = 'http://objects.velo.example:9000';
+        assert.equal(
+          testTool.codeOf(() => driver.create('plain').configure({ name: 'x', endpoint }).attach()),
+          'leyyo.core.transport.refused',
+        );
+        driver
+          .create('excepted')
+          .configure({ name: 'x', endpoint, insecure: { reason: 'a closed storage network' } })
+          .attach();
+        driver.create('local').configure({ name: 'x', endpoint: 'http://127.0.0.1:9000' }).attach();
+        testMatch.like(transportPolicy.exceptions(), [
+          { kind: target.tech, name: 'excepted', reason: 'a closed storage network' },
+        ]);
+        assert.equal(transportPolicy.exceptions().length, 1);
+      } finally {
+        config.$testReset();
+        transportPolicy.$testReset();
+      }
+    });
+
     test(`[bucket-t197] the preset of ${target.label}, the options over it; an endpoint is needed`, async () => {
       const bucket = driver
         .create('preset')
-        .configure({ name: 'x', endpoint: 'http://s3:9000', region: 'eu-1' })
+        .configure({ name: 'x', endpoint: 'https://s3:9000', region: 'eu-1' })
         .attach();
       assert.equal(bucket.tech, target.tech);
       testMatch.like(clientConfigOf(bucket), { ...target.preset, region: 'eu-1' });
@@ -94,21 +125,21 @@ export function s3VendorSuite(target: S3VendorTarget): void {
 
     test(`[bucket-t198] the main bucket reads ${prefix}_*, another name its own keys`, () => {
       vi.stubEnv(`${prefix}_NAME`, 'files');
-      vi.stubEnv(`${prefix}_ENDPOINT`, 'http://s3:9000');
+      vi.stubEnv(`${prefix}_ENDPOINT`, 'https://s3:9000');
       vi.stubEnv(`${prefix}_ACCESS_KEY_ID`, 'id');
       vi.stubEnv(`${prefix}_AVATARS_NAME`, 'avatars');
-      vi.stubEnv(`${prefix}_AVATARS_ENDPOINT`, 'http://other:9000');
+      vi.stubEnv(`${prefix}_AVATARS_ENDPOINT`, 'https://other:9000');
       const main = driver.create().configure(target.configToken).attach();
       const avatars = driver.create('avatars').configure(target.configToken).attach();
       config.load({ sources: [envSource()] });
       testMatch.like(main.$leyyo.options(), {
         name: 'files',
-        endpoint: 'http://s3:9000',
+        endpoint: 'https://s3:9000',
         accessKeyId: 'id',
       });
       testMatch.like(avatars.$leyyo.options(), {
         name: 'avatars',
-        endpoint: 'http://other:9000',
+        endpoint: 'https://other:9000',
       });
     });
   });

@@ -1,9 +1,9 @@
-import { Field, Sealed } from '@leyyo/core';
+import { Field, Sealed, TransportInsecureConfig } from '@leyyo/core';
 import type { BucketOptions } from '../base.ts';
 
 /**
  * The fields every driver's config shares, `<PREFIX>_NAME`, `_PREFIX`, `_SHOULD_CREATE`, `_EAGER`,
- * `_LINK_TTL_SECONDS`, `_REQUEST_TIMEOUT_MS`, `_DOWNLOAD_IDLE_TIMEOUT_MS`. A driver's config class
+ * `_LINK_TTL_SECONDS`, `_REQUEST_TIMEOUT_MS`, `_DOWNLOAD_IDLE_TIMEOUT_MS`, `_INSECURE_REASON`. A driver's config class
  * extends it under its own `@Config`.
  */
 export class BucketCommonConfig implements BucketOptions {
@@ -30,4 +30,6 @@ export class BucketCommonConfig implements BucketOptions {
    * gives back what holds it open; 60 seconds when missing, `0` for no limit.
    */
   @Field('leyyo.core.Integer | undefined') downloadIdleTimeoutMs: number | undefined;
+  /** `<PREFIX>_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
 }

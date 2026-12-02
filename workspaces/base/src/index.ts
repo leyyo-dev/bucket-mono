@@ -8,6 +8,7 @@ export {
   type BucketOptions,
   type BucketRoot,
   type BucketSettings,
+  type BucketTransport,
   type BucketBody,
   type BucketCopyOptions,
   type BucketGetOptions,

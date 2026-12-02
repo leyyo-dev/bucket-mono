@@ -135,6 +135,8 @@ With a `prefix`, the folder is `<prefix>/.leyyo-parts/`; name that in `matchesPr
 emulator `ly-fake-gcs` (fake-gcs-server) composes with the headers of the destination, so the
 suite runs on it.
 
+Since 2026-12-02 (common-1660) a plain `http://` `apiEndpoint` (a `host:port` emulator host is plain HTTP) off loopback is refused when the bucket is attached, or at start for a config (`leyyo.core.transport.refused`): the request signatures and the objects would cross the network in plain text. A storage on this machine (`http://localhost:9000`, a `my-*` container) needs nothing; another one goes over `https://`, or states why plain text is safe: `insecure: { reason }` (`BUCKET_GCS_INSECURE_REASON`) for this bucket, or `TRANSPORT_TRUSTED_HOSTS` with `TRANSPORT_TRUSTED_REASON` for a network behind a mesh doing mTLS.
+
 <!-- lists:start -->
 
 ## Environment variables

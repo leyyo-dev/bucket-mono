@@ -307,6 +307,20 @@ for a connection that reads its config.
   legacy-sftp, bucket-gridfs on document-mongodb) takes `connectionScope: 'process'` as the default
   it is when it compares the parameters: named on one side only, the connection is still shared.
 
+## Transport policy
+
+Since 2026-12-02 (common-1660) every driver reports the address it calls to the transport policy
+of `@leyyo/core` (`transportOf(options)` of the base), at attach for options given in code and when
+the config is read (at start) for a config section: an address that leaves the machine without
+verified TLS (`http://` off loopback) is refused (`leyyo.core.transport.refused`) unless the
+connection has `insecure: { reason }` (`BUCKET_<DRIVER>_INSECURE_REASON`, a field every driver's
+config shares) or its host is in the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`).
+The reason is required in `staging` and `production`; every exception is warned about once and
+listed in the health output (`transport-exceptions`). The S3 family reports `endpoint`, GCS
+`apiEndpoint`, Azure its blob endpoint; the providers' own addresses are `https`, and a storage on
+this machine needs nothing. The file system and memory drivers open no connection; the SFTP and
+GridFS drivers rest on `@leyyo/legacy-sftp` and `@leyyo/document-mongodb`.
+
 ## Optional connections
 
 Every connection is required: an eager one (or one with `shouldCreate`) that cannot open at

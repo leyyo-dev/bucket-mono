@@ -8,10 +8,11 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
-import { ssh2, type Ssh2 } from '@leyyo/legacy-ssh';
+import type { Ssh2 } from '@leyyo/legacy-ssh';
+import { ssh2 } from '@leyyo/legacy-ssh/sdk';
 import { testKit } from '@leyyo/test';
 
-// ssh2 comes with @leyyo/legacy-ssh, which re-exports it whole (it is CommonJS).
+// ssh2 comes with @leyyo/legacy-ssh, which re-exports it whole from its /sdk entry (it is CommonJS).
 const { Server, utils } = ssh2;
 type AuthContext = Ssh2.AuthContext;
 type Connection = Ssh2.Connection;

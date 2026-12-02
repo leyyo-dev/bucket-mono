@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-testing",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "The shared tests of the bucket packages of the Leyyo platform, on Vitest (bucketSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -55,7 +55,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/bucket": "^2.0.35",
+    "@leyyo/bucket": "^2.0.40",
     "@leyyo/core": "^2.0.141",
     "vitest": "^5.0.0"
   },

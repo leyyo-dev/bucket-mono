@@ -26,6 +26,7 @@ import {
   type BucketSettings,
   type BucketWrite,
   type BucketHook,
+  type BucketTransport,
 } from '@leyyo/bucket';
 import { awsCredentials } from '@leyyo/cloud-aws';
 import { BucketS3Config, type BucketS3Options } from './config/s3.config.ts';
@@ -180,6 +181,14 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- BucketAws overrides it with a getter
   protected get isEndpointRequired(): boolean {
     return true;
+  }
+
+  /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660); none
+   * when the options give none (the provider's own `https` address).
+   */
+  protected override transportOf(options: O): readonly BucketTransport[] {
+    return options.endpoint === undefined ? [] : [{ address: options.endpoint }];
   }
 
   /**

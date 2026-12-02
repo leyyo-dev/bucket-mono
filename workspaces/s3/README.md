@@ -51,7 +51,7 @@ import { BUCKET_S3_CONFIG, BucketS3 } from '@leyyo/bucket-s3';
 
 BucketS3.configure(BUCKET_S3_CONFIG); // BUCKET_S3_*
 BucketS3.create('avatars')
-  .configure({ name: 'avatars', endpoint: 'http://s3:9000', accessKeyId, secretAccessKey })
+  .configure({ name: 'avatars', endpoint: 'https://s3.velo.example', accessKeyId, secretAccessKey })
   .native({ maxAttempts: 5 }) // the S3Client's own options; optional
   .attach();
 ```
@@ -120,6 +120,8 @@ What the storages do differently, and the driver cannot change:
 - Ceph RGW takes a host name it does not know as a bucket name (`localhost` included); give the
   endpoint as an IP address or the RGW's `rgw_dns_name`.
 - The first writes to a new SeaweedFS bucket wait while it creates its volumes.
+
+Since 2026-12-02 (common-1660) a plain `http://` `endpoint` off loopback is refused when the bucket is attached, or at start for a config (`leyyo.core.transport.refused`): the request signatures and the objects would cross the network in plain text. A storage on this machine (`http://localhost:9000`, a `my-*` container) needs nothing; another one goes over `https://`, or states why plain text is safe: `insecure: { reason }` (`BUCKET_S3_INSECURE_REASON`) for this bucket, or `TRANSPORT_TRUSTED_HOSTS` with `TRANSPORT_TRUSTED_REASON` for a network behind a mesh doing mTLS.
 
 <!-- lists:start -->
 

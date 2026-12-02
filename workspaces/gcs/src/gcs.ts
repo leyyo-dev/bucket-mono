@@ -30,6 +30,7 @@ import {
   type BucketSettings,
   type BucketWrite,
   type BucketHook,
+  type BucketTransport,
 } from '@leyyo/bucket';
 import { gcpCredentials } from '@leyyo/cloud-gcp';
 import { BucketGcsConfig, type BucketGcsOptions } from './config/gcs.config.ts';
@@ -146,6 +147,16 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   ) {
     super('gcs', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660); none
+   * when the options give none (the provider's own `https` address).
+   */
+  protected override transportOf(options: BucketGcsOptions): readonly BucketTransport[] {
+    // A `host:port` endpoint (an emulator) is reached over plain `http://`.
+    const endpoint = this._endpointOf(options.apiEndpoint);
+    return endpoint === undefined ? [] : [{ address: endpoint }];
   }
 
   /**

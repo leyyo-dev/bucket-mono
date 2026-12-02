@@ -183,10 +183,10 @@ describe('config', () => {
 
   test('[bucket-t189] the main bucket reads BUCKET_S3_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_S3_NAME', 'files');
-    vi.stubEnv('BUCKET_S3_ENDPOINT', 'http://s3:9000');
+    vi.stubEnv('BUCKET_S3_ENDPOINT', 'https://s3:9000');
     vi.stubEnv('BUCKET_S3_FORCE_PATH_STYLE', 'true');
     vi.stubEnv('BUCKET_S3_AVATARS_NAME', 'avatars');
-    vi.stubEnv('BUCKET_S3_AVATARS_ENDPOINT', 'http://other:9000');
+    vi.stubEnv('BUCKET_S3_AVATARS_ENDPOINT', 'https://other:9000');
     vi.stubEnv('BUCKET_S3_AVATARS_SECRET_ACCESS_KEY', 'secret');
     vi.stubEnv('BUCKET_S3_AVATARS_PREFIX', 'tenants/acme');
     const main = BucketS3.create().configure(BUCKET_S3_CONFIG).attach();
@@ -194,12 +194,12 @@ describe('config', () => {
     config.load({ sources: [envSource()] });
     testMatch.like(main.$leyyo.options(), {
       name: 'files',
-      endpoint: 'http://s3:9000',
+      endpoint: 'https://s3:9000',
       forcePathStyle: true,
     });
     testMatch.like(avatars.$leyyo.options(), {
       name: 'avatars',
-      endpoint: 'http://other:9000',
+      endpoint: 'https://other:9000',
       secretAccessKey: 'secret',
     });
     assert.equal(avatars.prefix, 'tenants/acme');

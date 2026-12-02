@@ -14,10 +14,11 @@ import {
 } from '@leyyo/bucket';
 import type { BucketFsEntry, BucketFsFiles, BucketFsStat } from '@leyyo/bucket-fs';
 import { LegacyAuthenticationError, LegacyQuotaError, LegacyUnavailableError } from '@leyyo/legacy';
-import { ssh2, type Ssh2 } from '@leyyo/legacy-ssh';
+import type { Ssh2 } from '@leyyo/legacy-ssh';
+import { ssh2 } from '@leyyo/legacy-ssh/sdk';
 import type { LegacySftp } from '@leyyo/legacy-sftp';
 
-// ssh2 comes with @leyyo/legacy-ssh, which re-exports it.
+// ssh2 comes with @leyyo/legacy-ssh, which re-exports it from its /sdk entry.
 type SFTPWrapper = Ssh2.SFTPWrapper;
 type Attributes = Ssh2.Attributes;
 

@@ -40,6 +40,7 @@ import {
   type BucketSettings,
   type BucketWrite,
   type BucketHook,
+  type BucketTransport,
 } from '@leyyo/bucket';
 import { azureCredentials } from '@leyyo/cloud-azure';
 import {
@@ -180,6 +181,19 @@ export class BucketAzure extends BucketBase<
    */
   override get canBindSize(): boolean {
     return false;
+  }
+
+  /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660); none
+   * when the options give none (the provider's own `https` address).
+   */
+  protected override transportOf(options: BucketAzureOptions): readonly BucketTransport[] {
+    const address =
+      options.connectionString === undefined
+        ? options.url
+        : this._blobEndpointOf(options.connectionString);
+    // The query of a URL is its SAS: never part of the report.
+    return address === undefined ? [] : [{ address: address.replace(/[?#].*$/, '') }];
   }
 
   /**
@@ -694,5 +708,34 @@ export class BucketAzure extends BucketBase<
       ...(answer.cacheControl === undefined ? {} : { cacheControl: answer.cacheControl }),
       metadata: { ...answer.metadata },
     };
+  }
+
+  /**
+   * The blob endpoint of a connection string: its `BlobEndpoint`, Azurite's for
+   * `UseDevelopmentStorage=true`, else the account's address under `DefaultEndpointsProtocol`;
+   * `undefined` when it names no account.
+   */
+  private _blobEndpointOf(connectionString: string): string | undefined {
+    const parts = new Map<string, string>();
+    for (const pair of connectionString.split(';')) {
+      const at = pair.indexOf('=');
+      if (at > 0) {
+        parts.set(pair.slice(0, at).trim().toLowerCase(), pair.slice(at + 1).trim());
+      }
+    }
+    const given = parts.get('blobendpoint');
+    if (given !== undefined) {
+      return given;
+    }
+    if (parts.get('usedevelopmentstorage')?.toLowerCase() === 'true') {
+      return 'http://127.0.0.1:10000';
+    }
+    const account = parts.get('accountname');
+    if (account === undefined) {
+      return undefined;
+    }
+    const protocol = parts.get('defaultendpointsprotocol') ?? 'https';
+    const suffix = parts.get('endpointsuffix') ?? 'core.windows.net';
+    return `${protocol}://${account}.blob.${suffix}`;
   }
 }

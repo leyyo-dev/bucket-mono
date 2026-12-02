@@ -305,7 +305,7 @@ describe('config', () => {
   test('[bucket-t153] the main bucket reads BUCKET_GCS_*, another name its own keys', () => {
     vi.stubEnv('BUCKET_GCS_NAME', 'files');
     vi.stubEnv('BUCKET_GCS_PROJECT_ID', 'acme');
-    vi.stubEnv('BUCKET_GCS_API_ENDPOINT', 'http://gcs:4443');
+    vi.stubEnv('BUCKET_GCS_API_ENDPOINT', 'https://gcs:4443');
     vi.stubEnv('BUCKET_GCS_AVATARS_NAME', 'avatars');
     vi.stubEnv('BUCKET_GCS_AVATARS_PROJECT_ID', 'other');
     vi.stubEnv('BUCKET_GCS_AVATARS_PREFIX', 'tenants/acme');
@@ -316,7 +316,7 @@ describe('config', () => {
     testMatch.like(main.$leyyo.options(), {
       name: 'files',
       projectId: 'acme',
-      apiEndpoint: 'http://gcs:4443',
+      apiEndpoint: 'https://gcs:4443',
     });
     testMatch.like(avatars.$leyyo.options(), {
       name: 'avatars',
