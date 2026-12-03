@@ -175,7 +175,8 @@ describe('root', () => {
       isHung ? new Promise(() => undefined) : bucketFsLocalFiles.stat(path),
     );
     const bucket = FilesFs.over('hanging', hanging)
-      .configure({ name: 'hanging', root, shouldCreate: true, requestTimeoutMs: 50 })
+      // Long enough for the real checks of connect on a loaded machine; ping then hangs for good.
+      .configure({ name: 'hanging', root, shouldCreate: true, requestTimeoutMs: 1_000 })
       .attach();
     await bucket.connect();
     isHung = true;
@@ -409,7 +410,8 @@ describe('request time', () => {
           : bucketFsLocalFiles.createWriteStream(path),
     });
     const bucket = FilesFs.over('hung-requests', hanging)
-      .configure({ name: 'hung', root, shouldCreate: true, requestTimeoutMs: 50 })
+      // Long enough for the real connect and put on a loaded machine, short enough for the calls below.
+      .configure({ name: 'hung', root, shouldCreate: true, requestTimeoutMs: 300 })
       .attach();
     await bucket.connect();
     await bucket.put('a.txt', 'x');
