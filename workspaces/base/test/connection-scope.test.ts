@@ -24,7 +24,8 @@ afterEach(async () => {
 
 @Config('bucket.test.ScopedMemoryConfig', { prefix: 'BUCKET_SCOPED_MEMORY', onDemand: true })
 class ScopedMemoryConfig implements BucketOptions {
-  @Field('leyyo.core.PlainText') prefix!: string;
+  @Field('leyyo.core.PlainText')
+  prefix!: string;
 }
 
 /**

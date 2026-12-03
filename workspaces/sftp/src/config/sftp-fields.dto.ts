@@ -14,21 +14,33 @@ export class BucketSftpFields extends LegacySftpConfig implements BucketSftpOpti
    * The folder that holds the buckets on the server; never created by the driver. The field of
    * `LegacySftpConfig`, required here (no default: the initializer only satisfies TypeScript).
    */
-  @Field('leyyo.core.PlainText') @Sealed() override root: string = undefined as unknown as string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  override root: string = undefined as unknown as string;
   /** The folder of the bucket under the root. */
-  @Field('leyyo.core.PlainText') @Sealed() name!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  name!: string;
   /** A folder inside the bucket the connection works in. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() prefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  prefix: string | undefined;
   /** Whether the bucket is created at bootstrap when it does not exist; `false` when missing. */
-  @Field('boolean | undefined') @Sealed() shouldCreate: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  shouldCreate: boolean | undefined;
   // `eager` (`<PREFIX>_EAGER`) comes from the SSH fields of `@leyyo/legacy-ssh` (2.0.15);
   // `BUCKET_EAGER` wins over it.
   /** How long a signed link stays valid when `signUrl` is given no time; 3600 when missing. */
-  @Field('leyyo.core.Integer | undefined') linkTtlSeconds: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  linkTtlSeconds: number | undefined;
   /** How long one SFTP request may take; the checks of the root take 5 seconds when missing. */
-  @Field('leyyo.core.Integer | undefined') requestTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  requestTimeoutMs: number | undefined;
   /** Signed links, served by the application's route. */
-  @Field(BucketFsLinkConfig) link!: BucketFsLinkConfig;
+  @Field(BucketFsLinkConfig)
+  link!: BucketFsLinkConfig;
   /** The sweep of leftovers (`_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT`). */
-  @Field(BucketFsSweepConfig) sweep!: BucketFsSweepConfig;
+  @Field(BucketFsSweepConfig)
+  sweep!: BucketFsSweepConfig;
 }

@@ -34,16 +34,27 @@ export interface BucketS3Options extends BucketOptions {
  */
 export class BucketS3CommonConfig extends BucketCommonConfig implements BucketS3Options {
   /** The address of the S3 API. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() endpoint: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  endpoint: string | undefined;
   /** The region; the vendor's default when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() region: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  region: string | undefined;
   /** The access key, a secret; the SDK's default chain without it. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() accessKeyId: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  accessKeyId: string | undefined;
   /** The secret of the access key. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() secretAccessKey:
-    string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  secretAccessKey: string | undefined;
   /** Path-style addresses; the vendor's default when missing. */
-  @Field('boolean | undefined') @Sealed() forcePathStyle: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  forcePathStyle: boolean | undefined;
 }
 
 /**

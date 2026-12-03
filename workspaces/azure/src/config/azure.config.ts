@@ -53,8 +53,13 @@ export class BucketAzureConfig
   implements BucketAzureConf
 {
   /** `BUCKET_AZURE_CONNECTION_STRING`: the connection string of the account. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() connectionString:
-    string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  connectionString: string | undefined;
   /** `BUCKET_AZURE_URL`: the blob endpoint, instead of a connection string; it may hold a SAS. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() url: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  url: string | undefined;
 }

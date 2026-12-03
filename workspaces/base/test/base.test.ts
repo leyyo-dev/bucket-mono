@@ -312,10 +312,14 @@ describe('injection', () => {
   test('[bucket-t85] injects a bucket by its name and by its class', () => {
     @Injectable()
     class AvatarService {
-      @InjectBucket() accessor main!: BucketBase;
-      @InjectBucket('avatars') accessor avatars!: BucketBase;
-      @InjectBucket(FakeBucket, 'avatars') accessor typed!: FakeBucket;
-      @InjectBucket(OtherBucket, 'avatars') accessor wrong!: OtherBucket;
+      @InjectBucket()
+      accessor main!: BucketBase;
+      @InjectBucket('avatars')
+      accessor avatars!: BucketBase;
+      @InjectBucket(FakeBucket, 'avatars')
+      accessor typed!: FakeBucket;
+      @InjectBucket(OtherBucket, 'avatars')
+      accessor wrong!: OtherBucket;
     }
     const service = new AvatarService();
     const main = FakeBucket.create().configure(OPTIONS).attach();

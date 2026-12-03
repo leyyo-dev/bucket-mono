@@ -15,5 +15,6 @@ export class BucketConfig {
    * first call (the memory bucket too); when unset each connection's own `eager` decides (off by
    * default, on for the memory bucket). A connection with `shouldCreate` opens at start either way.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

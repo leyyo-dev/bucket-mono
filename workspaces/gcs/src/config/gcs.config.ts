@@ -37,6 +37,8 @@ export class BucketGcsConfig
   implements BucketGcsOptions
 {
   /** `BUCKET_GCS_API_ENDPOINT`, else `STORAGE_EMULATOR_HOST`: another endpoint. */
-  @Field('leyyo.core.PlainText | undefined') @Alias('STORAGE_EMULATOR_HOST') @Sealed() apiEndpoint:
-    string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Alias('STORAGE_EMULATOR_HOST')
+  @Sealed()
+  apiEndpoint: string | undefined;
 }

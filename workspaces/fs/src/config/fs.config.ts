@@ -57,19 +57,27 @@ export interface BucketFsOptions extends BucketOptions {
 /** The link part of the config (`<PREFIX>_LINK_BASE_URL`, `_LINK_SECRET`). */
 export class BucketFsLinkConfig implements BucketFsLinkOptions {
   /** The address of the application's route that serves the bucket; no links without it. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** The secret of the HMAC signature, at least 32 characters. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() secret: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  secret: string | undefined;
 }
 
 /** The sweep part of the config (`<PREFIX>_SWEEP_MAX_AGE_MS`, `_SWEEP_INTERVAL_MS`, `_SWEEP_LIMIT`). */
 export class BucketFsSweepConfig implements BucketFsSweepOptions {
   /** How old a leftover must be before it is removed; 86400000 (24 hours) when missing. */
-  @Field('leyyo.core.Integer | undefined') maxAgeMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  maxAgeMs: number | undefined;
   /** The time between two sweeps; 3600000 (1 hour) when missing, `0` for none after connect. */
-  @Field('leyyo.core.Integer | undefined') intervalMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  intervalMs: number | undefined;
   /** How many leftovers one sweep looks at, at most; 1000 when missing. */
-  @Field('leyyo.core.Integer | undefined') limit: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  limit: number | undefined;
 }
 
 /**
@@ -81,11 +89,17 @@ export class BucketFsSweepConfig implements BucketFsSweepOptions {
 @Config(BUCKET_FS_CONFIG, { prefix: 'BUCKET_FS', onDemand: true })
 export class BucketFsConfig extends BucketCommonConfig implements BucketFsOptions {
   /** The folder that holds the buckets; never created by the driver. */
-  @Field('leyyo.core.PlainText') @Sealed() root!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  root!: string;
   /** Whether the root must be a mount point; `false` when missing. */
-  @Field('boolean | undefined') @Sealed() requireMount: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  requireMount: boolean | undefined;
   /** Signed links. */
-  @Field(BucketFsLinkConfig) link!: BucketFsLinkConfig;
+  @Field(BucketFsLinkConfig)
+  link!: BucketFsLinkConfig;
   /** The sweep of leftovers. */
-  @Field(BucketFsSweepConfig) sweep!: BucketFsSweepConfig;
+  @Field(BucketFsSweepConfig)
+  sweep!: BucketFsSweepConfig;
 }

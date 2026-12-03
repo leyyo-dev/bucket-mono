@@ -43,8 +43,10 @@ BucketAws.create('avatars') // `main` without a name
 
 @Injectable()
 class AvatarService {
-  @InjectBucket('avatars') accessor avatars!: BucketBase;
-  @InjectBucket(BucketAws, 'avatars') accessor s3!: BucketAws; // typed `native`
+  @InjectBucket('avatars')
+  accessor avatars!: BucketBase;
+  @InjectBucket(BucketAws, 'avatars')
+  accessor s3!: BucketAws; // typed `native`
 
   async save(userId: string, image: Uint8Array): Promise<string> {
     await this.avatars.put(`${userId}.png`, image, { contentType: 'image/png' });

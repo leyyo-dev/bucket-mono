@@ -33,5 +33,7 @@ export class BucketAwsConfig
   @Sealed()
   endpoint: string | undefined;
   /** `BUCKET_AWS_FORCE_PATH_STYLE`: path-style addresses; virtual-host style when missing. */
-  @Field('boolean | undefined') @Sealed() forcePathStyle: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  forcePathStyle: boolean | undefined;
 }
