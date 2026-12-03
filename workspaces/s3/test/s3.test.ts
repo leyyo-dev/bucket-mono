@@ -2,7 +2,14 @@ import { afterAll, afterEach, describe, test, vi } from 'vitest';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import {
+  config,
+  DeveloperError,
+  envSource,
+  registry,
+  Sealed,
+  type SourceOpened,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
@@ -482,5 +489,50 @@ describe('get bodies', () => {
     const error = await testTool.rejectionOf(readOf(bucket, { Body: 'plain' })('c.txt'));
     assert.ok(error instanceof BucketReportedError);
     assert.equal(error.params['kind'], 'BucketStorageError');
+  });
+});
+
+describe('hooks', () => {
+  afterEach(() => {
+    buckets.$testReset();
+    config.$testReset();
+  });
+
+  test('[bucket-t312] a config is told by its section and the origin of each key, never a value; .native(...) only by hasNative', async () => {
+    // No storage: the client is not created, only the base's open, check and close run.
+    const proto = BucketS3.prototype as unknown as Record<
+      'open' | 'shut' | 'checkBucket',
+      () => Promise<unknown>
+    >;
+    vi.spyOn(proto, 'open').mockResolvedValue({});
+    vi.spyOn(proto, 'shut').mockResolvedValue(undefined);
+    vi.spyOn(proto, 'checkBucket').mockResolvedValue(undefined);
+    const opened: SourceOpened[] = [];
+    buckets.hook({ opened: (e) => void opened.push(e) });
+    const bucket = BucketS3.create()
+      .configure(BUCKET_S3_CONFIG)
+      .native({ customUserAgent: 'native-marker' })
+      .attach();
+    config.load({
+      sources: [
+        testTool.source({
+          BUCKET_S3_NAME: 'config-bucket',
+          BUCKET_S3_ENDPOINT: 'https://config-host:9000',
+          BUCKET_S3_ACCESS_KEY_ID: 'config-key-id',
+          BUCKET_S3_SECRET_ACCESS_KEY: 'Foobar123!!',
+        }),
+      ],
+    });
+    await bucket.connect();
+    await bucket.close();
+    await testTool.settle(0);
+    testMatch.like(opened[0], { given: 'config', hasNative: true });
+    assert.ok((opened[0]?.config?.keys.length ?? 0) > 0);
+    const info = JSON.stringify(opened[0]?.config);
+    for (const value of ['config-bucket', 'config-host', 'config-key-id', 'Foobar123']) {
+      assert.ok(!info.includes(value), value);
+    }
+    assert.ok(!JSON.stringify(opened).includes('native-marker'));
+    assert.ok(!JSON.stringify(opened).includes('Foobar123'));
   });
 });

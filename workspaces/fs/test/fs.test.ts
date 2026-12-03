@@ -1235,3 +1235,37 @@ describe('list', () => {
     await bucket.close();
   });
 });
+
+describe('a write in flight', () => {
+  afterEach(() => {
+    buckets.$testReset();
+  });
+
+  test('[bucket-t314] a reader sees the old object whole while a new one is written, never half a file', async () => {
+    const bucket = BucketFs.create('in-flight')
+      .configure({ name: 'in-flight', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    const old = await bucket.put('a.txt', 'old body');
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let isHalfWritten = false;
+    async function* body(): AsyncGenerator<Uint8Array> {
+      yield new TextEncoder().encode('new ');
+      isHalfWritten = true;
+      await gate;
+      yield new TextEncoder().encode('and longer body');
+    }
+    const writing = bucket.put('a.txt', body());
+    await testTool.until(() => isHalfWritten, { timeoutMs: 1000, intervalMs: 5 });
+    await testTool.settle(20);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old body');
+    testMatch.like(await bucket.stat('a.txt'), { size: 8, etag: old.etag });
+    release();
+    await writing;
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'new and longer body');
+    await bucket.close();
+  });
+});

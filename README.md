@@ -56,7 +56,7 @@ come out as the same error classes. Each workspace versions on its own. The desi
 
 A driver loads its SDK only when its bucket opens, and re-exports it only from its `/sdk` entry
 (`@leyyo/bucket-s3/sdk`, `@leyyo/bucket-gcs/sdk`, `@leyyo/bucket-azure/sdk`), never from its main
-one.
+one (bucket-t281, bucket-t283).
 
 ## Commands
 

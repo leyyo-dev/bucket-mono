@@ -65,4 +65,19 @@ describe('hooks (docs/hooks.md)', () => {
     await testTool.settle();
     assert.ok(reads > 0);
   });
+
+  test('[bucket-t311] a hook that never settles holds neither connect nor close', async () => {
+    let calls = 0;
+    const pending = (): Promise<void> => {
+      calls += 1;
+      return new Promise<void>(() => undefined);
+    };
+    buckets.hook({ opened: pending, closed: pending });
+    const bucket = BucketMemory.create('slow').configure({}).attach();
+    await bucket.connect();
+    assert.equal(bucket.isConnected, true);
+    await bucket.close();
+    await testTool.settle();
+    assert.equal(calls, 2);
+  });
 });

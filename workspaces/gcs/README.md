@@ -108,7 +108,7 @@ a request (5 minutes by default, `0` none). A resumable upload fails when the st
 or does not answer after the last one, for that long.
 `get` reads the bytes of the generation its metadata was read from, so an overwrite in between
 never pairs the old size and etag with the new bytes; that read fails with
-`BucketObjectNotFoundError` instead (the old generation is gone), and a retry reads the new one.
+`BucketObjectNotFoundError` instead (the old generation is gone), and a retry reads the new one (bucket-t157).
 
 Multipart uploads (`startMultipart`, `putPart`, `completeMultipart`, `abortMultipart`) compose
 part objects, so parts are taken in any order and from any process, as on S3. An upload is the
@@ -120,7 +120,7 @@ their numbers, 32 per compose request and chained for more (each step into an ob
 that the next step starts with), and the last compose writes the key with the content type,
 disposition, cache-control and metadata of `startMultipart`; then it deletes the folder.
 `abortMultipart` deletes the folder. `list` never shows `.leyyo-parts/`, neither its objects nor the
-prefix. `partLimits`: 1 byte to 5 TiB a part, at most 10000 parts (a completion makes at most 323
+prefix (bucket-t304). `partLimits`: 1 byte to 5 TiB a part, at most 10000 parts (a completion makes at most 323
 compose calls). An upload id that this driver did not make is `BucketInputError`; a part for an
 upload that is gone is `BucketObjectNotFoundError`.
 
