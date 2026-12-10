@@ -1,0 +1,7 @@
+{
+  "leyyo.bucket.aws.BucketAwsConfig": "2.0.0",
+  "leyyo.bucket.aws.BucketAwsConfig.endpoint": "2.0.0",
+  "leyyo.bucket.aws.BucketAwsConfig.endpoint#AWS_ENDPOINT_URL": "2.0.0",
+  "leyyo.bucket.aws.BucketAwsConfig.endpoint#AWS_ENDPOINT_URL_S3": "2.0.0",
+  "leyyo.bucket.aws.BucketAwsConfig.forcePathStyle": "2.0.0"
+}
