@@ -62,7 +62,11 @@ BucketFs.create('files')
 `requestTimeoutMs` (`BUCKET_FS_REQUEST_TIMEOUT_MS`) limits the check of the root and the bucket
 when it opens and in `ping`, and every request of `put`, `get`, `list`, `copy` and `delete` (each
 file call and the open of each file, not the transfer after it), 5 seconds by default, so a hung
-NFS mount fails the call with `BucketTimeoutError` instead of blocking it. There is no `.native(...)`.
+NFS mount fails the call with `BucketTimeoutError` instead of blocking it. Only the file system's
+time counts: when other work of the process held the event loop (a large synchronous copy, a
+parse), the request waits again (up to three times), and an answer that came in while the loop
+was held wins over the expired timer, so a busy process never turns a done write into a false
+timeout (bucket-t321). There is no `.native(...)`.
 
 ## The root
 

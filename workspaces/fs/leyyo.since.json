@@ -1,0 +1,7 @@
+{
+  "leyyo.bucket.fs.BucketFsConfig": "2.0.0",
+  "leyyo.bucket.fs.BucketFsConfig.link": "2.0.0",
+  "leyyo.bucket.fs.BucketFsConfig.requireMount": "2.0.0",
+  "leyyo.bucket.fs.BucketFsConfig.root": "2.0.0",
+  "leyyo.bucket.fs.BucketFsConfig.sweep": "2.0.0"
+}

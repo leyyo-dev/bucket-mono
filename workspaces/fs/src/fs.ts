@@ -178,6 +178,10 @@ const OLD_DATA_FILE = /^[0-9a-f]{40}$/;
 const FOLDER_TO_ESCAPE = /\.json~*$/;
 const ESCAPED_FOLDER = /\.json~+$/;
 const DEFAULT_REQUEST_MS = 5000;
+/** A request timer this late (ms) fired after the event loop was held, not the file system. */
+const HELD_LATE_MS = 20;
+/** How many times a request waits again after the event loop was held (bucket-320). */
+const HELD_REARMS = 3;
 /** The files of a multipart upload in `.leyyo-tmp` start with it. */
 const PARTS = 'mp-';
 /** An upload id of the driver: a UUID. */
@@ -934,27 +938,44 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     return this.requestTimeoutOf(DEFAULT_REQUEST_MS);
   }
 
-  /** A request within `requestTimeoutMs`, else `BucketTimeoutError`. */
+  /**
+   * A request within `requestTimeoutMs`, else `BucketTimeoutError`. Only the time of the file
+   * system counts (bucket-320): a timer that fires late, because other work held the event loop,
+   * starts the wait again (at most `HELD_REARMS` times), and an expired timer gives way to an
+   * answer that arrived meanwhile (`setImmediate` runs after the I/O callbacks of the loop's turn).
+   */
   private async _within<T>(work: Promise<T>, what: string): Promise<T> {
     const ms = this._requestMs();
     if (ms === 0) {
       return work;
     }
     let timer: NodeJS.Timeout | undefined;
+    let last: NodeJS.Immediate | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(
-          new BucketReportedError(
-            BucketTimeoutError,
-            `The ${what} took more than ${String(ms)} ms`,
-          ),
-        );
-      }, ms);
+      const arm = (rearms: number): void => {
+        const dueAt = performance.now() + ms;
+        timer = setTimeout(() => {
+          if (rearms > 0 && performance.now() - dueAt > HELD_LATE_MS) {
+            arm(rearms - 1);
+            return;
+          }
+          last = setImmediate(() => {
+            reject(
+              new BucketReportedError(
+                BucketTimeoutError,
+                `The ${what} took more than ${String(ms)} ms`,
+              ),
+            );
+          });
+        }, ms);
+      };
+      arm(HELD_REARMS);
     });
     try {
       return await Promise.race([work, timeout]);
     } finally {
       clearTimeout(timer);
+      clearImmediate(last);
     }
   }
 

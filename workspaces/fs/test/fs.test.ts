@@ -450,6 +450,41 @@ describe('request time', () => {
     await bucket.close();
   });
 
+  test('[bucket-t321] a request the file system answered while the event loop was held is no timeout', async () => {
+    let isHolding = false;
+    let reads = 0;
+    const holding = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      // A real read; another call's synchronous work then holds the loop past the timeout,
+      // while the read is done long before the loop is free.
+      readFile: (path: string) => {
+        const found = bucketFsLocalFiles.readFile(path);
+        if (isHolding) {
+          reads++;
+          queueMicrotask(() => {
+            const until = performance.now() + 200;
+            while (performance.now() < until) {
+              // Busy.
+            }
+          });
+        }
+        return found;
+      },
+    });
+    const bucket = FilesFs.over('held-loop', holding)
+      .configure({ name: 'held', root, shouldCreate: true, requestTimeoutMs: 50 })
+      .attach();
+    await bucket.connect();
+    await bucket.put('held.txt', Buffer.from('held'));
+    isHolding = true;
+    for (let round = 0; round < 10; round++) {
+      assert.equal(await bucket.exists('held.txt'), true);
+    }
+    isHolding = false;
+    assert.ok(reads >= 10);
+    await bucket.delete('held.txt');
+    await bucket.close();
+  });
+
   test('[bucket-t125] a transfer the file system stalls after the open fails with BucketTimeoutError', async () => {
     let isStalled = false;
     const stalling = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
