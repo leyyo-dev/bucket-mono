@@ -1,0 +1,21 @@
+{
+  "leyyo.bucket.BucketAuthenticationError": "2.0.0",
+  "leyyo.bucket.BucketConfig": "2.0.0",
+  "leyyo.bucket.BucketConfig.eager": "2.0.0",
+  "leyyo.bucket.BucketConflictError": "2.0.0",
+  "leyyo.bucket.BucketConnectionScope": "2.0.0",
+  "leyyo.bucket.BucketConnectionScope#process": "2.0.0",
+  "leyyo.bucket.BucketConnectionScope#request": "2.0.0",
+  "leyyo.bucket.BucketInputError": "2.0.0",
+  "leyyo.bucket.BucketNotFoundError": "2.0.0",
+  "leyyo.bucket.BucketObjectNotFoundError": "2.0.0",
+  "leyyo.bucket.BucketObjectTooLargeError": "2.0.0",
+  "leyyo.bucket.BucketQuotaError": "2.0.0",
+  "leyyo.bucket.BucketRangeError": "2.0.0",
+  "leyyo.bucket.BucketReportedError": "2.0.0",
+  "leyyo.bucket.BucketReportedError.kind": "2.0.0",
+  "leyyo.bucket.BucketReportedError.of": "2.0.0",
+  "leyyo.bucket.BucketStorageError": "2.0.0",
+  "leyyo.bucket.BucketTimeoutError": "2.0.0",
+  "leyyo.bucket.BucketUnavailableError": "2.0.0"
+}

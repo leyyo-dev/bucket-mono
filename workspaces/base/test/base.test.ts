@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -129,6 +129,29 @@ describe('host', () => {
     testMatch.like(warned[0], {
       message: 'a bucket failed to close',
       fields: { bucket: 'broken' },
+    });
+  });
+
+  test('[bucket-t322] a connection that does not close in time is named in a warning; the others still close', async () => {
+    const hung = FakeBucket.create('hung').configure(OPTIONS).attach();
+    const other = FakeBucket.create('other').configure(OPTIONS).attach();
+    await hung.connect();
+    await other.connect();
+    vi.spyOn(hung, 'close').mockReturnValue(new Promise<void>(() => undefined));
+    const lines = logger.$testCapture();
+    try {
+      const signal = new AbortController().signal;
+      await new BucketHost().close({ stage: 'shutdown', signal, timeoutMs: 20 });
+    } finally {
+      logger.$testReset();
+      vi.restoreAllMocks();
+    }
+    assert.equal(other.isConnected, false);
+    const late = lines.filter((l) => l.level === 'warn');
+    assert.equal(late.length, 1);
+    testMatch.like(late[0], {
+      message: 'a bucket did not close in time',
+      fields: { area: 'bucket', connection: 'hung', timeoutMs: 10 },
     });
   });
 });

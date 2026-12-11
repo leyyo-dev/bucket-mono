@@ -7,6 +7,8 @@ import {
   healthChecks,
   OnBootstrap,
   OnShutdown,
+  timeLimits,
+  type HookCall,
 } from '@leyyo/core';
 import type { BucketBase } from './base.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
@@ -14,6 +16,7 @@ import { buckets } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const log = logger.named('leyyo.bucket.BucketHost');
+const DEFAULT_SHUTDOWN_MS = 10_000;
 
 /**
  * Puts the buckets into the lifecycle: an eager connection (or one with `shouldCreate`) opens at
@@ -47,17 +50,31 @@ export class BucketHost {
   /**
    * Closes every connection; one that fails to close does not keep the others open, and its error
    * is logged as a warning with the bucket's name.
+   * One that does not close within half the hook's time (5 s when called outside the lifecycle) is
+   * named in a warning with its area and connection; the others go on.
    */
   @OnShutdown()
-  async close(): Promise<void> {
+  async close(call?: HookCall): Promise<void> {
     connections.stop('bucket');
-    const list = buckets.list();
-    const results = await Promise.allSettled(list.map((b) => b.close()));
-    results.forEach((r, index) => {
-      if (r.status === 'rejected') {
-        log.warn('a bucket failed to close', r.reason, { bucket: list[index]?.name });
-      }
-    });
+    // Half the hook's time per connection: a hung one is named here before the lifecycle gives up.
+    const timeoutMs = Math.max(1, Math.floor((call?.timeoutMs ?? DEFAULT_SHUTDOWN_MS) / 2));
+    await Promise.all(
+      buckets.list().map(async (connection) => {
+        // A failed close may lose data (a store that writes on close); it is never silent.
+        const disconnecting = Promise.resolve()
+          .then(() => connection.close())
+          .catch((e: unknown) => {
+            log.warn('a bucket failed to close', e, { bucket: connection.name });
+          });
+        if (await timeLimits.outlasts(disconnecting, timeoutMs)) {
+          log.warn('a bucket did not close in time', {
+            area: 'bucket',
+            connection: connection.name,
+            timeoutMs,
+          });
+        }
+      }),
+    );
   }
 
   /** How `connections` opens a bucket connection, and when (its direction, whether it is eager). */
