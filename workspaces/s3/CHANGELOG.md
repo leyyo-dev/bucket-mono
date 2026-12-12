@@ -1,0 +1,5 @@
+# Changelog
+
+## 2.0.29 (2026-12-13)
+
+bucket-azure, bucket-gcs, bucket-s3: add their since records

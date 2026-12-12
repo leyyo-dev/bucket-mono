@@ -1,0 +1,5 @@
+{
+  "leyyo.bucket.gcs.BucketGcsConfig": "2.0.0",
+  "leyyo.bucket.gcs.BucketGcsConfig.apiEndpoint": "2.0.0",
+  "leyyo.bucket.gcs.BucketGcsConfig.apiEndpoint#STORAGE_EMULATOR_HOST": "2.0.0"
+}

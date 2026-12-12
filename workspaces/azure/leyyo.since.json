@@ -1,0 +1,5 @@
+{
+  "leyyo.bucket.azure.BucketAzureConfig": "2.0.0",
+  "leyyo.bucket.azure.BucketAzureConfig.connectionString": "2.0.0",
+  "leyyo.bucket.azure.BucketAzureConfig.url": "2.0.0"
+}
