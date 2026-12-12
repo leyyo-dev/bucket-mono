@@ -1278,6 +1278,29 @@ describe('a write in flight', () => {
     buckets.$testReset();
   });
 
+  test('[bucket-t323] a multipart object takes the etag S3 gives it, from the MD5s of its parts', async () => {
+    const bucket = BucketFs.create('multipart-etag')
+      .configure({ name: 'multipart-etag', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    const md5 = (bytes: Uint8Array): Buffer => createHash('md5').update(bytes).digest();
+    const first = new Uint8Array(bucket.partLimits.minPartBytes).fill(97);
+    const second = new TextEncoder().encode('tail');
+    const upload = await bucket.startMultipart('parts/etag.txt');
+    const one = await bucket.putPart(upload, 1, first);
+    const two = await bucket.putPart(upload, 2, second);
+    assert.equal(one.etag, md5(first).toString('hex'));
+    await bucket.completeMultipart(upload, [one, two]);
+    const whole = createHash('md5')
+      .update(Buffer.concat([md5(first), md5(second)]))
+      .digest('hex');
+    testMatch.like(await bucket.stat('parts/etag.txt'), {
+      size: first.byteLength + second.byteLength,
+      etag: `${whole}-2`,
+    });
+    await bucket.close();
+  });
+
   test('[bucket-t314] a reader sees the old object whole while a new one is written, never half a file', async () => {
     const bucket = BucketFs.create('in-flight')
       .configure({ name: 'in-flight', root, shouldCreate: true })

@@ -219,7 +219,8 @@ const log = logger.named('leyyo.bucket.BucketFs');
  * Multipart uploads are emulated with the limits of S3 (`partLimits`): the upload is
  * `<root>/.leyyo-tmp/mp-<id>.json` (its key and headers, written again by every part), a part is
  * `mp-<id>-<number>-<md5>` there, and the completion writes the parts in order as one object,
- * like a `put` of a stream, then deletes them. An upload left alone longer than `sweep.maxAgeMs`
+ * like a `put` of a stream, then deletes them. Its etag is S3's of a multipart object: the MD5 of
+ * the parts' MD5s, a dash and their count (`<md5>-3`), so the parts are hashed only once. An upload left alone longer than `sweep.maxAgeMs`
  * is swept with the other temporary files.
  */
 export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends BucketBase<
@@ -543,12 +544,25 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     key: string,
     write: BucketWrite,
   ): Promise<string> {
+    return this._writeObject(native, key, write);
+  }
+
+  /**
+   * `writeObject`, with the etag given when the caller knows it (a completed multipart upload):
+   * the bytes are then only counted, not hashed again.
+   */
+  private async _writeObject(
+    native: BucketFsNative,
+    key: string,
+    write: BucketWrite,
+    knownEtag?: string,
+  ): Promise<string> {
     const { files } = native;
     const hash = this._hashOf(key);
     const file = `${hash}-${randomUUID()}`;
     const target = this._objectPathOf(native, file);
     const temporary = files.join(native.temporary, randomUUID());
-    const md5 = createHash('md5');
+    const md5 = knownEtag === undefined ? createHash('md5') : undefined;
     let size = 0;
     const source =
       write.body instanceof Uint8Array ? ReadableStream.from([write.body]) : write.body;
@@ -566,7 +580,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       try {
         const counting = new Transform({
           transform(chunk: Buffer, _encoding, done): void {
-            md5.update(chunk);
+            md5?.update(chunk);
             size += chunk.length;
             done(null, chunk);
           },
@@ -580,7 +594,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       } finally {
         await files.unlink(temporary).catch(() => undefined);
       }
-      etag = md5.digest('hex');
+      etag = md5?.digest('hex') ?? knownEtag ?? '';
       // The metadata is the commit: until it is in place the old object stays as it was.
       await this._writeMeta(
         native,
@@ -875,7 +889,18 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         }
       })(),
     );
-    const etag = await this.writeObject(native, key, { ...start, body, canOverwrite: true });
+    // The etag of a multipart object as S3 gives it: the MD5 of the parts' MD5s and their count,
+    // so the parts, hashed once as they came, are not hashed again (file-236).
+    const digest = createHash('md5');
+    for (const part of parts) {
+      digest.update(Buffer.from(part.etag, 'hex'));
+    }
+    const etag = await this._writeObject(
+      native,
+      key,
+      { ...start, body, canOverwrite: true },
+      `${digest.digest('hex')}-${String(parts.length)}`,
+    );
     await this._dropParts(native, uploadId);
     return etag;
   }
