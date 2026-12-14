@@ -60,6 +60,22 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/bucket/testing`.
 
 - `bucketSuite`: the behaviour every bucket driver must have; it works under a prefix of its own, deletes what it wrote and closes the bucket at the end.
 
+A storage that differs in a way its driver cannot change skips a test with `gaps`, keyed by the
+test's id, with the reason:
+
+```ts
+bucketSuite(2, {
+  attach,
+  gaps: {
+    'bucket-t47': 'SeaweedFS takes application/octet-stream as no type and sniffs the content',
+  },
+});
+```
+
+A gap that names no test of the suite (a mistyped id, a removed test, the old `'1.3'` form) fails
+the file when Vitest collects it (`DeveloperError` `leyyo.bucket.unknown-gap`), also when the
+suite is skipped for want of a server, so a gap never stops applying unseen.
+
 Types:
 
 - `BucketSuiteTarget`: what the suite runs on.

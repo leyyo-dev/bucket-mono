@@ -107,7 +107,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   config and error mapping). The values are in the "Env" blocks of the leyyo catalog
   (`docker-compose/test-containers/README.md` of leyyo/docker-compose; start a container with
   `docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile <name> up -d`); a storage
-  that differs in a way the driver cannot change skips a test with `gaps` and a reason:
+  that differs in a way the driver cannot change skips a test with `gaps`, keyed by the test's id
+  (`'bucket-t47'`), and a reason; a gap that names no test of the suite fails the file at collection:
   | Keys                                                                                                                                             | Local container   |
   | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
   | `BUCKET_S3_ENDPOINT`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NAME`                                                                            | `ly-minio`        |
@@ -139,7 +140,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `S3_VENDOR` | Local container   | Setup                                                                                              |
   | ----------- | ----------------- | -------------------------------------------------------------------------------------------------- |
   | `garage`    | `ly-garage`       | `layout assign`, `layout apply`, `key import`, `bucket create`, `bucket allow`; `S3_REGION=garage` |
-  | `seaweedfs` | `ly-seaweedfs`    | none; bucket-t47 fails there (it sniffs `application/octet-stream`, see the s3 README)             |
+  | `seaweedfs` | `ly-seaweedfs`    | none; bucket-t47 is a gap there (it sniffs `application/octet-stream`, see the s3 README)          |
   | `ceph`      | `ly-ceph` (amd64) | `CEPH_DEMO_ACCESS_KEY`, `CEPH_DEMO_SECRET_KEY`; the URL by IP (`127.0.0.1`), not `localhost`       |
 
 ## Before committing

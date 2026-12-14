@@ -10,6 +10,7 @@ export {
   type BucketSettings,
   type BucketTransport,
   type BucketBody,
+  type BucketCallOptions,
   type BucketCopyOptions,
   type BucketGetOptions,
   type BucketLinkMethod,

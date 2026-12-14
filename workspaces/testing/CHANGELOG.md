@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.6 (2026-12-14)
+
+Check suite gap ids, bound sftp closes and part writes, sweep GridFS orphan chunks, abort writes by signal (bucket-278, bucket-8, bucket-319)
+
 ## 2.0.5 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

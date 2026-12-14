@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { chmod, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
@@ -268,6 +270,69 @@ describe('root', () => {
       assert.ok((await testTool.rejectionOf(bucket.exists('a'))) instanceof BucketTimeoutError);
     } finally {
       server.hang(false);
+    }
+    await bucket.close();
+  });
+
+  test('[bucket-t325] a file whose close, or a part whose write, the server never answers fails within requestTimeoutMs', async () => {
+    const bucket = BucketSftp.create('hanging-close')
+      .configure({
+        ...serverOf(),
+        name: 'hanging-close',
+        shouldCreate: true,
+        requestTimeoutMs: 200,
+      })
+      .attach();
+    await bucket.connect();
+    const temporary = join(server.folder, ROOT, '.leyyo-tmp');
+    const native = bucket.native as { files: Pick<BucketFsFiles, 'createWriteStream'> };
+    const opened = native.files.createWriteStream.bind(native.files);
+    // The close: the bytes are written and answered, only the close of the file is left.
+    const output = opened(bucket.native.files.join(bucket.native.temporary, 'hanging-close'));
+    await once(output, 'ready');
+    await new Promise<void>((resolve, reject) => {
+      output.write(Buffer.from('every byte'), (e) => {
+        if (e === undefined || e === null) {
+          resolve();
+        } else {
+          reject(e);
+        }
+      });
+    });
+    server.hang(true);
+    try {
+      const started = Date.now();
+      const error = await testTool.rejectionOf(finished(output.end()));
+      assert.ok(error instanceof BucketReportedError, String(error));
+      assert.equal(error.kind, BucketTimeoutError);
+      assert.ok(Date.now() - started < 2000);
+    } finally {
+      server.hang(false);
+    }
+    // A part: the file opens, its first write gets no answer.
+    const upload = await bucket.startMultipart('parts.bin');
+    native.files.createWriteStream = (path) => {
+      const part = opened(path);
+      part.once('ready', () => {
+        server.hang(true);
+      });
+      return part;
+    };
+    try {
+      const started = Date.now();
+      const error = await testTool.rejectionOf(
+        bucket.putPart(upload, 1, new Uint8Array([1, 2, 3])),
+      );
+      assert.ok(error instanceof BucketTimeoutError, String(error));
+      assert.ok(Date.now() - started < 2000);
+    } finally {
+      server.hang(false);
+      native.files.createWriteStream = opened;
+    }
+    await bucket.abortMultipart(upload);
+    // The hung server answered no removal either: the temporary files are the sweep's.
+    for (const name of await readdir(temporary)) {
+      await rm(join(temporary, name), { recursive: true, force: true });
     }
     await bucket.close();
   });

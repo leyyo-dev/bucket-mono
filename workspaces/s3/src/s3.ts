@@ -265,20 +265,32 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         client: native,
         params: { ...params, Body: Readable.fromWeb(write.body) },
       });
-      const done = await upload.done();
-      return this.etagOf(done.ETag);
+      // The caller's signal stops the upload: its parts in flight and the upload on the storage.
+      const { signal } = write;
+      const onAbort = (): void => {
+        void upload.abort().catch(() => undefined);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        const done = await upload.done();
+        return this.etagOf(done.ETag);
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+      }
     }
     const body = write.body;
     const { PutObjectCommand } = await s3Sdk.client();
-    const answer = await this._bounded((o) =>
-      native.send(
-        new PutObjectCommand({
-          ...params,
-          Body: body,
-          ...(write.canOverwrite ? {} : { IfNoneMatch: '*' }),
-        }),
-        o,
-      ),
+    const answer = await this._bounded(
+      (o) =>
+        native.send(
+          new PutObjectCommand({
+            ...params,
+            Body: body,
+            ...(write.canOverwrite ? {} : { IfNoneMatch: '*' }),
+          }),
+          o,
+        ),
+      write.signal,
     );
     return this.etagOf(answer.ETag);
   }
@@ -390,21 +402,24 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     from: string,
     to: string,
     canOverwrite: boolean,
+    signal?: AbortSignal,
   ): Promise<string> {
     if (!canOverwrite && (await this.statObject(native, to)) !== undefined) {
       throw new BucketReportedError(BucketConflictError);
     }
     const { CopyObjectCommand } = await s3Sdk.client();
-    const answer = await this._bounded((o) =>
-      native.send(
-        new CopyObjectCommand({
-          Bucket: this.bucketName,
-          Key: to,
-          CopySource: `${this.bucketName}/${from.split('/').map(encodeURIComponent).join('/')}`,
-          MetadataDirective: 'COPY',
-        }),
-        o,
-      ),
+    const answer = await this._bounded(
+      (o) =>
+        native.send(
+          new CopyObjectCommand({
+            Bucket: this.bucketName,
+            Key: to,
+            CopySource: `${this.bucketName}/${from.split('/').map(encodeURIComponent).join('/')}`,
+            MetadataDirective: 'COPY',
+          }),
+          o,
+        ),
+      signal,
     );
     return this.etagOf(answer.CopyObjectResult?.ETag);
   }
@@ -508,20 +523,23 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     uploadId: string,
     partNumber: number,
     bytes: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<string> {
     const { UploadPartCommand } = await s3Sdk.client();
-    const answer = await this._bounded((o) =>
-      native.send(
-        new UploadPartCommand({
-          Bucket: this.bucketName,
-          Key: key,
-          UploadId: uploadId,
-          PartNumber: partNumber,
-          Body: bytes,
-          ContentLength: bytes.byteLength,
-        }),
-        o,
-      ),
+    const answer = await this._bounded(
+      (o) =>
+        native.send(
+          new UploadPartCommand({
+            Bucket: this.bucketName,
+            Key: key,
+            UploadId: uploadId,
+            PartNumber: partNumber,
+            Body: bytes,
+            ContentLength: bytes.byteLength,
+          }),
+          o,
+        ),
+      signal,
     );
     return this.etagOf(answer.ETag);
   }
@@ -531,22 +549,25 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     key: string,
     uploadId: string,
     parts: readonly BucketPart[],
+    signal?: AbortSignal,
   ): Promise<string> {
     const { CompleteMultipartUploadCommand } = await s3Sdk.client();
     try {
-      const answer = await this._bounded((o) =>
-        native.send(
-          new CompleteMultipartUploadCommand({
-            Bucket: this.bucketName,
-            Key: key,
-            UploadId: uploadId,
-            // The entity tags as S3 gave them, in quotes.
-            MultipartUpload: {
-              Parts: parts.map((p) => ({ PartNumber: p.partNumber, ETag: `"${p.etag}"` })),
-            },
-          }),
-          o,
-        ),
+      const answer = await this._bounded(
+        (o) =>
+          native.send(
+            new CompleteMultipartUploadCommand({
+              Bucket: this.bucketName,
+              Key: key,
+              UploadId: uploadId,
+              // The entity tags as S3 gave them, in quotes.
+              MultipartUpload: {
+                Parts: parts.map((p) => ({ PartNumber: p.partNumber, ETag: `"${p.etag}"` })),
+              },
+            }),
+            o,
+          ),
+        signal,
       );
       return this.etagOf(answer.ETag);
     } catch (e) {
@@ -645,22 +666,27 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
    * trickles bytes. At the limit the call is aborted (its request destroyed) and fails with
    * `BucketTimeoutError`; the connection stays up. `0` runs it without a limit. Each call has its
    * own controller and the timer is cleared when it settles, so nothing waits on a settled call
-   * (the handler removes its abort listener when the request closes).
+   * (the handler removes its abort listener when the request closes). The caller's `signal`, when
+   * given, aborts the request too; the base then rejects with its reason.
    */
   private async _bounded<T>(
     call: (options: { abortSignal?: AbortSignal }) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const ms = this.requestTimeoutOf();
     if (ms <= 0) {
-      return call({});
+      return call(signal === undefined ? {} : { abortSignal: signal });
     }
-    // Only the timer aborts the controller, so an aborted signal is the limit.
+    // Only the timer aborts the controller, so an aborted controller is the limit.
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
     }, ms);
     try {
-      return await call({ abortSignal: controller.signal });
+      return await call({
+        abortSignal:
+          signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]),
+      });
     } catch (e) {
       throw controller.signal.aborted
         ? BucketReportedError.of(BucketTimeoutError, `The call took more than ${String(ms)} ms`, e)

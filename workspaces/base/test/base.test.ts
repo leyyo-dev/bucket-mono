@@ -577,3 +577,58 @@ describe('multipart', () => {
     }
   });
 });
+
+describe('abort signals', () => {
+  test('[bucket-t329] put, putPart, copy and completeMultipart pass the signal to the driver and reject at once with its reason', async () => {
+    const bucket = FakeBucket.create('signals').configure(OPTIONS).attach();
+    await bucket.connect();
+    await bucket.put('source.txt', 'abc');
+    const upload = await bucket.startMultipart('parts.bin');
+    const part = await bucket.putPart(upload, 1, new Uint8Array([1, 2, 3]));
+    bucket.signals.length = 0;
+    let release: () => void = () => undefined;
+    bucket.writeGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls: [string, (signal: AbortSignal) => Promise<unknown>][] = [
+      ['put', (signal) => bucket.put('a.txt', 'x', { signal })],
+      ['part', (signal) => bucket.putPart(upload, 2, new Uint8Array([4]), { signal })],
+      ['copy', (signal) => bucket.copy('source.txt', 'copy.txt', { signal })],
+      ['complete', (signal) => bucket.completeMultipart(upload, [part], { signal })],
+    ];
+    try {
+      for (const [op, call] of calls) {
+        const controller = new AbortController();
+        const reason = fakeLibraryError('other', `${op} stalled`);
+        const running = testTool.rejectionOf(call(controller.signal));
+        await testTool.until(() => bucket.signals.some(([o]) => o === op), {
+          timeoutMs: 1000,
+          intervalMs: 1,
+        });
+        controller.abort(reason);
+        // The storage still hangs: only the signal settles the call.
+        assert.equal(await running, reason, op);
+        const given = bucket.signals.find(([o]) => o === op)?.[1];
+        assert.equal(given, controller.signal, op);
+      }
+      // An aborted signal stops a call before the driver is called.
+      bucket.signals.length = 0;
+      const early = new AbortController();
+      const reason = fakeLibraryError('other', 'gone');
+      early.abort(reason);
+      assert.equal(
+        await testTool.rejectionOf(bucket.put('b.txt', 'x', { signal: early.signal })),
+        reason,
+      );
+      assert.equal(bucket.signals.length, 0);
+    } finally {
+      release();
+    }
+    // Without an abort the signal changes nothing.
+    bucket.writeGate = undefined;
+    const kept = new AbortController();
+    testMatch.like(await bucket.put('c.txt', 'c', { signal: kept.signal }), { key: 'c.txt' });
+    assert.equal(new TextDecoder().decode(await bucket.read('c.txt')), 'c');
+    await bucket.close();
+  });
+});

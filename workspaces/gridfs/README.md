@@ -107,6 +107,24 @@ over both.
 - `requestTimeoutMs` is the `timeoutMS` of every call (5 minutes by default, `0` none), not of the
   upload and download streams (a transfer may take longer; it fails only when MongoDB stalls for
   that long); the client's own timeouts go to `.native(...)`.
+- A `signal` of `put` or `copy` destroys the upload stream (GridFS takes no signal of its own); its
+  chunks are then aborted as after a failure.
+
+## Sweeping the chunks of killed uploads
+
+GridFS writes the file document only after the last chunk, so a process killed while uploading (or
+between the two deletes of a revision) leaves chunks that no file points to. `sweep()` removes them:
+the chunks whose file id is older than `maxAgeMs` (24 hours by default; the time is in the
+ObjectId, so an upload under way is younger and never touched) and that have no file document, at
+most `limit` file ids a run (1000), found one per file through the `files_id, n` index. It gives
+`{ orphanFiles, chunks, hasMore }`; an age or a limit that is not a whole number above 0 is the
+developer error `leyyo.bucket.invalid-sweep`. The chunks collection is the GridFS bucket's
+(`name`), shared by every connection on it whatever its prefix. The bucket never sweeps on its own:
+call it from a scheduled job.
+
+```ts
+const { orphanFiles, hasMore } = await bucket.sweep({ maxAgeMs: 6 * 60 * 60 * 1000 });
+```
 
 ## What it refuses
 

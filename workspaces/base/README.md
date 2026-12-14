@@ -55,19 +55,19 @@ class AvatarService {
 }
 ```
 
-| Member                                                                                                                     | What it does                                                                                    |
-| -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `put(key, body, options?)`                                                                                                 | writes text, bytes or a stream (web, async iterable, Node.js), with its media type and metadata |
-| `get(key, { range? })`                                                                                                     | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes           |
-| `read(key, { maxBytes? })`, `stat(key)`, `exists(key)`                                                                     | the whole object (64 MiB at most by default); what the storage knows of it; whether it exists   |
-| `list({ prefix, delimiter, limit, cursor })`                                                                               | a page in key order, groups under a delimiter, `cursor` for the next                            |
-| `copy(from, to, options?)`                                                                                                 | inside the bucket, with the media type and metadata                                             |
-| `delete(key)`, `deleteMany(keys)`                                                                                          | a missing object is not an error                                                                |
-| `signUrl(key, { method, expiresInSeconds, ... })`                                                                          | a link that reads (`get`) or writes (`put`) one object, up to 7 days                            |
-| `ping()`                                                                                                                   | the health check: the bucket exists                                                             |
-| `startMultipart(key, options?)`, `putPart(upload, n, bytes)`, `completeMultipart(upload, parts)`, `abortMultipart(upload)` | an object written in parts, from any process; `hasMultipart`, `partLimits`                      |
-| `native`, `mapError(e, op?)`                                                                                               | the library's client, once open; its errors turned into the classes below                       |
-| `buckets.get(name?)`, `buckets.get(Class, name?)`                                                                          | the connection of a name, typed by its class                                                    |
+| Member                                                                                                                                         | What it does                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `put(key, body, options?)`                                                                                                                     | writes text, bytes or a stream (web, async iterable, Node.js), with its media type and metadata |
+| `get(key, { range? })`                                                                                                                         | `{ info, body, nodeStream() }`, the body a web stream; a range reads only those bytes           |
+| `read(key, { maxBytes? })`, `stat(key)`, `exists(key)`                                                                                         | the whole object (64 MiB at most by default); what the storage knows of it; whether it exists   |
+| `list({ prefix, delimiter, limit, cursor })`                                                                                                   | a page in key order, groups under a delimiter, `cursor` for the next                            |
+| `copy(from, to, options?)`                                                                                                                     | inside the bucket, with the media type and metadata                                             |
+| `delete(key)`, `deleteMany(keys)`                                                                                                              | a missing object is not an error                                                                |
+| `signUrl(key, { method, expiresInSeconds, ... })`                                                                                              | a link that reads (`get`) or writes (`put`) one object, up to 7 days                            |
+| `ping()`                                                                                                                                       | the health check: the bucket exists                                                             |
+| `startMultipart(key, options?)`, `putPart(upload, n, bytes, options?)`, `completeMultipart(upload, parts, options?)`, `abortMultipart(upload)` | an object written in parts, from any process; `hasMultipart`, `partLimits`                      |
+| `native`, `mapError(e, op?)`                                                                                                                   | the library's client, once open; its errors turned into the classes below                       |
+| `buckets.get(name?)`, `buckets.get(Class, name?)`                                                                                              | the connection of a name, typed by its class                                                    |
 
 Every driver's options (and config, `BUCKET_{DRIVER}_*`) have the bucket's `name` in the storage (an Azure container, a folder of the file
 system driver), a `prefix` the connection works under (keys come back without it, so several
@@ -121,6 +121,24 @@ before the call (`BucketInputError` with `field` `partNumber`, `bytes`, `uploadI
 const upload = await bucket.startMultipart('videos/a.mp4', { contentType: 'video/mp4' });
 const parts = [await bucket.putPart(upload, 1, first), await bucket.putPart(upload, 2, last)];
 await bucket.completeMultipart(upload, parts);
+```
+
+The writes take a `signal` (`AbortSignal`): `put(key, body, { signal })`, `copy(from, to, { signal })`,
+`startMultipart(key, { signal })`, `putPart(upload, n, bytes, { signal })` and
+`completeMultipart(upload, parts, { signal })` (`BucketCallOptions`). An aborted signal rejects the
+call at once with its reason, as it is (never mapped to an error class), and stops it before the
+driver is called when it is aborted already. The driver passes the signal on to its library, so
+the request is cut instead of left running: S3 (the SDK's `abortSignal`, and the managed upload of
+a stream), Azure (`abortSignal`), the file system and SFTP drivers, GridFS and the stream uploads
+of GCS (the signal destroys the write stream), and GCS's single-request writes and parts (through
+a write stream when a signal is given). Copies of the file system, SFTP and GCS and the completion
+of the file system, SFTP and GCS uploads take no signal in their library: the call still rejects at
+once, and the work ends on its own. A request the storage had taken whole before the abort may
+still land; a part written again under its number replaces it.
+
+```ts
+const deadline = AbortSignal.timeout(30_000);
+await bucket.putPart(upload, 3, bytes, { signal: deadline });
 ```
 
 Errors: `BucketUnavailableError` (503), `BucketTimeoutError` (504: a request that did not

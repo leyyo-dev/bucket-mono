@@ -42,6 +42,8 @@ export interface BucketSuiteTarget {
   readonly fetchLink?: BucketSuiteFetch;
   /**
    * Tests the storage cannot pass, by their id (`'bucket-t47'`), with the reason; for storages that differ in a way the driver cannot change. They are skipped.
+   * A key that names no test of the suite is refused when the suite is collected
+   * (`DeveloperError` `leyyo.bucket.unknown-gap`), so a mistyped or outdated gap never goes unseen.
    */
   readonly gaps?: Readonly<Record<string, string>>;
 }
@@ -52,14 +54,25 @@ const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
  * The behaviour every bucket driver must have: `bucketSuite(2, { attach, fetchLink })`. The suite
  * opens the bucket, works under a prefix of its own, deletes what it wrote and closes the bucket
  * at the end.
+ * @throws {DeveloperError} `leyyo.bucket.unknown-gap` when a gap names no test of the suite.
  */
 export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
   const suffix = `${String(process.pid)}-${String(Date.now())}`;
   let bucket: BucketBase;
 
+  // The ids of the suite's tests, to refuse a gap that names none of them.
+  const ids = new Set<string>();
+  /** The id of a test from its title (`[bucket-t47] ...`), recorded. */
+  const idOf = (title: string): string | undefined => {
+    const id = /^\[([a-z]+-t\d+)\]/.exec(title)?.[1];
+    if (id !== undefined) {
+      ids.add(id);
+    }
+    return id;
+  };
   /** `test`, skipped for a gap of the target. */
   const run = (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
-    const id = /^\[([a-z]+-t\d+)\]/.exec(title)?.[1];
+    const id = idOf(title);
     const gap = id === undefined ? undefined : target.gaps?.[id];
     (gap === undefined ? vitestTest : vitestTest.skip)(title, body, timeoutMs);
   };
@@ -67,7 +80,12 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
     skipIf:
       (condition: boolean) =>
       (title: string, body: () => Promise<void>, timeoutMs?: number): void => {
-        (condition ? vitestTest.skip : run)(title, body, timeoutMs);
+        if (condition) {
+          idOf(title);
+          vitestTest.skip(title, body, timeoutMs);
+        } else {
+          run(title, body, timeoutMs);
+        }
       },
   });
 
@@ -532,5 +550,16 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
       await assert.rejects(other.ping(), BucketUnavailableError);
       assert.throws(() => other.native, DeveloperError);
     });
+
+    // The last block: Vitest has collected the ones above (depth first), so every id is known.
+    // A throw fails the file at collection, also when the suite is skipped for want of a server.
+    const unknown = Object.keys(target.gaps ?? {}).filter((g) => !ids.has(g));
+    if (unknown.length > 0) {
+      throw new DeveloperError(
+        'leyyo.bucket.unknown-gap',
+        'A gap of the bucket suite names no test of it; key gaps by test id (`bucket-t47`)',
+        { gaps: unknown },
+      );
+    }
   });
 }

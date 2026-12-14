@@ -90,7 +90,8 @@ const NAMES: Readonly<Record<string, BucketErrorClass>> = {
   AuthenticationRequiredError: BucketAuthenticationError,
   ServerBusy: BucketQuotaError, // the throttling of the storage account: a 429 (2026-11-15)
   OperationTimedOut: BucketTimeoutError,
-  // The client passes no abort signal of its own: an abort is the time limit of a request.
+  // An abort of the time limit of a request; the caller's own signal never reaches this map (the
+  // base rejects with its reason first).
   AbortError: BucketTimeoutError,
   InternalError: BucketStorageError,
   REQUEST_SEND_ERROR: BucketUnavailableError,
@@ -263,6 +264,7 @@ export class BucketAzure extends BucketBase<
       },
       metadata: { ...write.metadata },
       ...(write.canOverwrite ? {} : CREATE_ONLY),
+      ...(write.signal === undefined ? {} : { abortSignal: write.signal }),
     };
     const answer =
       write.body instanceof Uint8Array
@@ -363,11 +365,12 @@ export class BucketAzure extends BucketBase<
     from: string,
     to: string,
     canOverwrite: boolean,
+    signal?: AbortSignal,
   ): Promise<string> {
-    const poller = await this._blobOf(native, to).beginCopyFromURL(
-      this._blobOf(native, from).url,
-      canOverwrite ? {} : CREATE_ONLY,
-    );
+    const poller = await this._blobOf(native, to).beginCopyFromURL(this._blobOf(native, from).url, {
+      ...(canOverwrite ? {} : CREATE_ONLY),
+      ...(signal === undefined ? {} : { abortSignal: signal }),
+    });
     const answer = await this._copied(poller);
     if (answer.copyStatus !== undefined && answer.copyStatus !== 'success') {
       throw new BucketReportedError(BucketStorageError);
@@ -481,6 +484,7 @@ export class BucketAzure extends BucketBase<
     uploadId: string,
     partNumber: number,
     bytes: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<string> {
     const { nonce } = this._uploadOf(uploadId);
     const md5 = createHash('md5').update(bytes).digest();
@@ -489,6 +493,7 @@ export class BucketAzure extends BucketBase<
       .getBlockBlobClient()
       .stageBlock(this._blockIdOf(nonce, partNumber, etag), bytes, bytes.byteLength, {
         transactionalContentMD5: md5,
+        ...(signal === undefined ? {} : { abortSignal: signal }),
       });
     return etag;
   }
@@ -498,6 +503,7 @@ export class BucketAzure extends BucketBase<
     key: string,
     uploadId: string,
     parts: readonly BucketPart[],
+    signal?: AbortSignal,
   ): Promise<string> {
     const { nonce, start } = this._uploadOf(uploadId);
     if (parts.some((p) => !MD5_HEX.test(p.etag))) {
@@ -517,6 +523,7 @@ export class BucketAzure extends BucketBase<
               ...(start.cacheControl === undefined ? {} : { blobCacheControl: start.cacheControl }),
             },
             metadata: { ...start.metadata },
+            ...(signal === undefined ? {} : { abortSignal: signal }),
           },
         );
       return this.etagOf(answer.etag);

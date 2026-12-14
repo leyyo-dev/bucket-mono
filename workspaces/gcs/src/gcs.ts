@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { File, FileMetadata, Storage, StorageOptions } from '@google-cloud/storage';
+import type {
+  CreateWriteStreamOptions,
+  File,
+  FileMetadata,
+  Storage,
+  StorageOptions,
+} from '@google-cloud/storage';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   BucketAuthenticationError,
@@ -234,10 +240,14 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       // A resumable upload goes through gaxios, whose timeout would limit the whole upload; the
       // stream is limited where the storage stalls instead.
       await this.idleWrite(write.body, this.requestTimeoutOf(), (body) =>
-        pipeline(Readable.fromWeb(body), file.createWriteStream(options)),
+        pipeline(
+          Readable.fromWeb(body),
+          file.createWriteStream(options),
+          write.signal === undefined ? {} : { signal: write.signal },
+        ),
       );
     } else {
-      await file.save(Buffer.from(write.body), { ...options, resumable: false });
+      await this._save(file, write.body, { ...options, resumable: false }, write.signal);
     }
     return file.metadata.etag ?? (await file.getMetadata())[0].etag ?? '';
   }
@@ -392,12 +402,15 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     uploadId: string,
     partNumber: number,
     bytes: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<string> {
     await this._uploadOf(native, key, uploadId);
     const etag = createHash('md5').update(bytes).digest('hex');
-    await this._fileOf(native, this._partKeyOf(uploadId, this._partNameOf(partNumber, etag))).save(
-      Buffer.from(bytes),
+    await this._save(
+      this._fileOf(native, this._partKeyOf(uploadId, this._partNameOf(partNumber, etag))),
+      bytes,
       { contentType: 'application/octet-stream', resumable: false },
+      signal,
     );
     return etag;
   }
@@ -626,6 +639,25 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       return undefined;
     }
     return SCHEME.test(endpoint) ? endpoint : `http://${endpoint}`;
+  }
+
+  /**
+   * Writes bytes in one request: `save` of the library, which takes no signal; with the caller's
+   * signal through a write stream instead, which the signal destroys (its request is cut).
+   */
+  private async _save(
+    file: File,
+    bytes: Uint8Array,
+    options: CreateWriteStreamOptions,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    if (signal === undefined) {
+      await file.save(Buffer.from(bytes), options);
+      return;
+    }
+    await pipeline(Readable.from([Buffer.from(bytes)]), file.createWriteStream(options), {
+      signal,
+    });
   }
 
   /** The file of a full key; of one generation when it is given. */

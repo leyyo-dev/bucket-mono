@@ -66,6 +66,25 @@ describe('setup', () => {
     assert.throws(() => bucket.store, DeveloperError);
   });
 
+  test('[bucket-t327] sweep refuses an age or a limit that is not a whole number above 0, and runs only while open', async () => {
+    const bucket = BucketGridfs.create('sweep-options')
+      .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
+      .attach();
+    for (const [options, field] of [
+      [{ maxAgeMs: 0 }, 'maxAgeMs'],
+      [{ maxAgeMs: 1.5 }, 'maxAgeMs'],
+      [{ limit: 0 }, 'limit'],
+      [{ maxAgeMs: 1000, limit: -1 }, 'limit'],
+    ] as const) {
+      const error = await testTool.rejectionOf(bucket.sweep(options));
+      assert.ok(error instanceof DeveloperError, field);
+      testMatch.like(error, { code: 'leyyo.bucket.invalid-sweep', params: { field } });
+    }
+    const unopened = await testTool.rejectionOf(bucket.sweep());
+    assert.ok(unopened instanceof DeveloperError);
+    testMatch.like(unopened, { code: 'leyyo.bucket.not-open' });
+  });
+
   test('[bucket-t163] a server that cannot be reached fails the start with BucketUnavailableError', async () => {
     const bucket = BucketGridfs.create('unreachable')
       .configure({ url: 'mongodb://127.0.0.1:1', database: 'x', name: 'files' })
@@ -411,6 +430,39 @@ describe.skipIf(url === undefined)('GridFS layout', () => {
     await assert.rejects(bucket.put('failed.txt', failing));
     assert.equal(await bucket.exists('failed.txt'), false);
     assert.equal(await bucket.native.chunks.countDocuments(), before);
+  });
+
+  test('[bucket-t328] sweep removes the chunks of old killed uploads, never those of a file or of a young upload', async () => {
+    const { chunks } = bucket.native;
+    const hourAgo = Math.floor(Date.now() / 1000) - 3600;
+    const killed = mongodb.ObjectId.createFromTime(hourAgo);
+    const other = mongodb.ObjectId.createFromTime(hourAgo - 1);
+    const young = new mongodb.ObjectId();
+    const chunk = (id: mongodb.ObjectId, n: number): mongodb.GridFSChunk => ({
+      _id: new mongodb.ObjectId(),
+      files_id: id,
+      n,
+      data: Buffer.from('abcd'),
+    });
+    await chunks.insertMany([chunk(killed, 0), chunk(killed, 1), chunk(young, 0)]);
+    await bucket.put('kept.txt', '0123456789');
+    try {
+      testMatch.like(await bucket.sweep({ maxAgeMs: 60_000 }), { chunks: 2, hasMore: false });
+      assert.equal(await chunks.countDocuments({ files_id: killed }), 0);
+      assert.equal(await chunks.countDocuments({ files_id: young }), 1);
+      assert.equal(new TextDecoder().decode(await bucket.read('kept.txt')), '0123456789');
+      // A limit leaves the rest to the next run.
+      await chunks.insertMany([chunk(killed, 0), chunk(other, 0)]);
+      testMatch.like(await bucket.sweep({ maxAgeMs: 60_000, limit: 1 }), {
+        orphanFiles: 1,
+        hasMore: true,
+      });
+      await bucket.sweep({ maxAgeMs: 60_000 });
+      assert.equal(await chunks.countDocuments({ files_id: { $in: [killed, other] } }), 0);
+    } finally {
+      await chunks.deleteMany({ files_id: { $in: [killed, other, young] } });
+      await bucket.delete('kept.txt');
+    }
   });
 
   test('[bucket-t178] a transfer longer than requestTimeoutMs is not cut', async () => {

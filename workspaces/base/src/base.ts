@@ -79,6 +79,25 @@ export interface BucketPutOptions {
    * stream.
    */
   readonly canOverwrite?: boolean;
+  /**
+   * Stops the write: the call rejects at once with the signal's reason, and the driver passes the
+   * signal to its library's call where the library takes one, so the request is cut instead of
+   * left running (see `BucketCallOptions`).
+   */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * The options of `putPart` and `completeMultipart`: a signal that stops the call. An aborted call
+ * rejects at once with the signal's reason (never mapped to an error class); the driver passes the
+ * signal on to its library where the library takes one (the S3 SDK's `abortSignal`, Azure's
+ * `abortSignal`, the streams of the file system, SFTP, GCS and GridFS), so the request is cut. A
+ * request the storage had already taken whole may still take effect: a part written again under
+ * its number replaces it, and an upload never completed holds it until `abortMultipart`.
+ */
+export interface BucketCallOptions {
+  /** Stops the call; its reason is what the call rejects with. */
+  readonly signal?: AbortSignal;
 }
 
 /** What `put` and `copy` give back. */
@@ -195,6 +214,8 @@ export interface BucketListResult {
 export interface BucketCopyOptions {
   /** Whether an existing object of the target key is replaced; `true` by default. */
   readonly canOverwrite?: boolean;
+  /** Stops the copy, as the signal of `put` does (`BucketCallOptions`). */
+  readonly signal?: AbortSignal;
 }
 
 /** What a signed link lets its holder do: read the object or write it. */
@@ -247,6 +268,8 @@ export interface BucketWrite {
   readonly metadata: BucketMetadata;
   /** Whether an existing object is replaced; `false` only with a bytes body. */
   readonly canOverwrite: boolean;
+  /** The caller's signal, for the library's call where it takes one. */
+  readonly signal?: AbortSignal;
 }
 
 /** What a driver lists: the full prefix and the corrected limit. */
@@ -935,7 +958,8 @@ export abstract class BucketBase<
    * Writes an object; a stream is uploaded in parts where the storage needs it.
    * @throws {BucketInputError} for a wrong key or metadata, {BucketConflictError} when the key
    * exists and `canOverwrite` is `false`, {BucketUnavailableError} when the connection is not
-   * open, and the other error classes, mapped from the library's error.
+   * open, and the other error classes, mapped from the library's error; the reason of `signal`
+   * once it aborts.
    * @throws {DeveloperError} `leyyo.bucket.stream-create-only` for a stream with `canOverwrite: false`.
    */
   put(key: string, body: BucketBody, options: BucketPutOptions = {}): Promise<BucketPutResult> {
@@ -952,11 +976,14 @@ export abstract class BucketBase<
         const full = this._keyOf(key, 'put');
         const write = this._writeOf(body, source, options);
         const native = await this._nativeFor('put');
-        try {
-          return { key, etag: await this.writeObject(native, full, write) };
-        } catch (e) {
-          throw this.mapError(e, 'put', key);
-        }
+        return {
+          key,
+          etag: await this._abortable(
+            options.signal,
+            () => this.writeObject(native, full, write),
+            (e) => this.mapError(e, 'put', key),
+          ),
+        };
       } catch (e) {
         // A stream that was not written whole is closed, so its file or socket does not stay open.
         source?.abort();
@@ -1091,19 +1118,21 @@ export abstract class BucketBase<
   /**
    * Copies an object inside the bucket, with its media type and metadata.
    * @throws {BucketObjectNotFoundError} when there is no object of `from`, {BucketConflictError}
-   * when `to` exists and `canOverwrite` is `false`, and the other error classes.
+   * when `to` exists and `canOverwrite` is `false`, and the other error classes; the reason of
+   * `signal` once it aborts.
    */
   copy(from: string, to: string, options: BucketCopyOptions = {}): Promise<BucketPutResult> {
     return this._measure('copy', async () => {
       const source = this._keyOf(from, 'copy');
       const target = this._keyOf(to, 'copy');
       const native = await this._nativeFor('copy');
-      try {
-        const etag = await this.copyObject(native, source, target, options.canOverwrite ?? true);
-        return { key: to, etag };
-      } catch (e) {
-        throw this.mapError(e, 'copy', from);
-      }
+      const { signal } = options;
+      const etag = await this._abortable(
+        signal,
+        () => this.copyObject(native, source, target, options.canOverwrite ?? true, signal),
+        (e) => this.mapError(e, 'copy', from),
+      );
+      return { key: to, etag };
     });
   }
 
@@ -1216,14 +1245,15 @@ export abstract class BucketBase<
         metadata,
       };
       const native = await this._nativeFor('multipart');
-      try {
-        return {
-          key,
-          uploadId: await this.startParts(native, full, start),
-        };
-      } catch (e) {
-        throw this.mapError(e, 'multipart', key);
-      }
+      const startParts = this.startParts.bind(this);
+      return {
+        key,
+        uploadId: await this._abortable(
+          options.signal,
+          () => startParts(native, full, start),
+          (e) => this.mapError(e, 'multipart', key),
+        ),
+      };
     });
   }
 
@@ -1231,10 +1261,16 @@ export abstract class BucketBase<
    * Writes a part of a multipart upload; writing a number again replaces its part.
    * @throws {BucketInputError} for a wrong upload, part number (1 to `partLimits.maxParts`) or
    * bytes (1 to `partLimits.maxPartBytes`), {BucketObjectNotFoundError} when the upload is gone
-   * (completed or aborted), and the other error classes.
+   * (completed or aborted), and the other error classes; the reason of `signal` once it aborts
+   * (`BucketCallOptions`).
    * @throws {DeveloperError} `leyyo.bucket.no-multipart` when the driver has none.
    */
-  putPart(upload: BucketMultipart, partNumber: number, bytes: Uint8Array): Promise<BucketPart> {
+  putPart(
+    upload: BucketMultipart,
+    partNumber: number,
+    bytes: Uint8Array,
+    options: BucketCallOptions = {},
+  ): Promise<BucketPart> {
     return this._measure('multipart', async () => {
       if (!this.hasMultipart || this.writePart === undefined) {
         throw this._noMultipart();
@@ -1251,12 +1287,14 @@ export abstract class BucketBase<
         throw this._partError(upload.key, 'bytes', 'out-of-range');
       }
       const native = await this._nativeFor('multipart');
-      try {
-        const etag = await this.writePart(native, full, upload.uploadId, partNumber, bytes);
-        return { partNumber, etag, sizeBytes: bytes.byteLength };
-      } catch (e) {
-        throw this.mapError(e, 'multipart', upload.key);
-      }
+      const writePart = this.writePart.bind(this);
+      const { signal } = options;
+      const etag = await this._abortable(
+        signal,
+        () => writePart(native, full, upload.uploadId, partNumber, bytes, signal),
+        (e) => this.mapError(e, 'multipart', upload.key),
+      );
+      return { partNumber, etag, sizeBytes: bytes.byteLength };
     });
   }
 
@@ -1265,12 +1303,13 @@ export abstract class BucketBase<
    * the upload is gone after it.
    * @throws {BucketInputError} for no parts, numbers not in rising order, or a part smaller than
    * `partLimits.minPartBytes` that is not the last; {BucketObjectNotFoundError} when the upload is
-   * gone, and the other error classes.
+   * gone, and the other error classes; the reason of `signal` once it aborts (`BucketCallOptions`).
    * @throws {DeveloperError} `leyyo.bucket.no-multipart` when the driver has none.
    */
   completeMultipart(
     upload: BucketMultipart,
     parts: readonly BucketPart[],
+    options: BucketCallOptions = {},
   ): Promise<BucketPutResult> {
     return this._measure('multipart', async () => {
       if (!this.hasMultipart || this.completeParts === undefined) {
@@ -1279,14 +1318,16 @@ export abstract class BucketBase<
       const full = this._multipartKeyOf(upload);
       this._checkParts(upload.key, parts);
       const native = await this._nativeFor('multipart');
-      try {
-        return {
-          key: upload.key,
-          etag: await this.completeParts(native, full, upload.uploadId, parts),
-        };
-      } catch (e) {
-        throw this.mapError(e, 'multipart', upload.key);
-      }
+      const completeParts = this.completeParts.bind(this);
+      const { signal } = options;
+      return {
+        key: upload.key,
+        etag: await this._abortable(
+          signal,
+          () => completeParts(native, full, upload.uploadId, parts, signal),
+          (e) => this.mapError(e, 'multipart', upload.key),
+        ),
+      };
     });
   }
 
@@ -1480,12 +1521,16 @@ export abstract class BucketBase<
   protected abstract statObject(native: N, key: string): Promise<BucketObjectInfo | undefined>;
   /** A page of objects; keys and prefixes are full. */
   protected abstract listObjects(native: N, request: BucketListRequest): Promise<BucketListResult>;
-  /** Copies an object between full keys and gives the entity tag of the copy. */
+  /**
+   * Copies an object between full keys and gives the entity tag of the copy; `signal` is the
+   * caller's, for the library's call where it takes one.
+   */
   protected abstract copyObject(
     native: N,
     from: string,
     to: string,
     canOverwrite: boolean,
+    signal?: AbortSignal,
   ): Promise<string>;
   /** Deletes objects of full keys; missing ones are not an error. */
   protected abstract deleteObjects(native: N, keys: readonly string[]): Promise<void>;
@@ -1499,23 +1544,74 @@ export abstract class BucketBase<
    * has it and the other part methods.
    */
   protected startParts?(native: N, key: string, start: BucketMultipartStart): Promise<string>;
-  /** Writes a part of an upload and gives its entity tag. */
+  /**
+   * Writes a part of an upload and gives its entity tag; `signal` is the caller's, for the
+   * library's call where it takes one.
+   */
   protected writePart?(
     native: N,
     key: string,
     uploadId: string,
     partNumber: number,
     bytes: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<string>;
-  /** Puts the parts (checked, in rising order) together and gives the entity tag of the object. */
+  /**
+   * Puts the parts (checked, in rising order) together and gives the entity tag of the object;
+   * `signal` as in `writePart`.
+   */
   protected completeParts?(
     native: N,
     key: string,
     uploadId: string,
     parts: readonly BucketPart[],
+    signal?: AbortSignal,
   ): Promise<string>;
   /** Removes an upload and its parts; one that is gone is not an error. */
   protected abortParts?(native: N, key: string, uploadId: string): Promise<void>;
+
+  /**
+   * Runs a call of the driver that the caller may stop: an aborted signal rejects it with its
+   * reason before the call and at once while it runs (the driver's call, given the signal, is cut
+   * by its library; a late outcome has nobody to go to). Any other error goes through `mapped`.
+   */
+  private async _abortable<T>(
+    signal: AbortSignal | undefined,
+    call: () => Promise<T>,
+    mapped: (e: unknown) => unknown,
+  ): Promise<T> {
+    if (signal === undefined) {
+      try {
+        return await call();
+      } catch (e) {
+        throw mapped(e);
+      }
+    }
+    signal.throwIfAborted();
+    let onAbort: () => void = () => undefined;
+    // Settles (with nothing) once the signal aborts; the reason is thrown by the signal itself.
+    const aborted = new Promise<undefined>((resolve) => {
+      onAbort = (): void => {
+        resolve(undefined);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const work = call();
+    // An aborted call may still settle; its outcome then has nobody to go to.
+    work.catch(() => undefined);
+    try {
+      const outcome = await Promise.race([work.then((value) => ({ value })), aborted]);
+      signal.throwIfAborted();
+      // Not aborted: the work won the race.
+      return (outcome as { value: T }).value;
+    } catch (e) {
+      // The library's own abort error of a call the caller stopped: the caller's reason instead.
+      signal.throwIfAborted();
+      throw mapped(e);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
 
   /** The error of a multipart call on a driver without them. */
   private _noMultipart(): DeveloperError {
@@ -1754,6 +1850,7 @@ export abstract class BucketBase<
       ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
       metadata: { ...metadata },
       canOverwrite,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     };
   }
 

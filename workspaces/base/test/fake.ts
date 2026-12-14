@@ -14,6 +14,7 @@ import {
   type BucketSettings,
   type BucketWrite,
   type BucketHook,
+  type BucketPart,
 } from '@leyyo/bucket';
 import { BucketMemory, type MemoryObjects } from '@leyyo/bucket/testing';
 
@@ -65,6 +66,10 @@ export class FakeBucket extends BucketMemory {
   nextBody: Readable | undefined;
   /** Whether it has the multipart uploads of the memory bucket; `false` acts a driver without. */
   hasParts = true;
+  /** When set, writes, parts, copies and completions wait for it, as a hung storage would. */
+  writeGate: Promise<void> | undefined;
+  /** The signal each write, part, copy and completion got, by its op. */
+  readonly signals: [string, AbortSignal | undefined][] = [];
 
   override get hasMultipart(): boolean {
     return this.hasParts;
@@ -114,7 +119,51 @@ export class FakeBucket extends BucketMemory {
     }
     const failure = this.failWrite;
     this.failWrite = undefined;
-    return failure === undefined ? super.writeObject(native, key, write) : Promise.reject(failure);
+    if (failure !== undefined) {
+      return Promise.reject(failure);
+    }
+    this.signals.push(['put', write.signal]);
+    return this._gated(() => super.writeObject(native, key, write));
+  }
+
+  protected override copyObject(
+    native: MemoryObjects,
+    from: string,
+    to: string,
+    canOverwrite: boolean,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    this.signals.push(['copy', signal]);
+    return this._gated(() => super.copyObject(native, from, to, canOverwrite));
+  }
+
+  protected override writePart(
+    native: MemoryObjects,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    this.signals.push(['part', signal]);
+    return this._gated(() => super.writePart(native, key, uploadId, partNumber, bytes));
+  }
+
+  protected override completeParts(
+    native: MemoryObjects,
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+    signal?: AbortSignal,
+  ): Promise<string> {
+    this.signals.push(['complete', signal]);
+    return this._gated(() => super.completeParts(native, key, uploadId, parts));
+  }
+
+  /** The work once `writeGate` opens. */
+  private async _gated(work: () => Promise<string>): Promise<string> {
+    await this.writeGate;
+    return work();
   }
 
   protected override async readObject(

@@ -431,6 +431,46 @@ describe('request time', () => {
     await bucket.close();
   });
 
+  test('[bucket-t326] an aborted put or part rejects with the reason and closes the file the storage holds', async () => {
+    const outputs: Writable[] = [];
+    let isHung = false;
+    const hanging = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      // The file opens, then takes no byte: a write that never comes back.
+      createWriteStream: (path: string) => {
+        if (!isHung) {
+          return bucketFsLocalFiles.createWriteStream(path);
+        }
+        const output = new Writable({ write: () => undefined });
+        queueMicrotask(() => output.emit('ready'));
+        outputs.push(output);
+        return output;
+      },
+    });
+    const bucket = FilesFs.over('aborted-writes', hanging)
+      .configure({ name: 'aborted', root, shouldCreate: true, requestTimeoutMs: 60_000 })
+      .attach();
+    await bucket.connect();
+    const upload = await bucket.startMultipart('parts.bin');
+    isHung = true;
+    for (const call of [
+      (signal: AbortSignal) => bucket.put('a.txt', 'x', { signal }),
+      (signal: AbortSignal) => bucket.putPart(upload, 1, new Uint8Array([1]), { signal }),
+    ]) {
+      const controller = new AbortController();
+      const running = testTool.rejectionOf(call(controller.signal));
+      await testTool.until(() => outputs.length > 0, { timeoutMs: 1000, intervalMs: 1 });
+      const reason = new BucketTimeoutError({ bucket: 'aborted' });
+      controller.abort(reason);
+      assert.equal(await running, reason);
+      // The signal reached the stream: the file is closed, not left waiting for 60 seconds.
+      const output = outputs.pop();
+      await testTool.until(() => output?.destroyed === true, { timeoutMs: 1000, intervalMs: 1 });
+    }
+    isHung = false;
+    await bucket.abortMultipart(upload);
+    await bucket.close();
+  });
+
   test('[bucket-t124] a transfer longer than requestTimeoutMs is not cut', async () => {
     const bucket = BucketFs.create('slow')
       .configure({ name: 'slow', root, shouldCreate: true, requestTimeoutMs: 50 })

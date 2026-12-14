@@ -586,8 +586,9 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
           },
         });
         // The upload fails where the file system stops taking bytes, never for a slow source.
+        // The caller's signal destroys the streams, so the temporary file is closed and removed.
         await this.idleWrite(source, this._requestMs(), (guarded) =>
-          pipeline(Readable.fromWeb(guarded), counting, output),
+          pipeline(Readable.fromWeb(guarded), counting, output, this._signalOf(write.signal)),
         );
         await files.mkdir(files.dirname(target), true);
         await files.rename(temporary, target, false);
@@ -847,6 +848,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     uploadId: string,
     partNumber: number,
     bytes: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<string> {
     const { files } = native;
     const upload = await this._partsOf(native, key, uploadId);
@@ -854,7 +856,11 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const temporary = files.join(native.temporary, randomUUID());
     try {
       const output = await this._ready(files.createWriteStream(temporary));
-      await pipeline(Readable.from([bytes]), output);
+      // As a put: the part fails where the file system stops taking bytes (or never closes the
+      // file), within `requestTimeoutMs` of no progress.
+      await this.idleWrite(ReadableStream.from([bytes]), this._requestMs(), (guarded) =>
+        pipeline(Readable.fromWeb(guarded), output, this._signalOf(signal)),
+      );
       await files.rename(temporary, this._partPathOf(native, uploadId, partNumber, etag), true);
     } finally {
       await files.unlink(temporary).catch(() => undefined);
@@ -869,6 +875,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     key: string,
     uploadId: string,
     parts: readonly BucketPart[],
+    signal?: AbortSignal,
   ): Promise<string> {
     const { files } = native;
     const { start } = await this._partsOf(native, key, uploadId);
@@ -898,7 +905,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const etag = await this._writeObject(
       native,
       key,
-      { ...start, body, canOverwrite: true },
+      { ...start, body, canOverwrite: true, ...(signal === undefined ? {} : { signal }) },
       `${digest.digest('hex')}-${String(parts.length)}`,
     );
     await this._dropParts(native, uploadId);
@@ -1171,6 +1178,11 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   /** Whether a data file holds a version of the key of `hash`. */
   private _isVersionOf(name: string, hash: string): boolean {
     return DATA_FILE.test(name) && (name === hash || name.startsWith(`${hash}-`));
+  }
+
+  /** The options of `pipeline` with the caller's signal, which destroys its streams on abort. */
+  private _signalOf(signal: AbortSignal | undefined): { signal?: AbortSignal } {
+    return signal === undefined ? {} : { signal };
   }
 
   /** The sweep options with their defaults. */

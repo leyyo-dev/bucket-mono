@@ -100,15 +100,19 @@ class SftpReader extends Readable {
 
 /**
  * Writes a new file over the SFTP channel; it emits `ready` once it is open and finishes when the
- * server has closed the file, so a rename after it sees every byte.
+ * server has closed the file, so a rename after it sees every byte. The close waits at most
+ * `timeoutMs` when it is given; a server that does not answer it fails the write with
+ * `BucketTimeoutError`.
  */
 class SftpWriter extends Writable {
   private readonly _open: () => Promise<Writable>;
+  private readonly _timeoutMs: number | undefined;
   private _remote: Writable | undefined;
 
-  constructor(open: () => Promise<Writable>) {
+  constructor(open: () => Promise<Writable>, timeoutMs: number | undefined) {
     super();
     this._open = open;
+    this._timeoutMs = timeoutMs;
   }
 
   override _construct(callback: (e?: Error | null) => void): void {
@@ -141,9 +145,27 @@ class SftpWriter extends Writable {
       callback();
       return;
     }
-    remote.once('close', () => {
+    let timer: NodeJS.Timeout | undefined;
+    const onClose = (): void => {
+      clearTimeout(timer);
       callback(remote.errored);
-    });
+    };
+    const ms = this._timeoutMs;
+    if (ms !== undefined) {
+      timer = setTimeout(() => {
+        // A close the server never answers is a timeout of the write (dsr.10.2); the remote file
+        // is dropped and the temporary one is removed by the bucket or its sweep.
+        remote.off('close', onClose);
+        remote.destroy();
+        callback(
+          new BucketReportedError(
+            BucketTimeoutError,
+            `Closing the file took more than ${String(ms)} ms`,
+          ),
+        );
+      }, ms);
+    }
+    remote.once('close', onClose);
     remote.end();
   }
 
@@ -299,13 +321,18 @@ export class BucketSftpFiles implements BucketFsFiles {
     );
   }
 
-  /** Writes a new file (`wx`): fails when the path exists. */
+  /**
+   * Writes a new file (`wx`): fails when the path exists. Its open and its close each wait at most
+   * `requestTimeoutMs` when it is given.
+   */
   createWriteStream(path: string): Writable {
-    return new SftpWriter(() =>
-      this._opening(async () => {
-        const sftp = await this._channel();
-        return sftp.createWriteStream(path, { flags: 'wx' });
-      }),
+    return new SftpWriter(
+      () =>
+        this._opening(async () => {
+          const sftp = await this._channel();
+          return sftp.createWriteStream(path, { flags: 'wx' });
+        }),
+      this._timeoutMs,
     );
   }
 

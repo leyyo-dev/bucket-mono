@@ -126,6 +126,10 @@ never sees half a file; the rename of the metadata commits it, so a connection t
 leaves the old object whole (bucket-t315). What a dropped connection leaves behind (a half-written file, a data
 file no metadata points to) is removed by the sweep of `@leyyo/bucket-fs` once it is 24 hours old:
 at connect, then hourly (`BUCKET_SFTP_SWEEP_*`).
+A written file waits for the server to close it at most `requestTimeoutMs` (as its open does): a
+server that never answers the close fails the write with `BucketTimeoutError`, and the file left in
+`.leyyo-tmp` goes with the sweep (bucket-t325). A part of a multipart upload fails the same way
+where the server stops taking its bytes.
 A write that may replace an object uses `posix-rename@openssh.com` (OpenSSH; atomic). A server
 without the extension gets the old file removed first and then the plain rename, which is not
 atomic. `canOverwrite: false` uses the plain SFTP rename, which never replaces a file: OpenSSH

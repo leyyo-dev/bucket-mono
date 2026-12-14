@@ -45,6 +45,27 @@ export interface BucketGridfsClient {
   readonly chunks: mongodb.Collection<mongodb.GridFSChunk>;
 }
 
+/** What `sweep` of a GridFS bucket takes; every field is optional. */
+export interface BucketGridfsSweepOptions {
+  /**
+   * How old chunks without a file document must be before they are removed, by the time in
+   * their file id; 24 hours (86400000) by default. An upload under way is younger.
+   */
+  readonly maxAgeMs?: number;
+  /** How many orphan files one sweep removes the chunks of, at most; 1000 by default. */
+  readonly limit?: number;
+}
+
+/** What one `sweep` of a GridFS bucket removed. */
+export interface BucketGridfsSweepResult {
+  /** The file ids whose chunks were removed: uploads that were killed before their end. */
+  readonly orphanFiles: number;
+  /** The chunks removed. */
+  readonly chunks: number;
+  /** Whether the sweep stopped at `limit` with more left for the next one. */
+  readonly hasMore: boolean;
+}
+
 /** The setup of `BucketGridfs`: `.configure(...)`, `.native(...)` with the client options, `.attach()`. */
 export class BucketGridfsSetup extends BucketSetup<
   BucketGridfs,
@@ -95,6 +116,12 @@ const DELETE_BATCH = 1000;
 /** The most file documents one `list` page reads without `maxListScan`. */
 const DEFAULT_MAX_LIST_SCAN = 100_000;
 
+/** The age of the orphan chunks `sweep` removes by default: 24 hours, as `BucketFs`. */
+const DEFAULT_SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** How many orphan files one `sweep` takes by default. */
+const DEFAULT_SWEEP_LIMIT = 1000;
+
 /**
  * A bucket in MongoDB through GridFS (`GridFSBucket` of the driver), over a store of
  * `@leyyo/document-mongodb`: `BucketGridfs.create().configure(BUCKET_GRIDFS_CONFIG).attach()` reads
@@ -133,6 +160,46 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     hooks: HookSet<BucketHook> | undefined,
   ) {
     super('gridfs', name, settings, library, hooks);
+  }
+
+  /**
+   * Removes the chunks of uploads that never ended: GridFS writes the file document only after the
+   * last chunk, so a process killed while uploading (or between the two deletes of a revision)
+   * leaves chunks no file points to. Only chunks whose file id is older than `maxAgeMs` are taken,
+   * so an upload under way is never touched; at most `limit` file ids a run. The chunks
+   * collection is the GridFS bucket's (`name`), shared by every connection on it whatever its
+   * prefix. The bucket never runs it on its own: call it from a scheduled job.
+   * @throws {DeveloperError} `leyyo.bucket.not-open` before `connect`,
+   * `leyyo.bucket.invalid-sweep` for an age or a limit that is not a whole number above 0, and the
+   * error classes of the package when MongoDB fails.
+   */
+  async sweep(options: BucketGridfsSweepOptions = {}): Promise<BucketGridfsSweepResult> {
+    const maxAgeMs = options.maxAgeMs ?? DEFAULT_SWEEP_AGE_MS;
+    const limit = options.limit ?? DEFAULT_SWEEP_LIMIT;
+    const wrong = !(Number.isSafeInteger(maxAgeMs) && maxAgeMs > 0)
+      ? 'maxAgeMs'
+      : !(Number.isSafeInteger(limit) && limit > 0)
+        ? 'limit'
+        : undefined;
+    if (wrong !== undefined) {
+      throw new DeveloperError(
+        'leyyo.bucket.invalid-sweep',
+        'A sweep option of a GridFS bucket is wrong',
+        {
+          bucket: this.name,
+          field: wrong,
+          given: options[wrong],
+          hint: 'The sweep removes the chunks of uploads that never ended; its age and its limit are whole numbers above 0.',
+          fix: `Call sweep() of the "${this.name}" bucket with maxAgeMs and limit above 0, or leave them out for 24 hours and 1000.`,
+        },
+      );
+    }
+    const native = this.native;
+    try {
+      return await this._sweep(native, maxAgeMs, limit);
+    } catch (e) {
+      throw this.mapError(e, 'sweep');
+    }
   }
 
   /** GridFS has no signed links: downloads and uploads go through the application. */
@@ -252,7 +319,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
       user: { ...write.metadata },
     };
     const body = write.body instanceof Uint8Array ? ReadableStream.from([write.body]) : write.body;
-    return this._upload(native, key, metadata, body, write.canOverwrite);
+    return this._upload(native, key, metadata, body, write.canOverwrite, write.signal);
   }
 
   protected async readObject(
@@ -397,6 +464,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     from: string,
     to: string,
     canOverwrite: boolean,
+    signal?: AbortSignal,
   ): Promise<string> {
     const source = await this._newestOf(native, from);
     if (source === undefined) {
@@ -408,7 +476,7 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     const download = native.gridfs.openDownloadStream(source._id);
     const body = this.idleRead(this._webOf(download), this.requestTimeoutOf());
     try {
-      return await this._upload(native, to, source.metadata ?? {}, body, canOverwrite);
+      return await this._upload(native, to, source.metadata ?? {}, body, canOverwrite, signal);
     } catch (e) {
       // A failed upload leaves the download where it stopped: its cursor is closed now.
       download.destroy();
@@ -474,7 +542,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   /**
    * Uploads a new revision of a key and settles it with the others: with `canOverwrite` the older
    * revisions are deleted (a newer one, written at the same moment, deletes this one); without it
-   * the write is undone when an older revision exists.
+   * the write is undone when an older revision exists. The caller's `signal` destroys the upload
+   * stream (GridFS takes no signal of its own); its chunks are then aborted as after a failure.
    */
   private async _upload(
     native: BucketGridfsClient,
@@ -482,11 +551,12 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     metadata: FileMetadata,
     body: ReadableStream<Uint8Array>,
     canOverwrite: boolean,
+    signal: AbortSignal | undefined,
   ): Promise<string> {
     const upload = native.gridfs.openUploadStream(key, { metadata });
     try {
       await this.idleWrite(body, this.requestTimeoutOf(), (guarded) =>
-        pipeline(Readable.fromWeb(guarded), upload),
+        pipeline(Readable.fromWeb(guarded), upload, signal === undefined ? {} : { signal }),
       );
     } catch (e) {
       // The chunks written so far; the file document is written only at the end. After a stall
@@ -524,6 +594,50 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     }
     await native.files.deleteMany({ _id: { $in: [...ids] } }, this._timeoutOf());
     await native.chunks.deleteMany({ files_id: { $in: [...ids] } }, this._timeoutOf());
+  }
+
+  /**
+   * The work of `sweep`: the file ids of the chunks older than the age (the time is in the id),
+   * one per file through the `files_id, n` index, without a file document; their chunks go.
+   */
+  private async _sweep(
+    native: BucketGridfsClient,
+    maxAgeMs: number,
+    limit: number,
+  ): Promise<BucketGridfsSweepResult> {
+    const before = mongodb.ObjectId.createFromTime(Math.floor((Date.now() - maxAgeMs) / 1000));
+    const orphans = await native.chunks
+      .aggregate<{ _id: mongodb.ObjectId }>(
+        [
+          // Only ObjectIds compare with an ObjectId: an id of another type is never taken.
+          { $match: { files_id: { $lt: before } } },
+          { $sort: { files_id: 1, n: 1 } },
+          { $group: { _id: '$files_id' } },
+          {
+            $lookup: {
+              from: native.files.collectionName,
+              localField: '_id',
+              foreignField: '_id',
+              as: 'file',
+            },
+          },
+          { $match: { file: { $size: 0 } } },
+          { $limit: limit + 1 },
+          { $project: { _id: 1 } },
+        ],
+        this._timeoutOf(),
+      )
+      .toArray();
+    const ids = orphans.slice(0, limit).map((o) => o._id);
+    if (ids.length === 0) {
+      return { orphanFiles: 0, chunks: 0, hasMore: false };
+    }
+    const removed = await native.chunks.deleteMany({ files_id: { $in: ids } }, this._timeoutOf());
+    return {
+      orphanFiles: ids.length,
+      chunks: removed.deletedCount,
+      hasMore: orphans.length > limit,
+    };
   }
 
   /** Whether a revision was written before another: by its upload time, then by its id. */

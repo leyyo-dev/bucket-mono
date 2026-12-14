@@ -5,6 +5,8 @@ export {
   BucketGridfsSetup,
   type BucketGridfsClient,
   type BucketGridfsNative,
+  type BucketGridfsSweepOptions,
+  type BucketGridfsSweepResult,
 } from './gridfs.ts';
 export {
   BUCKET_GRIDFS_CONFIG,

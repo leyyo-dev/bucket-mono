@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31 (2026-12-14)
+
+Check suite gap ids, bound sftp closes and part writes, sweep GridFS orphan chunks, abort writes by signal (bucket-278, bucket-8, bucket-319)
+
 ## 2.0.30 (2026-12-13)
 
 bucket-fs: a completed multipart object takes S3's etag from its parts' MD5s, hashing the bytes once (file-236)

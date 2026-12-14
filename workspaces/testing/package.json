@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-testing",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "The shared tests of the bucket packages of the Leyyo platform, on Vitest (bucketSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
