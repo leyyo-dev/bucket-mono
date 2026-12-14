@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-sftp",
-  "version": "2.0.22",
+  "version": "2.0.23",
   "description": "The SFTP driver of the Leyyo bucket base, built on @leyyo/bucket-fs and @leyyo/legacy-sftp: a folder of an SFTP server as a bucket",
   "keywords": [
     "leyyo",
@@ -11,6 +11,7 @@
     "sftp",
     "ssh",
     "experimental",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"
@@ -37,7 +38,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"

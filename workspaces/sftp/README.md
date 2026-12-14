@@ -30,6 +30,7 @@
 🟩 sftp
 🟩 ssh
 🟩 experimental
+🟩 node-only
 
 🟦 typescript
 
@@ -37,6 +38,8 @@
 🟥 x-mr-child
 
 Stability: experimental, no stability promise yet.
+
+Runtime: Node.js only (@leyyo/legacy).
 
 # @leyyo/bucket-sftp
 
