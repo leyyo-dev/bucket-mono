@@ -43,7 +43,7 @@ export class BucketHost {
     list.forEach((b) => b.$leyyo.options());
     const specs = list.map((b) => this._specOf(b));
     specs.forEach((s) => connections.register(s));
-    await Promise.all(specs.map((s) => connections.start(s)));
+    await connections.startAll(specs);
     this._registerChecks();
   }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.45 (2026-12-16)
+
+Host starts its connections with connections.startAll (llm-12)
+
 ## 2.0.44 (2026-12-14)
 
 Check suite gap ids, bound sftp closes and part writes, sweep GridFS orphan chunks, abort writes by signal (bucket-278, bucket-8, bucket-319)
