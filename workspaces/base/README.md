@@ -413,19 +413,19 @@ and `disposition` when bound); nothing serves them.
 
 The error classes the package defines.
 
-| Error                       | Extends                    | Message                                                             |
-| --------------------------- | -------------------------- | ------------------------------------------------------------------- |
-| `BucketAuthenticationError` | `BaseError`                | Bucket {{bucket}} refused the credentials or a right ({{op}})       |
-| `BucketConflictError`       | `ConflictError`            | Bucket {{bucket}} already has an object of this key ({{op}})        |
-| `BucketInputError`          | `BadRequestError`          | Bucket {{bucket}} refused the {{field}} of the call ({{op}})        |
-| `BucketNotFoundError`       | `BaseError`                | Bucket {{bucket}} does not exist in the storage ({{op}})            |
-| `BucketObjectNotFoundError` | `NotFoundError`            | Bucket {{bucket}} has no object of this key ({{op}})                |
-| `BucketQuotaError`          | `TooManyRequestsError`     | Bucket {{bucket}} refused the request: a limit was reached ({{op}}) |
-| `BucketRangeError`          | `RangeNotSatisfiableError` | Bucket {{bucket}} cannot give this range of the object ({{op}})     |
-| `BucketReportedError`       | `BaseError`                | A bucket driver reported {{kind}}                                   |
-| `BucketStorageError`        | `BaseError`                | Bucket {{bucket}} failed ({{op}})                                   |
-| `BucketTimeoutError`        | `GatewayTimeoutError`      | Bucket {{bucket}} did not finish the request in time ({{op}})       |
-| `BucketUnavailableError`    | `ServiceUnavailableError`  | Bucket {{bucket}} is unavailable ({{op}})                           |
+| Error                       | Extends                    | Message                                                                 |
+| --------------------------- | -------------------------- | ----------------------------------------------------------------------- |
+| `BucketAuthenticationError` | `BaseError`                | Bucket {{connection}} refused the credentials or a right ({{op}})       |
+| `BucketConflictError`       | `ConflictError`            | Bucket {{connection}} already has an object of this key ({{op}})        |
+| `BucketInputError`          | `BadRequestError`          | Bucket {{connection}} refused the {{field}} of the call ({{op}})        |
+| `BucketNotFoundError`       | `BaseError`                | Bucket {{connection}} does not exist in the storage ({{op}})            |
+| `BucketObjectNotFoundError` | `NotFoundError`            | Bucket {{connection}} has no object of this key ({{op}})                |
+| `BucketQuotaError`          | `TooManyRequestsError`     | Bucket {{connection}} refused the request: a limit was reached ({{op}}) |
+| `BucketRangeError`          | `RangeNotSatisfiableError` | Bucket {{connection}} cannot give this range of the object ({{op}})     |
+| `BucketReportedError`       | `BaseError`                | A bucket driver reported {{kind}}                                       |
+| `BucketStorageError`        | `BaseError`                | Bucket {{connection}} failed ({{op}})                                   |
+| `BucketTimeoutError`        | `GatewayTimeoutError`      | Bucket {{connection}} did not finish the request in time ({{op}})       |
+| `BucketUnavailableError`    | `ServiceUnavailableError`  | Bucket {{connection}} is unavailable ({{op}})                           |
 
 ## Developer error codes
 

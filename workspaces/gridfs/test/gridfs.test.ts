@@ -56,7 +56,10 @@ describe('setup', () => {
     assert.equal(bucket.hasLinks, false);
     const error = await testTool.rejectionOf(bucket.signUrl('a.txt'));
     assert.ok(error instanceof DeveloperError);
-    testMatch.like(error, { code: 'leyyo.bucket.no-links', params: { tech: 'gridfs' } });
+    testMatch.like(error, {
+      code: 'leyyo.bucket.no-links',
+      params: { connection: 'links', driver: 'gridfs' },
+    });
   });
 
   test('[bucket-t162] the store exists only while the bucket is open', () => {
@@ -92,7 +95,9 @@ describe('setup', () => {
       .attach();
     const error = await testTool.rejectionOf(bucket.connect());
     assert.ok(error instanceof BucketUnavailableError);
-    testMatch.like(error, { params: { bucket: 'unreachable', op: 'connect' } });
+    testMatch.like(error, {
+      params: { connection: 'unreachable', driver: 'gridfs', op: 'connect' },
+    });
     assert.equal(bucket.isConnected, false);
   }, 20_000);
 
@@ -108,7 +113,7 @@ describe('setup', () => {
       assert.ok(error instanceof DeveloperError);
       testMatch.like(error, {
         code: 'leyyo.bucket.invalid-max-list-scan',
-        params: { bucket: name, maxListScan },
+        params: { connection: name, driver: 'gridfs', maxListScan },
       });
       assert.equal(bucket.isConnected, false);
     }

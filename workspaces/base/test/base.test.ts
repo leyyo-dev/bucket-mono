@@ -89,7 +89,7 @@ describe('host', () => {
     const error = await testTool.rejectionOf(new BucketHost().connect());
     assert.ok(error instanceof BucketNotFoundError);
     testMatch.like(error.params, {
-      bucket: 'broken',
+      connection: 'broken',
       op: 'connect',
     });
     assert.equal(bucket.isConnected, false);
@@ -191,7 +191,7 @@ describe('operations and errors', () => {
     const error = await testTool.rejectionOf(bucket.put('a.txt', 'x'));
     assert.ok(error instanceof BucketAuthenticationError);
     testMatch.like(error.params, {
-      bucket: 'main',
+      connection: 'main',
       op: 'put',
       key: 'a.txt',
     });
@@ -203,7 +203,7 @@ describe('operations and errors', () => {
     const error = bucket.mapError(fakeLibraryError('other'), 'multipart');
     assert.ok(error instanceof BucketStorageError);
     testMatch.like(error.params, { op: 'multipart' });
-    const own = new BucketUnavailableError({ bucket: 'x', op: 'y' });
+    const own = new BucketUnavailableError({ connection: 'x', op: 'y' });
     assert.equal(bucket.mapError(own), own);
   });
 
@@ -322,7 +322,7 @@ describe('operations and errors', () => {
     const reported = new BucketReportedError(BucketConflictError, 'The target exists');
     const error = bucket.mapError(reported, 'copy', 'a.txt');
     assert.ok(error instanceof BucketConflictError);
-    testMatch.like(error.params, { bucket: 'main', op: 'copy', key: 'a.txt' });
+    testMatch.like(error.params, { connection: 'main', op: 'copy', key: 'a.txt' });
     assert.ok(error.$causes.includes(reported));
     const cause = fakeLibraryError('other', 'no such file');
     const wrapped = BucketReportedError.of(BucketObjectNotFoundError, 'Gone', cause);

@@ -616,7 +616,8 @@ export class BucketAzure extends BucketBase<
         'leyyo.bucket.azure.repeated-credential',
         'An Azure bucket takes one way to authenticate',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           given,
           hint: 'The Blob client authenticates one way: a credential of the code, a connection string, a SAS in the URL or the Entra ID options; with more it would be unclear which one the calls use.',
           fix: `Keep one on the "${this.name}" bucket: credential in .configure(...), BUCKET_AZURE_CONNECTION_STRING, a BUCKET_AZURE_URL with a SAS, or the Entra ID options (BUCKET_AZURE_CLIENT_SECRET, _CLIENT_CERTIFICATE_PATH, _FEDERATED_TOKEN_FILE, _MANAGED_IDENTITY_CLIENT_ID).`,
@@ -631,7 +632,8 @@ export class BucketAzure extends BucketBase<
         'leyyo.bucket.azure.missing-account',
         'An Azure bucket needs a connection string or the URL of its account',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The Blob client reaches the account either through a connection string or through its URL (with a SAS or a credential); the bucket has neither.',
           fix: `Give the "${this.name}" bucket one of them: BUCKET_AZURE_CONNECTION_STRING or BUCKET_AZURE_URL in the config (BUCKET_AZURE_<NAME>_* for a named bucket), or .configure({ name, url }) in code with the Entra ID options or DefaultAzureCredential.`,
         },

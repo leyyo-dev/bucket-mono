@@ -48,6 +48,6 @@ describe('en texts', () => {
     for (const [name, text] of Object.entries(errors)) {
       assert.ok(!text.includes('BucketBase'), name);
     }
-    assert.equal(errors['BucketUnavailableError'], 'Bucket {{bucket}} is unavailable ({{op}})');
+    assert.equal(errors['BucketUnavailableError'], 'Bucket {{connection}} is unavailable ({{op}})');
   });
 });

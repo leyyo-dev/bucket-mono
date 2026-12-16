@@ -6,6 +6,6 @@ import { FQN } from './namespace.ts';
  * class that marks an optional connection down (503).
  */
 @ErrorDef(FQN, {
-  message: 'Bucket {{bucket}} is unavailable ({{op}})',
+  message: 'Bucket {{connection}} is unavailable ({{op}})',
 })
 export class BucketUnavailableError extends ServiceUnavailableError {}

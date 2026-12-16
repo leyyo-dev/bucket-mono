@@ -459,7 +459,7 @@ describe('request time', () => {
       const controller = new AbortController();
       const running = testTool.rejectionOf(call(controller.signal));
       await testTool.until(() => outputs.length > 0, { timeoutMs: 1000, intervalMs: 1 });
-      const reason = new BucketTimeoutError({ bucket: 'aborted' });
+      const reason = new BucketTimeoutError({ connection: 'aborted' });
       controller.abort(reason);
       assert.equal(await running, reason);
       // The signal reached the stream: the file is closed, not left waiting for 60 seconds.

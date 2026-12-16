@@ -86,7 +86,8 @@ export class BucketSftp extends BucketFsBase {
         'leyyo.bucket.not-open',
         'The SFTP connection exists once the bucket is open',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The bucket opens or shares its SFTP connection at bootstrap; before that there is none.',
           fix: `Read .sftp of the "${this.name}" bucket after bootstrap (in a method that runs after start, not in a constructor or a field initializer), or check .isConnected first.`,
         },

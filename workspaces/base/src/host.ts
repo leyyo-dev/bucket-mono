@@ -84,7 +84,8 @@ export class BucketHost {
       name: bucket.name,
       open: () => bucket.connect(),
       probe: () => connections.probe(bucket),
-      unavailable: () => new BucketUnavailableError({ bucket: bucket.name, op: 'down' }),
+      unavailable: () =>
+        new BucketUnavailableError({ connection: bucket.name, driver: bucket.tech, op: 'down' }),
       direction: bucket.direction,
       isEager: bucket.$leyyo.isEager(),
     };

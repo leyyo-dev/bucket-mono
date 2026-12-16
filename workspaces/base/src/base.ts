@@ -750,7 +750,8 @@ export abstract class BucketBase<
         'leyyo.bucket.ambiguous-share',
         'Several connections have the parameters of this bucket connection',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           connections: matches.map((r) => r.name),
           hint: 'The bucket shares the attached connection with the same parameters; with several of them it cannot tell which one to share.',
           fix: `Keep one connection with these parameters (the others are the same connection twice), or make the "${this.name}" bucket's parameters differ from all but one, e.g. another host or user.`,
@@ -796,7 +797,8 @@ export abstract class BucketBase<
         'leyyo.bucket.not-open',
         'The native client exists once the bucket is open',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The client of the library is created when the bucket opens: at bootstrap for an eager connection or one with shouldCreate, else on its first call; before that there is none.',
           fix: `Await connect() of the "${this.name}" bucket before reading .native, read it after a call, check .isConnected first, or open it at start with .configure({ ..., eager: true }) (BUCKET_EAGER=true).`,
         },
@@ -1185,8 +1187,8 @@ export abstract class BucketBase<
       }
       if (!this.hasLinks) {
         throw new DeveloperError('leyyo.bucket.no-links', 'This bucket cannot sign links', {
-          bucket: this.name,
-          tech: this.tech,
+          connection: this.name,
+          driver: this.tech,
           hint: `The ${this.tech} driver has no signed links (or they are not set up), so signUrl has nothing to sign with.`,
           fix: `Check bucket.hasLinks before calling signUrl and serve the object through the application otherwise (bucket.get(...)); for the file system driver set link.baseUrl and link.secret (BUCKET_FS_LINK_BASE_URL, BUCKET_FS_LINK_SECRET).`,
         });
@@ -1616,8 +1618,8 @@ export abstract class BucketBase<
   /** The error of a multipart call on a driver without them. */
   private _noMultipart(): DeveloperError {
     return new DeveloperError('leyyo.bucket.no-multipart', 'This bucket has no multipart uploads', {
-      bucket: this.name,
-      tech: this.tech,
+      connection: this.name,
+      driver: this.tech,
       hint: `The ${this.tech} driver cannot write an object in parts, so startMultipart, putPart, completeMultipart and abortMultipart have nothing to call.`,
       fix: 'Check bucket.hasMultipart before a multipart upload and write the object with bucket.put(key, stream) otherwise.',
     });
@@ -1833,7 +1835,8 @@ export abstract class BucketBase<
         'leyyo.bucket.stream-create-only',
         'canOverwrite: false needs a text or bytes body, not a stream',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'A create-only write may have to be checked or retried as a whole; a stream can be read only once.',
           fix: 'Read the stream into bytes first and put them with { canOverwrite: false }, or leave canOverwrite out (true) to write the stream.',
         },
@@ -1967,7 +1970,7 @@ export abstract class BucketBase<
 
   /** The params of an error: the connection, the operation and the key. */
   private _paramsOf(op: string, key?: string): ErrorParams {
-    return { bucket: this.name, op, ...(key === undefined ? {} : { key }) };
+    return { connection: this.name, driver: this.tech, op, ...(key === undefined ? {} : { key }) };
   }
 
   /** Whether a range is whole numbers in order. */
@@ -2006,8 +2009,8 @@ export abstract class BucketBase<
         'leyyo.bucket.no-size-binding',
         'This bucket cannot bind the size of a link',
         {
-          bucket: this.name,
-          tech: this.tech,
+          connection: this.name,
+          driver: this.tech,
           hint: `A put link of the ${this.tech} driver cannot bind the size of the upload, so its holder could write more than it declared.`,
           fix: 'Check bucket.canBindSize before giving contentLengthBytes; without it, take the upload through the application (bucket.put(...) with a size check) or check the size of the object after the upload (bucket.stat(...)) and delete it when it is wrong.',
         },
@@ -2030,7 +2033,8 @@ export abstract class BucketBase<
     const trimmed = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
     if (this._keyProblemOf(trimmed) !== undefined) {
       throw new DeveloperError('leyyo.bucket.invalid-options', 'The prefix of a bucket is a key', {
-        bucket: this.name,
+        connection: this.name,
+        driver: this.tech,
         option: 'prefix',
         hint: 'The prefix is put in front of every key, so it follows the rules of a key itself.',
         fix: "Give a prefix that is a valid key, with or without a trailing /: .configure({ ..., prefix: 'users/avatars' }) or the _PREFIX key of the driver's config (BUCKET_S3_PREFIX); leave it out for none.",
@@ -2057,7 +2061,8 @@ export abstract class BucketBase<
               : undefined;
     if (wrong !== undefined) {
       throw new DeveloperError('leyyo.bucket.invalid-options', 'An option of the bucket is wrong', {
-        bucket: this.name,
+        connection: this.name,
+        driver: this.tech,
         option: wrong,
         hint: 'name is the bucket of the storage, linkTtlSeconds the lifetime of a signed link, requestTimeoutMs the limit of a call and downloadIdleTimeoutMs how long a download may go unread (0 for none); each has a range the drivers rely on, and a timer longer than 2147483647 ms would fire at once.',
         fix: `Correct ${wrong} of the "${this.name}" bucket: name a non-empty text, linkTtlSeconds a whole number of seconds from 1 to 604800 (7 days; 3600 by default), requestTimeoutMs and downloadIdleTimeoutMs whole numbers of milliseconds from 0 (no limit) to 2147483647; or leave the optional ones out.`,
@@ -2087,8 +2092,8 @@ export abstract class BucketBase<
       'leyyo.bucket.unsupported-scope',
       `${driver} (${this.name}) does not run with the connection scope ${scope}`,
       {
-        bucket: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         scope,
         scopes: [...this.connectionScopes],
         hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
@@ -2127,8 +2132,8 @@ export abstract class BucketBase<
       'leyyo.bucket.eager-request',
       `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
       {
-        bucket: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         given,
         hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the connection cannot be eager.',
         fix: `Leave eager out of the options of the "${this.name}" connection (or set it false) and unset BUCKET_EAGER and BUCKET_<DRIVER>_EAGER, or use connectionScope process.`,
@@ -2147,8 +2152,8 @@ export abstract class BucketBase<
       'leyyo.bucket.create-request',
       `${driver} (${this.name}) opens a client per request and cannot create its bucket at start`,
       {
-        bucket: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         hint: 'shouldCreate creates the bucket at bootstrap, so it opens the connection at start; with connectionScope request the client opens for each request and closes after it, and a request is no place to create a bucket.',
         fix: `Create the bucket of the "${this.name}" connection in a deploy or migration step and leave shouldCreate out of its options (or set it false), or use connectionScope process.`,
       },

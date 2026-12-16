@@ -3,6 +3,6 @@ import { FQN } from './namespace.ts';
 
 /** The range starts after the end of the object. */
 @ErrorDef(FQN, {
-  message: 'Bucket {{bucket}} cannot give this range of the object ({{op}})',
+  message: 'Bucket {{connection}} cannot give this range of the object ({{op}})',
 })
 export class BucketRangeError extends RangeNotSatisfiableError {}

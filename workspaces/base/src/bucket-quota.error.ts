@@ -8,6 +8,6 @@ import { FQN } from './namespace.ts';
  * connection stays up.
  */
 @ErrorDef(FQN, {
-  message: 'Bucket {{bucket}} refused the request: a limit was reached ({{op}})',
+  message: 'Bucket {{connection}} refused the request: a limit was reached ({{op}})',
 })
 export class BucketQuotaError extends TooManyRequestsError {}

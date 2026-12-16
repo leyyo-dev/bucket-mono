@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-16)
+
+Errors about a connection carry connection, driver and op (dsr.10.4)
+
 ## 2.0.27 (2026-12-14)
 
 Check suite gap ids, bound sftp closes and part writes, sweep GridFS orphan chunks, abort writes by signal (bucket-278, bucket-8, bucket-319)

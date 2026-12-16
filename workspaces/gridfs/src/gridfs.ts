@@ -186,7 +186,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
         'leyyo.bucket.invalid-sweep',
         'A sweep option of a GridFS bucket is wrong',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           field: wrong,
           given: options[wrong],
           hint: 'The sweep removes the chunks of uploads that never ended; its age and its limit are whole numbers above 0.',
@@ -218,7 +219,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
         'leyyo.bucket.not-open',
         'The MongoDB store exists once the bucket is open',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The bucket opens or shares its MongoDB store at bootstrap; before that there is none.',
           fix: `Read .store of the "${this.name}" bucket after bootstrap (in a method that runs after start, not in a constructor or a field initializer), or check .isConnected first.`,
         },
@@ -440,7 +442,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
       }
       if (entries.length === 0) {
         throw new BucketStorageError({
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           op: 'list',
           key: cutAt,
           maxListScan: maxScan,
@@ -507,8 +510,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
   protected signLink(): Promise<string> {
     return Promise.reject(
       new DeveloperError('leyyo.bucket.no-links', 'This bucket cannot sign links', {
-        bucket: this.name,
-        tech: this.tech,
+        connection: this.name,
+        driver: this.tech,
         hint: 'GridFS keeps objects in MongoDB, which has no signed links.',
         fix: 'Serve the object through the application (bucket.get(...)), or use a driver of an object storage.',
       }),
@@ -724,7 +727,8 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
         'leyyo.bucket.invalid-max-list-scan',
         'maxListScan of a GridFS bucket is an integer of at least 0',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           maxListScan: given,
           hint: 'maxListScan is the most file documents one list page reads; 0 turns the bound off, a negative or fractional value means nothing.',
           fix: `Set maxListScan of the "${this.name}" bucket (BUCKET_GRIDFS_MAX_LIST_SCAN) to a whole number of at least 0, or leave it out for 100000.`,

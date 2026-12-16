@@ -3,6 +3,6 @@ import { FQN } from './namespace.ts';
 
 /** Any other failure of the storage or its library. */
 @ErrorDef(FQN, {
-  message: 'Bucket {{bucket}} failed ({{op}})',
+  message: 'Bucket {{connection}} failed ({{op}})',
 })
 export class BucketStorageError extends BaseError {}

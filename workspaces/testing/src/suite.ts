@@ -291,7 +291,8 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
       );
       assert.ok(error instanceof BucketObjectNotFoundError);
       testMatch.like(error.params, {
-        bucket: bucket.name,
+        connection: bucket.name,
+        driver: bucket.tech,
         op: 'get',
         key: 'missing.bin',
       });

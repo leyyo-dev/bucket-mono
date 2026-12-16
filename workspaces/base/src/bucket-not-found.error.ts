@@ -6,6 +6,6 @@ import { FQN } from './namespace.ts';
  * (500), so it never marks the connection down.
  */
 @ErrorDef(FQN, {
-  message: 'Bucket {{bucket}} does not exist in the storage ({{op}})',
+  message: 'Bucket {{connection}} does not exist in the storage ({{op}})',
 })
 export class BucketNotFoundError extends BaseError {}

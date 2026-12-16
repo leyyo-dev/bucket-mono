@@ -441,7 +441,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         'leyyo.bucket.invalid-options',
         'A file system bucket needs a root and a bucket name of a-z, 0-9, ".", "_" and "-"',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           option: hasRoot ? 'name' : 'root',
           hint: 'The bucket is a folder under the root; the root must be given and the folder name must be safe on every file system.',
           fix: "Set BUCKET_FS_ROOT to the mounted folder and BUCKET_FS_NAME to a name of a-z, 0-9, ., _ and - (BUCKET_FS_<NAME>_* for a named bucket), or .configure({ root, name: 'uploads' }).",
@@ -454,7 +455,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         'leyyo.bucket.invalid-options',
         'The link base URL of a file system bucket is an absolute URL',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           option: 'link.baseUrl',
           hint: 'Links are built on this URL and checked against its path; a relative or broken one gives links nobody can open.',
           fix: 'Set BUCKET_FS_LINK_BASE_URL to the absolute URL of the route that serves the bucket, e.g. https://files.example.com/files, or leave it unset for no links.',
@@ -466,7 +468,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         'leyyo.bucket.invalid-options',
         'The link secret of a file system bucket has at least 32 characters',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           option: 'link.secret',
           hint: 'Links are signed with an HMAC of this secret; a short one could be guessed, and anyone with it can sign links.',
           fix: 'Set BUCKET_FS_LINK_SECRET to a random secret of at least 32 characters (e.g. openssl rand -hex 32), or leave BUCKET_FS_LINK_BASE_URL unset for no links.',
@@ -492,7 +495,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         'leyyo.bucket.invalid-options',
         'A sweep option of a file system bucket is wrong',
         {
-          bucket: this.name,
+          connection: this.name,
+          driver: this.tech,
           option: wrongSweep,
           hint: 'The sweep removes what failed writes leave behind; its age and its limit must be above 0, its interval 0 (no repeat) to 2147483647 (a longer timer would fire at once).',
           fix: 'Set BUCKET_FS_SWEEP_MAX_AGE_MS (86400000 by default), BUCKET_FS_SWEEP_INTERVAL_MS (3600000, 0 for none, at most 2147483647) and BUCKET_FS_SWEEP_LIMIT (1000) to whole numbers, or leave them unset.',

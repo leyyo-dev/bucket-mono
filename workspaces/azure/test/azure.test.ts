@@ -155,7 +155,7 @@ describe('links', () => {
     assert.equal(bucket.canBindSize, false);
     testMatch.like(
       await testTool.rejectionOf(bucket.signUrl('a.bin', { method: 'put', contentLengthBytes: 5 })),
-      { code: 'leyyo.bucket.no-size-binding', params: { tech: 'azure' } },
+      { code: 'leyyo.bucket.no-size-binding', params: { connection: 'sized', driver: 'azure' } },
     );
   });
 });

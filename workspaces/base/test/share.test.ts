@@ -76,7 +76,7 @@ describe('shareOf (dsr.5.5)', () => {
     assert.ok(error instanceof DeveloperError);
     testMatch.like(error, {
       code: 'leyyo.bucket.ambiguous-share',
-      params: { bucket: 'sharing', connections: ['one', 'two'] },
+      params: { connection: 'sharing', connections: ['one', 'two'] },
     });
     assert.ok(!JSON.stringify(error.params).includes('secret'));
   });

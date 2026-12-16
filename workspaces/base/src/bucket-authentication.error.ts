@@ -6,6 +6,6 @@ import { FQN } from './namespace.ts';
  * of the setup (500), not of the connection, so it never marks the connection down.
  */
 @ErrorDef(FQN, {
-  message: 'Bucket {{bucket}} refused the credentials or a right ({{op}})',
+  message: 'Bucket {{connection}} refused the credentials or a right ({{op}})',
 })
 export class BucketAuthenticationError extends BaseError {}

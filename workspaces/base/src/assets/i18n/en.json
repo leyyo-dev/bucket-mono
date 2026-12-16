@@ -4,17 +4,17 @@
     "request": "One client per request"
   },
   "leyyo.bucket.error": {
-    "BucketUnavailableError": "Bucket {{bucket}} is unavailable ({{op}})",
-    "BucketAuthenticationError": "Bucket {{bucket}} refused the credentials or a right ({{op}})",
-    "BucketTimeoutError": "Bucket {{bucket}} did not finish the request in time ({{op}})",
-    "BucketQuotaError": "Bucket {{bucket}} refused the request: a limit was reached ({{op}})",
-    "BucketNotFoundError": "Bucket {{bucket}} does not exist in the storage ({{op}})",
-    "BucketObjectNotFoundError": "Bucket {{bucket}} has no object of this key ({{op}})",
-    "BucketConflictError": "Bucket {{bucket}} already has an object of this key ({{op}})",
-    "BucketRangeError": "Bucket {{bucket}} cannot give this range of the object ({{op}})",
-    "BucketInputError": "Bucket {{bucket}} refused the {{field}} of the call ({{op}})",
-    "BucketObjectTooLargeError": "Bucket {{bucket}} has an object larger than {{maxBytes}} bytes to read ({{op}})",
-    "BucketStorageError": "Bucket {{bucket}} failed ({{op}})",
+    "BucketUnavailableError": "Bucket {{connection}} is unavailable ({{op}})",
+    "BucketAuthenticationError": "Bucket {{connection}} refused the credentials or a right ({{op}})",
+    "BucketTimeoutError": "Bucket {{connection}} did not finish the request in time ({{op}})",
+    "BucketQuotaError": "Bucket {{connection}} refused the request: a limit was reached ({{op}})",
+    "BucketNotFoundError": "Bucket {{connection}} does not exist in the storage ({{op}})",
+    "BucketObjectNotFoundError": "Bucket {{connection}} has no object of this key ({{op}})",
+    "BucketConflictError": "Bucket {{connection}} already has an object of this key ({{op}})",
+    "BucketRangeError": "Bucket {{connection}} cannot give this range of the object ({{op}})",
+    "BucketInputError": "Bucket {{connection}} refused the {{field}} of the call ({{op}})",
+    "BucketObjectTooLargeError": "Bucket {{connection}} has an object larger than {{maxBytes}} bytes to read ({{op}})",
+    "BucketStorageError": "Bucket {{connection}} failed ({{op}})",
     "BucketReportedError": "A bucket driver reported {{kind}}"
   }
 }
