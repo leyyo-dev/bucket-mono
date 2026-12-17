@@ -1,7 +1,7 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, connections, DeveloperError, testResets } from '@leyyo/core';
-import { testMatch, testTool } from '@leyyo/core/testing';
+import { testTool } from '@leyyo/core/testing';
 import { BucketHost, buckets, BucketUnavailableError } from '@leyyo/bucket';
 import { BucketMemory } from '@leyyo/bucket/testing';
 import { FakeBucket, fakeLibraryError } from './fake.ts';
@@ -22,33 +22,10 @@ const start = async (): Promise<BucketHost> => {
 };
 
 describe('when a bucket connection opens (dsr.3.8)', () => {
-  test('[bucket-t279] a connection opens on its first call, concurrent first calls share one open; its config is still checked at start', async () => {
+  test('[bucket-t279] the config of a connection that opens later is still checked at start', async () => {
     config.load({ sources: [testTool.source()] });
-    // The fake bucket is a memory bucket, eager by default.
-    const files = FakeBucket.create('files').configure({ eager: false }).attach();
-    assert.equal(files.direction, 'outbound');
-    let release = (): void => undefined;
-    files.openGate = new Promise((resolve) => {
-      release = resolve;
-    });
-    await start();
-    // Read and checked, but not opened: no library loaded, no connect made.
-    assert.equal(files.opens, 0);
-    assert.equal(files.isConnected, false);
-    assert.equal(connections.find('bucket', 'files')?.isIdle, true);
-    const first = files.put('a.txt', 'x');
-    const second = files.exists('a.txt');
-    release();
-    await Promise.all([first, second]);
-    assert.equal(files.opens, 1);
-    assert.equal(files.isConnected, true);
-    assert.equal(await files.exists('a.txt'), true);
-    assert.equal(connections.find('bucket', 'files')?.isIdle, false);
-
-    // A wrong config of a connection that opens later still stops the start.
-    connections.$testReset();
-    buckets.$testReset();
-    FakeBucket.create('wrong').configure({ linkTtlSeconds: 0 }).attach();
+    // A wrong config of a connection that opens later stops the start.
+    FakeBucket.create('wrong').configure({ eager: false, linkTtlSeconds: 0 }).attach();
     const failure = await new BucketHost().connect().catch((e: unknown) => e);
     assert.ok(failure instanceof DeveloperError);
     assert.equal(failure.params['option'], 'linkTtlSeconds');
@@ -91,24 +68,11 @@ describe('when a bucket connection opens (dsr.3.8)', () => {
     assert.equal(created.opens, 1);
   });
 
-  test('[bucket-t285] a lazy bucket whose first open fails: a required one fails the call as unavailable and tries again on the next; an optional one is marked down and retried in the background', async () => {
+  test('[bucket-t285] a lazy optional bucket whose first open fails is marked down and retried in the background', async () => {
     config.load({ sources: [testTool.source()] });
-    const files = FakeBucket.create('files').configure({ eager: false }).attach();
     const cache = FakeBucket.create('cache').configure({ eager: false }).optional().attach();
     await start();
-    testMatch.same([files.opens, cache.opens], [0, 0]);
-
-    // Required: the call fails as unavailable, nothing is marked down, the next call opens again.
-    files.failCheck = fakeLibraryError('network', 'refused');
-    const refused = await testTool.rejectionOf(files.put('a.txt', 'x'));
-    assert.ok(refused instanceof BucketUnavailableError);
-    assert.equal(files.isConnected, false);
-    assert.equal(files.opens, 1);
-    files.failCheck = undefined;
-    await files.put('a.txt', 'x');
-    assert.equal(files.opens, 2);
-    assert.equal(files.isConnected, true);
-    assert.equal(await files.exists('a.txt'), true);
+    assert.equal(cache.opens, 0);
 
     // Optional: the first call fails as unavailable and marks it down; the next fails at once,
     // without an open; the background retry opens it.

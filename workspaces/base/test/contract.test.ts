@@ -13,8 +13,8 @@ dataSourceContractSuite(10, {
   area: 'bucket',
   tech: 'memory',
   pool: buckets,
-  // The contract opens every connection at bootstrap: eager, as before buckets opened on their
-  // first call (broker-308); the lazy open is covered by bucket-t279 and bucket-t280.
+  // The contract opens every connection at bootstrap: eager; `lazy` tests the open on the first
+  // call (dsr.3.8), bucket-t279, bucket-t280 and bucket-t285 what is the area's own.
   setup: (name) => FakeBucket.create(name).configure({ name: 'files', eager: true }),
   bare: (name) => FakeBucket.create(name),
   host: () => new BucketHost(),
@@ -31,6 +31,19 @@ dataSourceContractSuite(10, {
   },
   inject: (name) => InjectBucket(name),
   infra: true,
+  lazy: {
+    setup: (name) => FakeBucket.create(name).configure({ name: 'files', eager: false }),
+    native: (bucket) => bucket.native,
+    hold: (bucket) => {
+      let release = (): void => undefined;
+      (bucket as FakeBucket).openGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        release();
+      };
+    },
+  },
   reset: () => {
     connections.$testReset();
     // Forgets the metrics; they are created again at their first use.
