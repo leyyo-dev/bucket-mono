@@ -106,7 +106,9 @@ the multipart upload (`Upload`) as a Node.js stream.
 upload (`CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`,
 `AbortMultipartUpload`) on every vendor, with S3's limits (`partLimits`: 5 MiB to 5 GiB a part
 but the last, 10000 parts); checked on MinIO. An upload that is gone is `BucketObjectNotFoundError`
-(`NoSuchUpload`), a part S3 does not have `BucketInputError` with `reason: 'unknown-part'`. R2
+(`NoSuchUpload`), a part S3 does not have `BucketInputError` with `reason: 'unknown-part'`. A
+completion that fails with `InternalError` asks `ListParts` once: the Ceph Object Gateway answers
+so for an upload that was aborted, and a 404 there is the same `BucketObjectNotFoundError`. R2
 takes parts of one size but the last. A bucket lifecycle rule (`AbortIncompleteMultipartUpload`)
 removes the parts of uploads nobody completed or aborted.
 

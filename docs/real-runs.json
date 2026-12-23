@@ -69,7 +69,7 @@
       "target": "Ceph Object Gateway (quay.io/ceph/demo:latest)",
       "kind": "container",
       "date": "2026-12-23",
-      "result": "fail",
+      "result": "pass",
       "tests": 28
     }
   ]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-23)
+
+real-server fixes: expired uploads page by a unique order; a completion of a gone multipart upload on Ceph is not-found (file-259, bucket-330)
+
 ## 2.0.33 (2026-12-23)
 
 tests: real-run records in the remaining suites, a describe per server, targets that name the sandbox (site-33)

@@ -43,6 +43,11 @@ Stability: experimental, no stability promise yet.
 The Ceph RGW driver of the Leyyo bucket base: a bucket of the RADOS Gateway of Ceph on the S3 API, built on
 `@leyyo/bucket-s3` (its code, its AWS SDK). Ceph RGW is not known to keep `If-None-Match: *`, so `put` with `canOverwrite: false` checks the target first.
 
+Completing a multipart upload that was aborted is `BucketObjectNotFoundError`, as on S3: Ceph RGW
+answers it with a 500 `InternalError` ("This multipart completion is already in progress"), so the
+driver asks `ListParts` and reads a 404 as an upload that is gone. A completion that another one
+holds stays `BucketStorageError`.
+
 ```ts
 import { BUCKET_CEPH_CONFIG, BucketCeph } from '@leyyo/bucket-ceph';
 

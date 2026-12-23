@@ -137,6 +137,15 @@ only when the parts are put together.
   part number and the part's MD5 (all block ids of a blob have one length). Uncommitted blocks
   cannot be removed alone: `abortMultipart` does nothing and Azure drops them after 7 days, so a
   part after an abort or a completion is not refused there (bucket-t300 is a gap of its suite).
+- Ceph (todo bucket-330, 2026-12-23): the Ceph Object Gateway answers `NoSuchUpload` (404) for
+  a part or an abort of an upload that is gone, but the completion of an aborted upload with a 500
+  `InternalError`, "This multipart completion is already in progress": the answer it also gives
+  while another completion holds the upload (seen on ly-ceph; bucket-t300 got `BucketStorageError`).
+  The S3 driver therefore asks `ListParts` after a completion that failed with `InternalError`: a
+  404 (`NoSuchUpload`; `NoSuchKey` on Ceph) is an upload that is gone, `BucketObjectNotFoundError`;
+  any other answer leaves the failure as it came (`BucketStorageError`). It is in the S3 driver,
+  not in `BucketCeph`, so the generic driver on a Ceph endpoint has it too; a storage that answers
+  `NoSuchUpload` at once never reaches the second call (bucket-t331). The agent's decision.
 - GCS (2026-11-28, the user's choice of composing over resumable sessions): a resumable session
   takes its bytes only in order and in multiples of 256 KiB, which breaks "parts in any order", so
   each part is an object of its own, composed at the completion. An upload is the folder

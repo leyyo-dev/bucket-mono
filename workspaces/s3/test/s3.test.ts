@@ -158,6 +158,94 @@ describe('errors', () => {
   });
 });
 
+describe('multipart', () => {
+  /**
+   * A storage that fails every completion with a 500 `InternalError`, as the Ceph Object Gateway
+   * does for an upload that was aborted and for one another completion holds; `ListParts` answers
+   * `parts`: 404 `NoSuchUpload` for an upload that is gone, 200 for one that is there.
+   */
+  async function completionServer(
+    parts: 200 | 404,
+  ): Promise<{ endpoint: string; close(): Promise<void> }> {
+    const xml = (body: string): string => `<?xml version="1.0" encoding="UTF-8"?>${body}`;
+    const server = createServer((request, response) => {
+      const url = request.url ?? '';
+      request.resume();
+      if (request.method === 'HEAD') {
+        response.writeHead(200).end();
+      } else if (request.method === 'POST' && url.includes('uploads')) {
+        response
+          .writeHead(200, { 'content-type': 'application/xml' })
+          .end(
+            xml(
+              '<InitiateMultipartUploadResult><UploadId>u1</UploadId></InitiateMultipartUploadResult>',
+            ),
+          );
+      } else if (request.method === 'POST') {
+        response
+          .writeHead(500, { 'content-type': 'application/xml' })
+          .end(
+            xml(
+              '<Error><Code>InternalError</Code><Message>This multipart completion is already in progress</Message></Error>',
+            ),
+          );
+      } else if (parts === 404) {
+        response
+          .writeHead(404, { 'content-type': 'application/xml' })
+          .end(xml('<Error><Code>NoSuchUpload</Code></Error>'));
+      } else {
+        response
+          .writeHead(200, { 'content-type': 'application/xml' })
+          .end(xml('<ListPartsResult><UploadId>u1</UploadId></ListPartsResult>'));
+      }
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      endpoint: `http://127.0.0.1:${String(port)}`,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  test('[bucket-t331] a completion that fails with InternalError is BucketObjectNotFoundError when the upload is gone, BucketStorageError while it is there', async () => {
+    for (const [parts, cls] of [
+      [404, BucketObjectNotFoundError],
+      [200, BucketStorageError],
+    ] as const) {
+      const server = await completionServer(parts);
+      try {
+        const bucket = BucketS3.create(`completion-${String(parts)}`)
+          .configure({
+            ...OPTIONS,
+            endpoint: server.endpoint,
+            forcePathStyle: true,
+            accessKeyId: 'id',
+            secretAccessKey: 'secret',
+          })
+          .native({ maxAttempts: 1 })
+          .attach();
+        await bucket.connect();
+        const upload = await bucket.startMultipart('parts/gone.txt');
+        const error = await testTool.rejectionOf(
+          bucket.completeMultipart(upload, [{ partNumber: 1, etag: 'e1', sizeBytes: 1 }]),
+        );
+        assert.ok(error instanceof cls);
+        await bucket.close();
+      } finally {
+        await server.close();
+      }
+    }
+  });
+});
+
 // The suite runs when BUCKET_S3_ENDPOINT is set, with _NAME, _REGION, _ACCESS_KEY_ID,
 // _SECRET_ACCESS_KEY and _FORCE_PATH_STYLE (locally MinIO, ly-minio); skipped otherwise. The
 // generic driver checks the target before a put with canOverwrite: false.

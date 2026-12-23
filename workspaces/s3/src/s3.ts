@@ -572,7 +572,48 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       return this.etagOf(answer.ETag);
     } catch (e) {
       const name = this.fieldOf(e, 'name');
-      throw typeof name === 'string' && PART_NAMES.has(name) ? this.partFailure(key) : e;
+      if (typeof name === 'string' && PART_NAMES.has(name)) {
+        throw this.partFailure(key);
+      }
+      throw name === 'InternalError' && (await this._isGone(native, key, uploadId, signal))
+        ? BucketReportedError.of(BucketObjectNotFoundError, 'The multipart upload is gone', e)
+        : e;
+    }
+  }
+
+  /**
+   * Whether a multipart upload is gone, asked after a completion failed with `InternalError`: the
+   * Ceph Object Gateway answers the completion of an upload that was aborted with a 500
+   * `InternalError` ("This multipart completion is already in progress", seen on ly-ceph,
+   * 2026-12-23), the answer it also gives while another completion holds the upload, where S3
+   * answers `NoSuchUpload`. `ListParts` tells the two apart: a 404 (`NoSuchUpload`, `NoSuchKey` on
+   * Ceph) is an upload that is gone. Any other answer, a failure of the question included, leaves
+   * the failure of the completion as it came.
+   */
+  private async _isGone(
+    native: S3Client,
+    key: string,
+    uploadId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const { ListPartsCommand } = await s3Sdk.client();
+    try {
+      await this._bounded(
+        (o) =>
+          native.send(
+            new ListPartsCommand({
+              Bucket: this.bucketName,
+              Key: key,
+              UploadId: uploadId,
+              MaxParts: 1,
+            }),
+            o,
+          ),
+        signal,
+      );
+      return false;
+    } catch (e) {
+      return this.errorClassOf(e) === BucketObjectNotFoundError;
     }
   }
 
