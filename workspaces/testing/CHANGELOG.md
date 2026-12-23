@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.8 (2026-12-24)
+
+part hashes off the event loop, a completion copies its parts with one buffer, putPart keeps no bytes (file-236)
+
 ## 2.0.7 (2026-12-16)
 
 Errors about a connection carry connection, driver and op (dsr.10.4)

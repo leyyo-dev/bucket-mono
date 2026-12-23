@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.50 (2026-12-24)
+
+part hashes off the event loop, a completion copies its parts with one buffer, putPart keeps no bytes (file-236)
+
 ## 2.0.49 (2026-12-23)
 
 a source attached after the start is opened, health-checked and closed (record-39)

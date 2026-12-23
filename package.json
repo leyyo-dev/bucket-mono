@@ -53,6 +53,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:dist": "vitest run --mode dist",
+    "bench": "npm run bench --workspaces --if-present",
     "check": "npm run x:type && npm run lint && npm run format && npm run knip && npm run test",
     "fix": "npm run format:fix && npm run lint:fix",
     "clean": "npm run clean --workspaces",

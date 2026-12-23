@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type {
@@ -13,6 +13,7 @@ import {
   BucketAuthenticationError,
   BucketBase,
   BucketConflictError,
+  bucketDigest,
   BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
@@ -108,8 +109,11 @@ const PARTS = '.leyyo-parts';
 const UPLOAD_FILE = 'upload.json';
 /** An upload id made by `startParts`. */
 const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** The entity tag of a part: its MD5 in hex. */
-const MD5_HEX = /^[0-9a-f]{32}$/;
+/**
+ * The entity tag of a part: the tag of its bytes (`bucketDigest.tagOf`), 32 hex characters; a part
+ * written before 2026-12-23 has its MD5 there, of the same form.
+ */
+const PART_TAG = /^[0-9a-f]{32}$/;
 
 /** What the object of an upload holds. */
 interface GcsUpload {
@@ -127,7 +131,7 @@ interface GcsUpload {
  *
  * Multipart uploads compose part objects, so parts are taken in any order like S3's: an upload is
  * the folder `.leyyo-parts/<id>/` under the prefix of the connection (hidden from `list`), with
- * `upload.json` (its key and headers) and a part object `<number>-<md5>` per part; the completion
+ * `upload.json` (its key and headers) and a part object `<number>-<tag>` per part; the completion
  * composes the parts in the order of their numbers, 32 at a time and chained for more, into the
  * object, then deletes the folder; an abort deletes it. An upload never completed or aborted keeps
  * its parts: a lifecycle rule of the bucket (`matchesPrefix: ['.leyyo-parts/']`, an age of some
@@ -405,7 +409,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     signal?: AbortSignal,
   ): Promise<string> {
     await this._uploadOf(native, key, uploadId);
-    const etag = createHash('md5').update(bytes).digest('hex');
+    const etag = await bucketDigest.tagOf(bytes);
     await this._save(
       this._fileOf(native, this._partKeyOf(uploadId, this._partNameOf(partNumber, etag))),
       bytes,
@@ -422,7 +426,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     parts: readonly BucketPart[],
   ): Promise<string> {
     const { start } = await this._uploadOf(native, key, uploadId);
-    if (parts.some((p) => !MD5_HEX.test(p.etag))) {
+    if (parts.some((p) => !PART_TAG.test(p.etag))) {
       throw this.partFailure(key);
     }
     const sizes = new Map(
@@ -503,7 +507,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     return `${this._partsRoot()}/${uploadId}/${name}`;
   }
 
-  /** The name of a part object: its number, padded so the folder lists in order, and its MD5. */
+  /** The name of a part object: its number, padded so the folder lists in order, and its tag. */
   private _partNameOf(partNumber: number, etag: string): string {
     return `${String(partNumber).padStart(5, '0')}-${etag}`;
   }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rename, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
@@ -1318,26 +1318,129 @@ describe('a write in flight', () => {
     buckets.$testReset();
   });
 
-  test('[bucket-t323] a multipart object takes the etag S3 gives it, from the MD5s of its parts', async () => {
+  test('[bucket-t323] a multipart object takes an etag of the form S3 gives it, from the tags of its parts', async () => {
     const bucket = BucketFs.create('multipart-etag')
       .configure({ name: 'multipart-etag', root, shouldCreate: true })
       .attach();
     await bucket.connect();
-    const md5 = (bytes: Uint8Array): Buffer => createHash('md5').update(bytes).digest();
+    // The tag of a part: the first 16 bytes of its SHA-256 (`bucketDigest.tagOf`).
+    const tag = (bytes: Uint8Array): Buffer =>
+      createHash('sha256').update(bytes).digest().subarray(0, 16);
     const first = new Uint8Array(bucket.partLimits.minPartBytes).fill(97);
     const second = new TextEncoder().encode('tail');
     const upload = await bucket.startMultipart('parts/etag.txt');
     const one = await bucket.putPart(upload, 1, first);
     const two = await bucket.putPart(upload, 2, second);
-    assert.equal(one.etag, md5(first).toString('hex'));
+    assert.equal(one.etag, tag(first).toString('hex'));
     await bucket.completeMultipart(upload, [one, two]);
     const whole = createHash('md5')
-      .update(Buffer.concat([md5(first), md5(second)]))
+      .update(Buffer.concat([tag(first), tag(second)]))
       .digest('hex');
     testMatch.like(await bucket.stat('parts/etag.txt'), {
       size: first.byteLength + second.byteLength,
       etag: `${whole}-2`,
     });
+    await bucket.close();
+  });
+
+  test('[bucket-t340] a part written before the tags, an MD5 in its name, completes with the upload', async () => {
+    const bucket = BucketFs.create('multipart-older')
+      .configure({ name: 'multipart-older', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    const first = new Uint8Array(bucket.partLimits.minPartBytes).fill(98);
+    const upload = await bucket.startMultipart('parts/older.txt');
+    const one = await bucket.putPart(upload, 1, first);
+    // As the older version left it: the part under the MD5 of its bytes, which the caller keeps.
+    const md5 = createHash('md5').update(first).digest('hex');
+    const temporary = join(root, '.leyyo-tmp');
+    const name = `mp-${upload.uploadId}-00001-`;
+    await rename(join(temporary, `${name}${one.etag}`), join(temporary, `${name}${md5}`));
+    const two = await bucket.putPart(upload, 2, new TextEncoder().encode('tail'));
+    await bucket.completeMultipart(upload, [{ ...one, etag: md5 }, two]);
+    const read = await bucket.read('parts/older.txt', { maxBytes: first.byteLength + 4 });
+    assert.equal(read.byteLength, first.byteLength + 4);
+    assert.equal(read[0], 98);
+    assert.equal(Buffer.from(read.subarray(first.byteLength)).toString(), 'tail');
+    const whole = createHash('md5')
+      .update(Buffer.concat([Buffer.from(md5, 'hex'), Buffer.from(two.etag, 'hex')]))
+      .digest('hex');
+    testMatch.like(await bucket.stat('parts/older.txt'), { etag: `${whole}-2` });
+    await bucket.close();
+  });
+
+  test('[bucket-t342] a put of bytes, or of a stream in one large chunk, has the MD5 of the content as its etag', async () => {
+    const bucket = BucketFs.create('put-etag')
+      .configure({ name: 'put-etag', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    // More than the slices the hash is fed in, and not a multiple of them.
+    const bytes = new Uint8Array(3 * 1024 * 1024 + 5).map((_, index) => index % 253);
+    const md5 = createHash('md5').update(bytes).digest('hex');
+    assert.equal((await bucket.put('etag/bytes.bin', bytes)).etag, md5);
+    assert.equal((await bucket.put('etag/stream.bin', ReadableStream.from([bytes]))).etag, md5);
+    testMatch.like(await bucket.stat('etag/bytes.bin'), { size: bytes.byteLength, etag: md5 });
+    testMatch.same(await bucket.read('etag/stream.bin', { maxBytes: bytes.byteLength }), bytes);
+    await bucket.close();
+  });
+
+  test('[bucket-t343] a completion copies the parts whole, with the concat of the file system and without it', async () => {
+    const piece = (size: number, seed: number): Uint8Array =>
+      new Uint8Array(size).map((_, index) => (index + seed) % 251);
+    const sizes = [5 * 1024 * 1024, 5 * 1024 * 1024 + 1_500_000, 3];
+    const etags: string[] = [];
+    // The second bucket runs over a file system without `concat`, as the SFTP one is.
+    const plain = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      concat: undefined,
+    });
+    for (const setup of [BucketFs.create('concat'), FilesFs.over('no-concat', plain)]) {
+      const bucket = setup.configure({ name: 'concat', root, shouldCreate: true }).attach();
+      await bucket.connect();
+      const upload = await bucket.startMultipart('parts/concat.bin');
+      const parts = [];
+      for (const [index, size] of sizes.entries()) {
+        parts.push(await bucket.putPart(upload, index + 1, piece(size, index)));
+      }
+      const done = await bucket.completeMultipart(upload, parts);
+      etags.push(done.etag);
+      const whole = Buffer.concat(sizes.map((size, index) => piece(size, index)));
+      const read = await bucket.read('parts/concat.bin', { maxBytes: whole.byteLength });
+      assert.equal(Buffer.compare(read, whole), 0);
+      testMatch.like(await bucket.stat('parts/concat.bin'), {
+        size: whole.byteLength,
+        etag: done.etag,
+      });
+      // The parts are gone with the completion.
+      const left = await readdir(join(root, '.leyyo-tmp'));
+      assert.equal(left.filter((n) => n.startsWith(`mp-${upload.uploadId}`)).length, 0);
+      await bucket.close();
+    }
+    assert.equal(etags[0], etags[1]);
+  });
+
+  test('[bucket-t344] a completion that stalls fails within requestTimeoutMs and leaves the parts, which complete later', async () => {
+    let isHung = true;
+    const stalling = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      concat: ((sources, target, options) =>
+        isHung
+          ? options.within(new Promise<number>(() => undefined))
+          : bucketFsLocalFiles.concat?.(sources, target, options)) as BucketFsFiles['concat'],
+    });
+    const bucket = FilesFs.over('stalled-completion', stalling)
+      // Long enough for the real requests on a loaded machine; the copy then hangs for good.
+      .configure({ name: 'stalled', root, shouldCreate: true, requestTimeoutMs: 1_000 })
+      .attach();
+    await bucket.connect();
+    const upload = await bucket.startMultipart('parts/stalled.txt');
+    const part = await bucket.putPart(upload, 1, new TextEncoder().encode('whole'));
+    assert.ok(
+      (await testTool.rejectionOf(bucket.completeMultipart(upload, [part]))) instanceof
+        BucketTimeoutError,
+    );
+    assert.equal(await bucket.exists('parts/stalled.txt'), false);
+    isHung = false;
+    await bucket.completeMultipart(upload, [part]);
+    assert.equal(Buffer.from(await bucket.read('parts/stalled.txt')).toString(), 'whole');
     await bucket.close();
   });
 

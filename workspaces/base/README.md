@@ -123,6 +123,18 @@ const parts = [await bucket.putPart(upload, 1, first), await bucket.putPart(uplo
 await bucket.completeMultipart(upload, parts);
 ```
 
+No driver reads the `bytes` of a `putPart` after the call settles (it has sent them, copied them
+or cut its request by then), so a caller that writes many parts fills one buffer again and again
+instead of allocating one per part (bucket-t339, in the suite of every driver); until the call
+settles the bytes must stay as they are. An entity tag is the storage's own text: keep it as it
+came and never read a hash of the content out of it.
+
+A driver that hashes what it writes does it off the event loop with `bucketDigest`, so a part or an
+object of some MiB never holds the other requests of the process: `tagOf(bytes)` is the tag of a
+part a driver names itself (the first 32 hex characters of the SHA-256, hashed on the thread pool),
+`md5Of(bytes)` and `update(hash, bytes)` hash in slices of 512 KiB with a turn of the event loop
+between them, where a storage or S3's form of an etag asks for MD5 (bucket-t341).
+
 The writes take a `signal` (`AbortSignal`): `put(key, body, { signal })`, `copy(from, to, { signal })`,
 `startMultipart(key, { signal })`, `putPart(upload, n, bytes, { signal })` and
 `completeMultipart(upload, parts, { signal })` (`BucketCallOptions`). An aborted signal rejects the

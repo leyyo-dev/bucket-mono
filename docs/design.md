@@ -129,7 +129,9 @@ only when the parts are put together.
 - `startMultipart(key, options?)` gives `{ key, uploadId }`, plain text a caller keeps (a row of
   its store) to go on from any pod; the options are `put`'s but `canOverwrite` (a completion always
   writes the key). `putPart(upload, partNumber, bytes)` gives `{ partNumber, etag, sizeBytes }`;
-  writing a number again replaces it. `completeMultipart(upload, parts)` puts the parts together in
+  writing a number again replaces it, and no driver reads `bytes` after the call settles, so a
+  caller fills one buffer again for its next part (2026-12-23, bucket-t339).
+  `completeMultipart(upload, parts)` puts the parts together in
   the order of their numbers; `abortMultipart(upload)` removes them, and an upload that is gone is
   not an error.
 - `hasMultipart` says whether the driver has them; the base refuses every call on a driver without
@@ -169,8 +171,8 @@ only when the parts are put together.
   takes its bytes only in order and in multiples of 256 KiB, which breaks "parts in any order", so
   each part is an object of its own, composed at the completion. An upload is the folder
   `.leyyo-parts/<uuid>/` under the prefix of the connection: `upload.json` (the key and the
-  headers; its absence is an upload that is gone) and a part object `<number>-<md5>` per part, the
-  MD5 in hex being the entity tag. The completion lists the folder (a part missing or of another
+  headers; its absence is an upload that is gone) and a part object `<number>-<tag>` per part, the
+  tag being the entity tag (the MD5 in hex until 2026-12-23, `bucketDigest.tagOf` since). The completion lists the folder (a part missing or of another
   size is `unknown-part`), composes the parts in the order of their numbers, 32 at a time, each step
   into a `step-<n>` object the next one starts with, the last into the key with the headers (the
   compose request is sent by the driver: the library's `combine` sends only the media type), then
@@ -362,6 +364,63 @@ opened by the bucket when the bucket opens.
   or failing a guarded stream cancels its source. The unread timer starts when `get` returns the
   body.
 - A `get` is measured when its body ends, fails or is cancelled (`onSettle` of the guard).
+
+## Hashes off the event loop and the copy of a completion (2026-12-23, file-236)
+
+A profile of a chunked upload (8 MiB tus chunks, `ChunkedFiles`, native parts of 5 MiB on
+`BucketFs`) found three costs in the file system driver; all three choices below are decided by
+proposal (2026-12-23), the agent's.
+
+- **The tag of a part is SHA-256 on the thread pool, not MD5 on the event loop.** `writePart`
+  hashed a part with one synchronous MD5: about 7 ms in which no other request of the process ran.
+  Node.js has no MD5 on the thread pool, `crypto.subtle.digest('SHA-256')` runs there, and nothing
+  needs the MD5: the entity tag of a part is the storage's own text in the contract of
+  `@leyyo/bucket` (`BucketPart.etag`, "as the storage gave it"; the suite only asks that a tag of
+  another write is refused), the driver sends no checksum anywhere, and the part's tag is only the
+  driver's name for the part file. So `bucketDigest.tagOf` gives the first 32 hex characters of the
+  SHA-256: the length of an MD5, so the names of the part files, the check of a tag and the etag of
+  the object keep their form. What is given up: the tag of a part, and with it the etag of a
+  completed object (`<md5 of the parts' tags>-<count>`), is no longer the value S3 would give the
+  same bytes in the same parts, only its form (bucket-t323, of 2026-12-13, read that way before).
+  Parts on disk from before the change carry their MD5 in their name; a completion never hashes a
+  part again, it finds the part file by the tag the caller kept and checks its size, so an upload in
+  flight over the update completes with old and new parts mixed (bucket-t340). The tag is not a
+  secret and guards nothing: it tells a part from another write of its number.
+- **The etag of a plain `put` stays the MD5 of the content**, for bytes and streams alike: callers
+  see it, S3 and its vendors give the same for a plain object, and a hash on the thread pool cannot
+  be fed piece by piece, so only bytes given whole could have moved to it and the two forms of a
+  body would then give two etags for one content. Instead the hash is fed in slices of 512 KiB
+  with a turn of the event loop between them (`bucketDigest.update`), and a chunk goes on to the
+  file before it is hashed, so it is written while it is hashed. The processor time of the main
+  thread is what it was (about 1.5 ms a MiB); what no longer happens is one stretch of it.
+- **A completion copies with one buffer.** The parts went through four layers of streams in pieces
+  of 64 KiB. The local file operations now have `concat` (optional in `BucketFsFiles`): one buffer
+  of 1 MiB, read from a part and written to the temporary file in turn, each open, read, write and
+  the close of the target within `requestTimeoutMs` (`within`), stopping at the caller's signal
+  between two pieces. The write is the one of a `put` otherwise (`_writeObject` with another fill):
+  the intent, the data under a name of its own, the rename, then the metadata as the commit, so
+  the object appears whole or not at all and a failed completion leaves the parts (bucket-t343,
+  bucket-t344). SFTP has no `concat` and copies through streams as before.
+- **Not built: a clone or a rename of the first part.** Renaming a part into the object takes it
+  away before the completion has committed, so a completion that fails after it could not be tried
+  again, which it can today. `copyFile` with `COPYFILE_FICLONE` keeps the part, but it is one call
+  for a whole part (up to 5 GiB) that shows no progress, so a stalled mount could not be told from
+  a large part within `requestTimeoutMs`, and it helps one part in N.
+- **The siblings.** The same synchronous hash of a whole part was in the GCS driver (the name of a
+  part object: now `tagOf`, old parts complete by their name), in the Azure driver (the block id
+  and `Content-MD5`: MD5 stays, since Azure checks the block against it, hashed with `md5Of`) and
+  in the memory bucket (MD5 of every object and three times of every part: `md5Of` for an object,
+  `tagOf` once for a part, kept with its copy). The S3 driver and its vendors hash nothing
+  themselves (the SDK's checksums are `WHEN_REQUIRED`), GridFS has no parts.
+- **Numbers** (`workspaces/fs/bench/multipart.bench.ts`, `npm run bench`; Apple M3 Max, 16 cores,
+  Node.js 26.12.1, load 15 to 18, 2026-12-24; medians of 7 rounds after one warm-up, three runs
+  of each version in turn; before → after): `putPart` of 5 MiB 8.2 → 2.9 ms, processor time of
+  every thread 8.2 → 4.0 ms, of the main thread 7.1 → 1.0 ms, longest delay of the event loop
+  7.6 → 2.2 ms; `completeMultipart` of 192 MiB (39 parts) 110–115 → 54 ms, processor 256–267 →
+  53–56 ms, main thread 68–77 → 8.5 ms; `put` of 8 MiB of bytes 14.0 → 13.4 ms, processor 14.3 ms
+  and main thread 11.7 ms as before, longest delay 11.8 → 2.4 ms. A processor without SHA
+  instructions (x86 before SHA-NI) was not measured: SHA-256 is slower than MD5 there, on the
+  thread pool all the same.
 
 ## Upload validators and the probe (2026-11-26)
 

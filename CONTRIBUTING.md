@@ -139,6 +139,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   application route, S3 and Azure send it with `fetch`. GCS signs only with a service account key,
   so its link tests run only with `GOOGLE_APPLICATION_CREDENTIALS`. fake-gcs-server ignores
   `ifGenerationMatch` on a copy; the driver checks the target first, so the suite passes there.
+- A bench (`bench/*.bench.ts`, `vitest bench --run`, the leyyo `tst.3` rule) is not a test: it is
+  typed and linted, never part of `npm run check`, and calls no `$test` method. `npm run bench`
+  runs them; `workspaces/fs/bench/multipart.bench.ts` measures `putPart`, `completeMultipart` and
+  a `put` of bytes on a folder bucket in its own process (time, processor time of every thread and
+  of the main thread, the longest delay of the event loop), and a text that quotes its numbers
+  names the machine, the Node.js version, the load and the date.
 - Run the server suites one at a time when the Docker machine is busy; a slow container fails the
   `beforeAll` hook after 10 seconds.
 - The S3 suite has run on MinIO, Garage, SeaweedFS and Ceph RGW:

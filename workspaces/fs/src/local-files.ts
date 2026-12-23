@@ -2,6 +2,8 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import {
   copyFile,
   link,
+  open,
+  type FileHandle,
   mkdir,
   readdir,
   readFile,
@@ -20,7 +22,7 @@ import {
   BucketUnavailableError,
   type BucketErrorClass,
 } from '@leyyo/bucket';
-import type { BucketFsEntry, BucketFsFiles, BucketFsStat } from './files.ts';
+import type { BucketFsConcat, BucketFsEntry, BucketFsFiles, BucketFsStat } from './files.ts';
 
 /** Error codes of Node.js file calls. */
 const CODES: Readonly<Record<string, BucketErrorClass>> = {
@@ -40,6 +42,9 @@ const CODES: Readonly<Record<string, BucketErrorClass>> = {
   ETIMEDOUT: BucketUnavailableError,
   ESTALE: BucketUnavailableError,
 };
+
+/** The bytes `concat` reads and writes at a time, in one buffer it uses again. */
+const PIECE_BYTES = 1024 * 1024;
 
 /** Codes of a path that does not exist (or has a file where a directory is expected). */
 const MISSING = new Set(['ENOENT', 'ENOTDIR']);
@@ -108,6 +113,45 @@ class BucketFsLocalFilesImpl implements BucketFsFiles {
     await copyFile(from, to);
   }
 
+  async concat(
+    sources: readonly string[],
+    target: string,
+    options: BucketFsConcat,
+  ): Promise<number> {
+    const { within, signal } = options;
+    const buffer = Buffer.allocUnsafeSlow(PIECE_BYTES);
+    let size = 0;
+    const output = await within(open(target, 'wx'));
+    try {
+      for (const source of sources) {
+        const input = await within(open(source, 'r'));
+        try {
+          for (;;) {
+            signal?.throwIfAborted();
+            const { bytesRead } = await within(input.read(buffer, 0, PIECE_BYTES, null));
+            if (bytesRead === 0) {
+              break;
+            }
+            let written = 0;
+            while (written < bytesRead) {
+              const answer = await within(output.write(buffer, written, bytesRead - written, null));
+              written += answer.bytesWritten;
+            }
+            size += bytesRead;
+          }
+        } finally {
+          this._release(input);
+        }
+      }
+    } catch (e) {
+      this._release(output);
+      throw e;
+    }
+    // A file system may report a failed write only here (NFS), so the close is part of the copy.
+    await within(output.close());
+    return size;
+  }
+
   async unlink(path: string): Promise<boolean> {
     try {
       await unlink(path);
@@ -161,6 +205,14 @@ class BucketFsLocalFilesImpl implements BucketFsFiles {
   errorClassOf(e: unknown): BucketErrorClass | undefined {
     const code = this._codeOf(e);
     return code === undefined ? undefined : CODES[code];
+  }
+
+  /**
+   * Closes a file nobody waits for: a close waits for the file's request under way, which on a
+   * hung mount never ends, and a file only read (or of a copy that failed) has nothing to report.
+   */
+  private _release(file: FileHandle): void {
+    file.close().catch(() => undefined);
   }
 
   /** Throws an error again unless it is one of a missing path. */

@@ -480,6 +480,28 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
       });
     }, 60_000);
 
+    test(`[bucket-t339] a part is not read after putPart settles, so a caller fills one buffer again for the next part`, async () => {
+      if (!bucket.hasMultipart) {
+        return;
+      }
+      // At least the four bytes of the second part, where a storage takes parts of any size.
+      const buffer = new Uint8Array(Math.max(4, bucket.partLimits.minPartBytes)).fill(97);
+      const upload = await bucket.startMultipart('parts/reused.bin');
+      const one = await bucket.putPart(upload, 1, buffer);
+      // The bytes of the first part are gone from the caller's side before the second is written.
+      buffer.fill(98);
+      const two = await bucket.putPart(upload, 2, buffer.subarray(0, 4));
+      buffer.fill(99);
+      await bucket.completeMultipart(upload, [one, two]);
+      const read = await bucket.read('parts/reused.bin', { maxBytes: buffer.byteLength + 4 });
+      assert.equal(read.byteLength, buffer.byteLength + 4);
+      assert.equal(
+        read.subarray(0, buffer.byteLength).every((b) => b === 97),
+        true,
+      );
+      assert.equal(text(read.subarray(buffer.byteLength)), 'bbbb');
+    }, 60_000);
+
     test(`[bucket-t300] an aborted or completed upload is gone; aborting one that is gone is no error`, async () => {
       if (!bucket.hasMultipart) {
         return;

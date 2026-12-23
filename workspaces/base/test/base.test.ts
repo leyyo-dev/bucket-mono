@@ -1,5 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { DeveloperError, Injectable, logger } from '@leyyo/core';
@@ -7,6 +8,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
+  bucketDigest,
   BucketHost,
   BucketInputError,
   BucketNotFoundError,
@@ -354,6 +356,34 @@ describe('injection', () => {
       testTool.codeOf(() => service.wrong),
       'leyyo.bucket.wrong-class',
     );
+  });
+});
+
+describe('digest', () => {
+  test('[bucket-t341] a tag is the head of the SHA-256, of shared memory too; an MD5 of more than a slice lets the event loop turn', async () => {
+    const bytes = new Uint8Array(1_200_000).map((_, index) => index % 251);
+    const head = (data: Uint8Array): string =>
+      createHash('sha256').update(data).digest('hex').slice(0, 32);
+    assert.equal(await bucketDigest.tagOf(bytes), head(bytes));
+    assert.equal(
+      await bucketDigest.tagOf(bytes.subarray(7, 1_000)),
+      head(bytes.subarray(7, 1_000)),
+    );
+    // Web Crypto refuses shared memory; the tag is the same hash all the same.
+    const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
+    shared.set(bytes);
+    assert.equal(await bucketDigest.tagOf(shared), head(bytes));
+    let turns = 0;
+    const counted = setImmediate(() => {
+      turns++;
+    });
+    // Bytes of one slice or less are hashed at once: nothing else runs in between.
+    await bucketDigest.md5Of(bytes.subarray(0, 512 * 1024));
+    assert.equal(turns, 0);
+    const md5 = await bucketDigest.md5Of(bytes);
+    clearImmediate(counted);
+    assert.equal(md5.toString('hex'), createHash('md5').update(bytes).digest('hex'));
+    assert.equal(turns, 1);
   });
 });
 

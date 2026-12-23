@@ -52,6 +52,7 @@ export {
   type BucketConnectionScope,
 } from './bucket-connection-scope.ts';
 export type { BucketErrorClass } from './base.ts';
+export { bucketDigest, type BucketDigest } from './digest.ts';
 export { BucketHost } from './host.ts';
 export type { BucketHook } from './hooks.ts';
 export { InjectBucket } from './inject.ts';

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type {
   BlobClient,
@@ -17,6 +17,7 @@ import {
   BucketAuthenticationError,
   BucketBase,
   BucketConflictError,
+  bucketDigest,
   BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
@@ -487,7 +488,9 @@ export class BucketAzure extends BucketBase<
     signal?: AbortSignal,
   ): Promise<string> {
     const { nonce } = this._uploadOf(uploadId);
-    const md5 = createHash('md5').update(bytes).digest();
+    // Azure checks the block against its MD5 (`Content-MD5`), so the hash stays MD5: in slices,
+    // with a turn of the event loop between them.
+    const md5 = await bucketDigest.md5Of(bytes);
     const etag = md5.toString('hex');
     await this._blobOf(native, key)
       .getBlockBlobClient()

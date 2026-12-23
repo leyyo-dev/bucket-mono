@@ -25,6 +25,18 @@ export interface BucketFsEntry {
   readonly isDirectory: boolean;
 }
 
+/** What `concat` of `BucketFsFiles` works under. */
+export interface BucketFsConcat {
+  /**
+   * Every request of the copy to the file system (an open, a read, a write, the close of the
+   * target) goes through it: it gives the request's answer, or fails when the request takes
+   * longer than the bucket allows (`requestTimeoutMs`), and the copy ends with that failure.
+   */
+  readonly within: <T>(request: Promise<T>) => Promise<T>;
+  /** Stops the copy between two pieces, with the signal's reason. */
+  readonly signal?: AbortSignal;
+}
+
 /**
  * The file operations `BucketFs` works with, so the layout of the bucket is written once and runs
  * over the local file system or another one (SFTP). Missing paths are `undefined` or `false`
@@ -59,6 +71,13 @@ export interface BucketFsFiles {
   rename(from: string, to: string, canOverwrite: boolean): Promise<void>;
   /** Copies a file into a new path. */
   copyFile(from: string, to: string): Promise<void>;
+  /**
+   * Writes the files of `sources`, in order, as the new file `target` (it fails when the path
+   * exists) and gives the bytes written. Optional: a file system that has it copies without
+   * streams (the local one: one buffer of 1 MiB, read and written in turn); without it `BucketFs`
+   * reads and writes the files through `createReadStream` and `createWriteStream`.
+   */
+  concat?(sources: readonly string[], target: string, options: BucketFsConcat): Promise<number>;
   /** Deletes a file; `false` when it did not exist. */
   unlink(path: string): Promise<boolean>;
   /** Deletes an empty directory; `false` when it is missing or not empty. */

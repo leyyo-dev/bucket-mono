@@ -1,9 +1,10 @@
 import type { HookSet } from '@leyyo/core';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { buffer } from 'node:stream/consumers';
 import {
   BucketBase,
   BucketConflictError,
+  bucketDigest,
   BucketObjectNotFoundError,
   bucketPager,
   BucketRangeError,
@@ -39,7 +40,8 @@ export type MemoryObjects = Map<string, MemoryEntry>;
 interface MemoryUpload {
   readonly key: string;
   readonly start: BucketMultipartStart;
-  readonly parts: Map<number, Uint8Array>;
+  /** The parts by their number: a copy of the bytes and their tag. */
+  readonly parts: Map<number, { readonly data: Uint8Array; readonly etag: string }>;
 }
 
 /** The setup of `BucketMemory`: `.configure({})` (the bucket's `name` is optional), `.attach()`. */
@@ -99,14 +101,15 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
     key: string,
     write: BucketWrite,
   ): Promise<string> {
-    if (!write.canOverwrite && native.has(key)) {
-      throw this.failure(BucketConflictError, 'put', key);
-    }
     const data =
       write.body instanceof Uint8Array
         ? new Uint8Array(write.body)
         : new Uint8Array(await buffer(write.body));
-    const etag = createHash('md5').update(data).digest('hex');
+    const etag = (await bucketDigest.md5Of(data)).toString('hex');
+    // Checked after the last wait, so of two writes that must not replace only one wins.
+    if (!write.canOverwrite && native.has(key)) {
+      throw this.failure(BucketConflictError, 'put', key);
+    }
     native.set(key, {
       data,
       info: {
@@ -228,7 +231,7 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
     return Promise.resolve(uploadId);
   }
 
-  protected override writePart(
+  protected override async writePart(
     _native: MemoryObjects,
     key: string,
     uploadId: string,
@@ -237,11 +240,13 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
   ): Promise<string> {
     const upload = this._memoryUploadOf(key, uploadId);
     if (upload === undefined) {
-      return Promise.reject(this.failure(BucketObjectNotFoundError, 'multipart', key));
+      throw this.failure(BucketObjectNotFoundError, 'multipart', key);
     }
+    // A copy: the caller may use its bytes again once the call settles.
     const data = new Uint8Array(bytes);
-    upload.parts.set(partNumber, data);
-    return Promise.resolve(createHash('md5').update(data).digest('hex'));
+    const etag = await bucketDigest.tagOf(data);
+    upload.parts.set(partNumber, { data, etag });
+    return etag;
   }
 
   protected override async completeParts(
@@ -256,11 +261,11 @@ export class BucketMemory extends BucketBase<MemoryObjects> {
     }
     const chunks: Uint8Array[] = [];
     for (const part of parts) {
-      const data = upload.parts.get(part.partNumber);
-      if (data === undefined || createHash('md5').update(data).digest('hex') !== part.etag) {
+      const written = upload.parts.get(part.partNumber);
+      if (written?.etag !== part.etag) {
         throw this.partFailure(key);
       }
-      chunks.push(data);
+      chunks.push(written.data);
     }
     this._uploads.delete(uploadId);
     return this.writeObject(native, key, {

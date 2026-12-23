@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-fs",
-  "version": "2.0.32",
+  "version": "2.0.33",
   "description": "The file system driver of the Leyyo bucket base: a mounted folder (disk, NFS, SMB, Kubernetes volume) as a bucket",
   "keywords": [
     "leyyo",
@@ -52,6 +52,7 @@
     "test:fix": "vitest run --update",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "bench": "vitest bench --run",
     "check": "npm run x:type && npm run lint && npm run format && npm run test",
     "fix": "npm run format:fix && npm run lint:fix",
     "clean": "rimraf dist",

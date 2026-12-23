@@ -400,6 +400,8 @@ await bucket.completeMultipart(upload, parts);
 - A wrong part number, an empty part, an empty upload id, parts out of order or too small, and a
   part the storage does not have are refused with `BucketInputError` naming the field, before or
   instead of the storage's own error; an upload that is gone is `BucketObjectNotFoundError`.
+- No driver reads the bytes of a part after `putPart` settles, so a caller that writes many parts
+  (the chunks of a resumable upload) fills one buffer again instead of allocating one a part.
 - A driver without parts (GridFS for now) says so with `hasMultipart: false`, and every
   call there is the developer error `leyyo.bucket.no-multipart`, so a caller falls back to `put`
   with a stream.
@@ -412,4 +414,4 @@ parts in any order, so each part is an object of its own, composed at the comple
 listed; an upload left open keeps its parts until a lifecycle rule of the bucket on `.leyyo-parts/`
 removes them.
 
-**bucket-u305** bucket-t299, bucket-t300, bucket-t301, bucket-t302, bucket-t303, bucket-t304, bucket-t331
+**bucket-u305** bucket-t299, bucket-t300, bucket-t301, bucket-t302, bucket-t303, bucket-t304, bucket-t331, bucket-t339

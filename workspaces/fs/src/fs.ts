@@ -6,6 +6,7 @@ import {
   BucketAuthenticationError,
   BucketBase,
   BucketConflictError,
+  bucketDigest,
   BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
@@ -55,6 +56,14 @@ export interface BucketFsNative {
    * it may leave behind; settled when the operation ends, else by the sweep.
    */
   readonly intents: string;
+}
+
+/** How a write fills its temporary file. */
+interface FsFill {
+  /** Writes the temporary file (new, of this write alone) and gives its size and the etag. */
+  run(temporary: string): Promise<{ size: number; etag: string }>;
+  /** Lets go of the source when the write ends before `run`. */
+  cancel(): Promise<void>;
 }
 
 /** What one sweep removed. */
@@ -218,10 +227,11 @@ const log = logger.named('leyyo.bucket.BucketFs');
  *
  * Multipart uploads are emulated with the limits of S3 (`partLimits`): the upload is
  * `<root>/.leyyo-tmp/mp-<id>.json` (its key and headers, written again by every part), a part is
- * `mp-<id>-<number>-<md5>` there, and the completion writes the parts in order as one object,
- * like a `put` of a stream, then deletes them. Its etag is S3's of a multipart object: the MD5 of
- * the parts' MD5s, a dash and their count (`<md5>-3`), so the parts are hashed only once. An upload left alone longer than `sweep.maxAgeMs`
- * is swept with the other temporary files.
+ * `mp-<id>-<number>-<tag>` there (the tag of its bytes, `bucketDigest.tagOf`: hashed on the thread
+ * pool, not on the event loop), and the completion writes the parts in order as one object, then
+ * deletes them. Its etag has the form of S3's of a multipart object: the MD5 of the parts' tags, a
+ * dash and their count (`<md5>-3`), so the parts are hashed only once. An upload left alone longer
+ * than `sweep.maxAgeMs` is swept with the other temporary files.
  */
 export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends BucketBase<
   BucketFsNative,
@@ -548,58 +558,46 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     key: string,
     write: BucketWrite,
   ): Promise<string> {
-    return this._writeObject(native, key, write);
+    return this._writeObject(
+      native,
+      key,
+      write,
+      this._streamFill(native, write.body, write.signal),
+    );
   }
 
   /**
-   * `writeObject`, with the etag given when the caller knows it (a completed multipart upload):
-   * the bytes are then only counted, not hashed again.
+   * Writes an object from what `fill` puts into its temporary file: the data under a name of its
+   * own, renamed into place, then the metadata, which is the commit.
    */
   private async _writeObject(
     native: BucketFsNative,
     key: string,
-    write: BucketWrite,
-    knownEtag?: string,
+    write: Omit<BucketWrite, 'body' | 'signal'>,
+    fill: FsFill,
   ): Promise<string> {
     const { files } = native;
     const hash = this._hashOf(key);
     const file = `${hash}-${randomUUID()}`;
     const target = this._objectPathOf(native, file);
     const temporary = files.join(native.temporary, randomUUID());
-    const md5 = knownEtag === undefined ? createHash('md5') : undefined;
-    let size = 0;
-    const source =
-      write.body instanceof Uint8Array ? ReadableStream.from([write.body]) : write.body;
     let intent: FsIntent;
-    let output: Writable;
     try {
       intent = await this._intentOf(native, key, file);
-      output = await this._ready(files.createWriteStream(temporary));
     } catch (e) {
-      await source.cancel().catch(() => undefined);
+      await fill.cancel();
       throw e;
     }
     let etag: string;
     try {
+      let size: number;
       try {
-        const counting = new Transform({
-          transform(chunk: Buffer, _encoding, done): void {
-            md5?.update(chunk);
-            size += chunk.length;
-            done(null, chunk);
-          },
-        });
-        // The upload fails where the file system stops taking bytes, never for a slow source.
-        // The caller's signal destroys the streams, so the temporary file is closed and removed.
-        await this.idleWrite(source, this._requestMs(), (guarded) =>
-          pipeline(Readable.fromWeb(guarded), counting, output, this._signalOf(write.signal)),
-        );
+        ({ size, etag } = await fill.run(temporary));
         await files.mkdir(files.dirname(target), true);
         await files.rename(temporary, target, false);
       } finally {
         await files.unlink(temporary).catch(() => undefined);
       }
-      etag = md5?.digest('hex') ?? knownEtag ?? '';
       // The metadata is the commit: until it is in place the old object stays as it was.
       await this._writeMeta(
         native,
@@ -625,6 +623,97 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
     await this._settle(native, intent);
     return etag;
+  }
+
+  /**
+   * The fill of a body: its bytes through a stream into the temporary file, counted and, without
+   * `knownEtag`, hashed (MD5) on the way. A chunk goes on to the file before it is hashed, in
+   * slices with a turn of the event loop between them (`bucketDigest.update`), so the bytes of a
+   * `put` given whole are written while they are hashed and hold no other request.
+   */
+  private _streamFill(
+    native: BucketFsNative,
+    body: BucketWrite['body'],
+    signal: AbortSignal | undefined,
+    knownEtag?: string,
+  ): FsFill {
+    const source = body instanceof Uint8Array ? ReadableStream.from([body]) : body;
+    const cancel = async (): Promise<void> => {
+      await source.cancel().catch(() => undefined);
+    };
+    return {
+      cancel,
+      run: async (temporary) => {
+        let output: Writable;
+        try {
+          output = await this._ready(native.files.createWriteStream(temporary));
+        } catch (e) {
+          await cancel();
+          throw e;
+        }
+        const md5 = knownEtag === undefined ? createHash('md5') : undefined;
+        let size = 0;
+        const counting = new Transform({
+          transform(chunk: Buffer, _encoding, done): void {
+            size += chunk.length;
+            if (md5 === undefined) {
+              done(null, chunk);
+              return;
+            }
+            this.push(chunk);
+            bucketDigest.update(md5, chunk).then(() => {
+              done();
+            }, done);
+          },
+        });
+        // The upload fails where the file system stops taking bytes, never for a slow source.
+        // The caller's signal destroys the streams, so the temporary file is closed and removed.
+        await this.idleWrite(source, this._requestMs(), (guarded) =>
+          pipeline(Readable.fromWeb(guarded), counting, output, this._signalOf(signal)),
+        );
+        return { size, etag: md5?.digest('hex') ?? knownEtag ?? '' };
+      },
+    };
+  }
+
+  /**
+   * The fill of a completed upload: its parts, in order, into the temporary file. Where the file
+   * system has `concat` (the local one) the bytes never pass through streams; elsewhere (SFTP)
+   * the parts are read and written as a `put` of a stream is.
+   */
+  private _partsFill(
+    native: BucketFsNative,
+    paths: readonly string[],
+    signal: AbortSignal | undefined,
+    etag: string,
+  ): FsFill {
+    const { files } = native;
+    if (files.concat === undefined) {
+      const open = (path: string): Promise<Readable> => this._ready(files.createReadStream(path));
+      const body = ReadableStream.from(
+        (async function* concat(): AsyncGenerator<Uint8Array> {
+          for (const path of paths) {
+            for await (const chunk of await open(path)) {
+              yield chunk as Uint8Array;
+            }
+          }
+        })(),
+      );
+      return this._streamFill(native, body, signal, etag);
+    }
+    const concat = files.concat.bind(files);
+    return {
+      cancel: () => Promise.resolve(),
+      run: async (temporary) => ({
+        size: await concat(paths, temporary, {
+          // Every read and write within `requestTimeoutMs`: the completion fails where the file
+          // system stalls that long, never for the size of the object.
+          within: (request) => this._within(request, 'copy of a part'),
+          ...this._signalOf(signal),
+        }),
+        etag,
+      }),
+    };
   }
 
   protected async readObject(
@@ -856,15 +945,19 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   ): Promise<string> {
     const { files } = native;
     const upload = await this._partsOf(native, key, uploadId);
-    const etag = createHash('md5').update(bytes).digest('hex');
     const temporary = files.join(native.temporary, randomUUID());
+    let etag: string;
     try {
       const output = await this._ready(files.createWriteStream(temporary));
-      // As a put: the part fails where the file system stops taking bytes (or never closes the
-      // file), within `requestTimeoutMs` of no progress.
-      await this.idleWrite(ReadableStream.from([bytes]), this._requestMs(), (guarded) =>
-        pipeline(Readable.fromWeb(guarded), output, this._signalOf(signal)),
-      );
+      // The tag is hashed on the thread pool while the bytes are written. As a put, the part
+      // fails where the file system stops taking bytes (or never closes the file), within
+      // `requestTimeoutMs` of no progress.
+      [etag] = await Promise.all([
+        bucketDigest.tagOf(bytes),
+        this.idleWrite(ReadableStream.from([bytes]), this._requestMs(), (guarded) =>
+          pipeline(Readable.fromWeb(guarded), output, this._signalOf(signal)),
+        ),
+      ]);
       await files.rename(temporary, this._partPathOf(native, uploadId, partNumber, etag), true);
     } finally {
       await files.unlink(temporary).catch(() => undefined);
@@ -890,18 +983,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         throw this.partFailure(key);
       }
     }
-    const open = (path: string): Promise<Readable> => this._ready(files.createReadStream(path));
-    const body = ReadableStream.from(
-      (async function* concat(): AsyncGenerator<Uint8Array> {
-        for (const path of paths) {
-          for await (const chunk of await open(path)) {
-            yield chunk as Uint8Array;
-          }
-        }
-      })(),
-    );
-    // The etag of a multipart object as S3 gives it: the MD5 of the parts' MD5s and their count,
-    // so the parts, hashed once as they came, are not hashed again (file-236).
+    // The etag of a multipart object in the form S3 gives it: the MD5 of the parts' tags and
+    // their count, so the parts, hashed once as they came, are not hashed again (file-236).
     const digest = createHash('md5');
     for (const part of parts) {
       digest.update(Buffer.from(part.etag, 'hex'));
@@ -909,8 +992,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const etag = await this._writeObject(
       native,
       key,
-      { ...start, body, canOverwrite: true, ...(signal === undefined ? {} : { signal }) },
-      `${digest.digest('hex')}-${String(parts.length)}`,
+      { ...start, canOverwrite: true },
+      this._partsFill(native, paths, signal, `${digest.digest('hex')}-${String(parts.length)}`),
     );
     await this._dropParts(native, uploadId);
     return etag;
@@ -1056,7 +1139,10 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     return native.files.join(native.temporary, `${PARTS}${uploadId}${META_SUFFIX}`);
   }
 
-  /** A part of an upload: `<root>/.leyyo-tmp/mp-<id>-<number>-<md5>`. */
+  /**
+   * A part of an upload: `<root>/.leyyo-tmp/mp-<id>-<number>-<tag>`, the tag 32 hex characters (of
+   * `bucketDigest.tagOf`; an MD5 for a part written before 2026-12-23, which completes as it is).
+   */
   private _partPathOf(
     native: BucketFsNative,
     uploadId: string,
@@ -1111,6 +1197,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       rename: (from, to, canOverwrite) =>
         this._within(files.rename(from, to, canOverwrite), 'request'),
       copyFile: (from, to) => files.copyFile(from, to),
+      // `concat` limits its own reads and writes (`within`): the whole of it has no limit.
+      ...(files.concat === undefined ? {} : { concat: files.concat.bind(files) }),
       unlink: (path) => this._within(files.unlink(path), 'request'),
       rmdir: (path) => this._within(files.rmdir(path), 'request'),
       readdir: (path) => this._within(files.readdir(path), 'request'),

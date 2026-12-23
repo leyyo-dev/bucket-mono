@@ -1261,6 +1261,10 @@ export abstract class BucketBase<
 
   /**
    * Writes a part of a multipart upload; writing a number again replaces its part.
+   *
+   * The driver does not read `bytes` after the call settles: it has sent them, copied them or cut
+   * its request by then. So a caller may fill the same buffer again for its next part; until the
+   * call settles the bytes must stay as they are.
    * @throws {BucketInputError} for a wrong upload, part number (1 to `partLimits.maxParts`) or
    * bytes (1 to `partLimits.maxPartBytes`), {BucketObjectNotFoundError} when the upload is gone
    * (completed or aborted), and the other error classes; the reason of `signal` once it aborts
