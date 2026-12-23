@@ -163,12 +163,24 @@ describe('errors', () => {
 // generic driver checks the target before a put with canOverwrite: false.
 const env = testTool.envOf('BUCKET_S3');
 const endpoint = env['endpoint'];
+/**
+ * What a run is recorded against: the catalog's MinIO (`ly-minio`: port 39000 on this machine,
+ * `ly-minio:9000` inside the stack) when the endpoint is its address, and any other
+ * S3-compatible server by its host alone (no path, query or credentials).
+ */
+const REAL_RUN = ((): { target: string; kind: 'container' | 'server' } => {
+  const url = endpoint !== undefined && URL.canParse(endpoint) ? new URL(endpoint) : undefined;
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(url?.hostname ?? '');
+  if ((isLocal && url?.port === '39000') || url?.host === 'ly-minio:9000') {
+    return {
+      target: 'MinIO RELEASE.2026-08-04T00-00-00Z (pgsty/minio:RELEASE.2026-08-04T00-00-00Z)',
+      kind: 'container',
+    };
+  }
+  return { target: `S3-compatible server (${url?.host ?? 'unknown host'})`, kind: 'server' };
+})();
 describe.skipIf(endpoint === undefined)('suite', () => {
-  vitestKit.useRealRun({
-    package: '@leyyo/bucket-s3',
-    target: 'MinIO RELEASE.2026-08-04T00-00-00Z (pgsty/minio:RELEASE.2026-08-04T00-00-00Z)',
-    kind: 'container',
-  });
+  vitestKit.useRealRun({ package: '@leyyo/bucket-s3', ...REAL_RUN });
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketS3.create(name)
@@ -220,11 +232,7 @@ describe('config', () => {
 });
 
 describe.skipIf(endpoint === undefined)('links on the server', () => {
-  vitestKit.useRealRun({
-    package: '@leyyo/bucket-s3',
-    target: 'MinIO RELEASE.2026-08-04T00-00-00Z (pgsty/minio:RELEASE.2026-08-04T00-00-00Z)',
-    kind: 'container',
-  });
+  vitestKit.useRealRun({ package: '@leyyo/bucket-s3', ...REAL_RUN });
   // Read while collecting: the config tests stub and clear the keys.
   const server: BucketS3Options = {
     name: env['name'] ?? 'leyyo-test',
