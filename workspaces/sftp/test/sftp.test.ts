@@ -39,6 +39,7 @@ import {
   type BucketSftpOptions,
 } from '@leyyo/bucket-sftp';
 import { FAKE_PASSWORD, FAKE_USER, startFakeSshServer, type FakeSshServer } from './server.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // The fake server of the tests runs the shared suite always. The server suite runs when
 // BUCKET_SFTP_HOST is set (the ly-openssh container: 127.0.0.1, port 32222, user leyyo, root
@@ -135,6 +136,11 @@ function suiteOver(file: number, options: () => BucketSftpOptions, baseUrl: stri
 suiteOver(2, () => ({ ...serverOf(), name: 'suite' }), 'https://files.example.com/fake');
 
 describe.skipIf(host === undefined)('SFTP server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-sftp',
+    target: 'OpenSSH server (lscr.io/linuxserver/openssh-server:latest)',
+    kind: 'container',
+  });
   suiteOver(
     3,
     () => ({
@@ -151,6 +157,11 @@ describe.skipIf(host === undefined)('SFTP server', () => {
 });
 
 describe.skipIf(!isFallback)('SFTP server through LEGACY_SFTP_*', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-sftp',
+    target: 'OpenSSH server (lscr.io/linuxserver/openssh-server:latest)',
+    kind: 'container',
+  });
   let options: BucketSftpOptions | undefined;
   // The keys are read once, through the config of the main bucket; the suite names its buckets.
   const resolve = (): BucketSftpOptions => {

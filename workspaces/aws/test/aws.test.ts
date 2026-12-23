@@ -5,6 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket-testing';
 import { BUCKET_AWS_CONFIG, BucketAws, BucketAwsConfig } from '@leyyo/bucket-aws';
+import { vitestKit } from '@leyyo/test/vitest';
 
 afterEach(() => {
   buckets.$testReset();
@@ -55,6 +56,7 @@ describe('setup', () => {
 // create objects in), with _REGION and the access key of the SDK's chain; skipped otherwise.
 const env = testTool.envOf('BUCKET_AWS');
 describe.skipIf(env['name'] === undefined)('suite', () => {
+  vitestKit.useRealRun({ package: '@leyyo/bucket-aws', target: 'Amazon S3', kind: 'account' });
   bucketSuite(22, {
     attach: (name, prefix) =>
       BucketAws.create(name)

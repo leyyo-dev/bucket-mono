@@ -28,6 +28,7 @@ import {
 import { bucketSuite } from '@leyyo/bucket-testing';
 import { BUCKET_S3_CONFIG, BucketS3, BucketS3Config, type BucketS3Options } from '@leyyo/bucket-s3';
 import { s3 } from '@leyyo/bucket-s3/sdk';
+import { vitestKit } from '@leyyo/test/vitest';
 
 afterAll(() => {
   buckets.$testReset();
@@ -163,6 +164,11 @@ describe('errors', () => {
 const env = testTool.envOf('BUCKET_S3');
 const endpoint = env['endpoint'];
 describe.skipIf(endpoint === undefined)('suite', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-s3',
+    target: 'MinIO RELEASE.2026-08-04T00-00-00Z (pgsty/minio:RELEASE.2026-08-04T00-00-00Z)',
+    kind: 'container',
+  });
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketS3.create(name)
@@ -214,6 +220,11 @@ describe('config', () => {
 });
 
 describe.skipIf(endpoint === undefined)('links on the server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-s3',
+    target: 'MinIO RELEASE.2026-08-04T00-00-00Z (pgsty/minio:RELEASE.2026-08-04T00-00-00Z)',
+    kind: 'container',
+  });
   // Read while collecting: the config tests stub and clear the keys.
   const server: BucketS3Options = {
     name: env['name'] ?? 'leyyo-test',

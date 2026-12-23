@@ -9,6 +9,11 @@ s3VendorSuite({
   configToken: BUCKET_SPACES_CONFIG,
   configClass: BucketSpacesConfig,
   prefix: 'BUCKET_SPACES',
+  realRun: {
+    package: '@leyyo/bucket-spaces',
+    target: 'DigitalOcean Spaces (S3-compatible API)',
+    kind: 'account',
+  },
   preset: {
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',

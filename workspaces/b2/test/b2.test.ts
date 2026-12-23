@@ -9,6 +9,11 @@ s3VendorSuite({
   configToken: BUCKET_B2_CONFIG,
   configClass: BucketB2Config,
   prefix: 'BUCKET_B2',
+  realRun: {
+    package: '@leyyo/bucket-b2',
+    target: 'Backblaze B2 (S3-compatible API)',
+    kind: 'account',
+  },
   preset: {
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',

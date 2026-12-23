@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-wasabi",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The Wasabi driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",

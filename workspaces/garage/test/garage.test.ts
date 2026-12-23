@@ -9,6 +9,11 @@ s3VendorSuite({
   configToken: BUCKET_GARAGE_CONFIG,
   configClass: BucketGarageConfig,
   prefix: 'BUCKET_GARAGE',
+  realRun: {
+    package: '@leyyo/bucket-garage',
+    target: 'Garage 2.1.0 (dxflrs/garage:v2.1.0)',
+    kind: 'container',
+  },
   preset: {
     forcePathStyle: true,
     region: 'garage',

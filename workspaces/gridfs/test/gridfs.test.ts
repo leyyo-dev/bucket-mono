@@ -24,6 +24,7 @@ import {
   BucketGridfsConfig,
   type BucketGridfsOptions,
 } from '@leyyo/bucket-gridfs';
+import { vitestKit } from '@leyyo/test/vitest';
 
 afterAll(() => {
   buckets.$testReset();
@@ -182,6 +183,11 @@ function serverOf(extra: Partial<BucketGridfsOptions> = {}): BucketGridfsOptions
 }
 
 describe.skipIf(url === undefined)('suite', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-gridfs',
+    target: 'MongoDB 8 (mongo:8)',
+    kind: 'container',
+  });
   bucketSuite(3, {
     attach: (name, prefix) => BucketGridfs.create(name).configure(serverOf({ prefix })).attach(),
   });
@@ -287,6 +293,11 @@ describe('sharing an eager root (dsr.5.5)', () => {
 });
 
 describe.skipIf(url === undefined)('sharing (dsr.5.5)', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-gridfs',
+    target: 'MongoDB 8 (mongo:8)',
+    kind: 'container',
+  });
   afterEach(() => {
     buckets.$testReset();
     documents.$testReset();
@@ -343,6 +354,11 @@ describe.skipIf(url === undefined)('sharing (dsr.5.5)', () => {
 });
 
 describe.skipIf(url === undefined)('GridFS layout', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-gridfs',
+    target: 'MongoDB 8 (mongo:8)',
+    kind: 'container',
+  });
   const prefix = `leyyo-gridfs/${String(process.pid)}-${String(Date.now())}`;
   let bucket: BucketGridfs;
 

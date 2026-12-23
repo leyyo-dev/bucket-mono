@@ -25,6 +25,7 @@ import {
   type BucketAzureNative,
 } from '@leyyo/bucket-azure';
 import { azure } from '@leyyo/bucket-azure/sdk';
+import { vitestKit } from '@leyyo/test/vitest';
 
 afterAll(() => {
   buckets.$testReset();
@@ -197,6 +198,16 @@ describe('errors', () => {
 const env = testTool.envOf('BUCKET_AZURE');
 const connectionString = env['connectionString'];
 describe.skipIf(connectionString === undefined)('suite', () => {
+  // The connection string of Azurite names its fixed account; any other is an Azure account.
+  vitestKit.useRealRun(
+    connectionString?.includes('devstoreaccount1') === true
+      ? {
+          package: '@leyyo/bucket-azure',
+          target: 'Azurite (mcr.microsoft.com/azure-storage/azurite, Blob)',
+          kind: 'emulator',
+        }
+      : { package: '@leyyo/bucket-azure', target: 'Azure Blob Storage', kind: 'account' },
+  );
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketAzure.create(name)

@@ -9,6 +9,11 @@ s3VendorSuite({
   configToken: BUCKET_R2_CONFIG,
   configClass: BucketR2Config,
   prefix: 'BUCKET_R2',
+  realRun: {
+    package: '@leyyo/bucket-r2',
+    target: 'Cloudflare R2 (S3-compatible API)',
+    kind: 'account',
+  },
   preset: {
     region: 'auto',
     requestChecksumCalculation: 'WHEN_REQUIRED',

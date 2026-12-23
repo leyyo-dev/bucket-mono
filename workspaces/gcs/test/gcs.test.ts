@@ -27,6 +27,7 @@ import {
 } from '@leyyo/bucket-gcs';
 import { gcs } from '@leyyo/bucket-gcs/sdk';
 import { gcpCredentials } from '@leyyo/cloud-gcp';
+import { vitestKit } from '@leyyo/test/vitest';
 
 afterAll(() => {
   buckets.$testReset();
@@ -206,6 +207,11 @@ describe('errors', () => {
 const env = testTool.envOf('BUCKET_GCS');
 const apiEndpoint = env['apiEndpoint'];
 describe.skipIf(apiEndpoint === undefined)('suite', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-gcs',
+    target: 'fake-gcs-server (fsouza/fake-gcs-server:latest)',
+    kind: 'emulator',
+  });
   bucketSuite(3, {
     attach: (name, prefix) =>
       BucketGcs.create(name)
@@ -222,6 +228,11 @@ describe.skipIf(apiEndpoint === undefined)('suite', () => {
 });
 
 describe.skipIf(apiEndpoint === undefined)('multipart by compose', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/bucket-gcs',
+    target: 'fake-gcs-server (fsouza/fake-gcs-server:latest)',
+    kind: 'emulator',
+  });
   const opened: BucketGcs[] = [];
   afterAll(async () => {
     await Promise.all(opened.map((b) => b.close()));

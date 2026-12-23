@@ -13,6 +13,11 @@ s3VendorSuite({
   configToken: BUCKET_SEAWEEDFS_CONFIG,
   configClass: BucketSeaweedfsConfig,
   prefix: 'BUCKET_SEAWEEDFS',
+  realRun: {
+    package: '@leyyo/bucket-seaweedfs',
+    target: 'SeaweedFS (chrislusf/seaweedfs:latest)',
+    kind: 'container',
+  },
   preset: {
     forcePathStyle: true,
     region: 'us-east-1',

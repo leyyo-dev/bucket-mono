@@ -9,6 +9,11 @@ s3VendorSuite({
   configToken: BUCKET_WASABI_CONFIG,
   configClass: BucketWasabiConfig,
   prefix: 'BUCKET_WASABI',
+  realRun: {
+    package: '@leyyo/bucket-wasabi',
+    target: 'Wasabi (S3-compatible API)',
+    kind: 'account',
+  },
   preset: {
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',

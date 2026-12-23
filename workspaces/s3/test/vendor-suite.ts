@@ -13,6 +13,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { buckets } from '@leyyo/bucket';
 import { bucketSuite } from '@leyyo/bucket-testing';
 import type { BucketS3, BucketS3Options } from '@leyyo/bucket-s3';
+import { vitestKit } from '@leyyo/test/vitest';
 
 /** A vendor driver on the S3 driver, as its tests use it. */
 interface S3VendorDriver {
@@ -33,6 +34,8 @@ export interface S3VendorTarget {
   readonly configClass: AnyClass;
   /** The prefix of the driver's keys: `BUCKET_B2`. */
   readonly prefix: string;
+  /** What the shared suite runs against when the keys are set (`vitestKit.useRealRun`). */
+  readonly realRun: Parameters<typeof vitestKit.useRealRun>[0];
   /** What the vendor's preset adds to the client config. */
   readonly preset: Readonly<Record<string, unknown>>;
   /** Tests of the shared suite the vendor cannot pass, with the reason (`bucketSuite`'s gaps). */
@@ -98,6 +101,7 @@ export function s3VendorSuite(target: S3VendorTarget): void {
 
   const env = testTool.envOf(prefix);
   describe.skipIf(env['endpoint'] === undefined)('suite', () => {
+    vitestKit.useRealRun(target.realRun);
     bucketSuite(22, {
       attach: (name, objectPrefix) =>
         driver

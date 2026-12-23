@@ -9,6 +9,11 @@ s3VendorSuite({
   configToken: BUCKET_CEPH_CONFIG,
   configClass: BucketCephConfig,
   prefix: 'BUCKET_CEPH',
+  realRun: {
+    package: '@leyyo/bucket-ceph',
+    target: 'Ceph Object Gateway (quay.io/ceph/demo:latest)',
+    kind: 'container',
+  },
   preset: {
     forcePathStyle: true,
     region: 'us-east-1',

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-23)
+
+tests: suites against real servers record their run with vitestKit.useRealRun (site-33)
+
 ## 2.0.29 (2026-12-14)
 
 Check suite gap ids, bound sftp closes and part writes, sweep GridFS orphan chunks, abort writes by signal (bucket-278, bucket-8, bucket-319)
