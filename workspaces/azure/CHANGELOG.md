@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-24)
+
+ranges raised
+
 ## 2.0.31 (2026-12-24)
 
 part hashes off the event loop, a completion copies its parts with one buffer, putPart keeps no bytes (file-236)
