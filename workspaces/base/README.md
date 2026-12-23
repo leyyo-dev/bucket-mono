@@ -258,6 +258,15 @@ concurrent first calls share one open.
 
 - `BucketHost` reads and checks the config and the options of every attached connection at
   bootstrap, opened or not: a missing or wrong value stops the start.
+- A connection may be attached later than that: inside a bootstrap or a ready hook of the
+  application (a driver chosen by the config, loaded with `await import(...)`), or while the
+  application runs. `BucketHost` takes it in as it is attached, nothing to declare: its first
+  call opens it, it has its health check and closes at shutdown. During the start its options are
+  checked and an eager one (or one with `shouldCreate`) opened before the application runs, so a
+  wrong value or an unreachable storage still stops the start (the `ready` or `verify` hook
+  `BucketHost.connectLate`); while the application runs such a failure is logged as an error and
+  the call fails (bucket-t336 … bucket-t338). `@OnBootstrap({ before: [BucketHost] })` is not
+  needed for it (it works too).
 - A config reference the driver cannot read is a developer error with core's keys, the same in every
   area: `leyyo.core.config.no-config` when the setup is built (`.attach()`, or the start for a setup
   that is not attached) and the driver has no config, so it takes options only, or its config is not

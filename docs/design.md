@@ -29,6 +29,25 @@ document, widecolumn).
   SDKs come from the drivers' `/sdk` entries, never their main ones. A setup left without `.attach()` is attached at the start.
 - Buckets are not providers (`prv.6.1`): an application names its connections and may have
   several of several drivers.
+- A connection attached after `BucketHost.connect` ran (2026-12-23, record-39 of leyyo/common-mono;
+  decided by proposal, by the session that works the todo, not by the user yet; the same design as
+  `CacheHost` of cache-mono and `SearchHost` of search-mono): the host takes in what is attached
+  late, instead of the application declaring `before: [BucketHost]` on its hook (which works, and
+  stays allowed). Before, such a bucket was never registered with `connections`, had no health
+  check, was never opened when eager, and its first call failed. The pool tells the host of every
+  attach through its own watch, `buckets.$leyyo.watch` (`createAttachWatch` of `@leyyo/core`
+  2.0.269, the floor of the base since; the host watches from the moment it took its list until
+  its shutdown hook). The host registers it with `connections` in the attach itself, so its first
+  call opens it whichever hook uses it first, and gives it its health check; reading its options
+  and `connections.start` (the open of an eager one, or of one with `shouldCreate`) run in the
+  background. `BucketHost.connectLate`, a hook of `ready` and of `verify` (after every ready
+  hook), waits for them and throws the first failure, so a wrong option or an eager required one
+  that cannot open fails the start with its own error. After `verify` nothing waits: the failure
+  is logged as an error (`a bucket attached after the start failed`) and the call fails with it;
+  the next one tries again. The shutdown hook closes everything attached, late ones included, and
+  ends the watch: one attached after it is not opened (bucket-t336 … bucket-t338). Not covered: a
+  host that is itself first loaded inside a hook (a plain `import()` with no static import of
+  `@leyyo/bucket` anywhere) has no bootstrap hook in that start, so nothing watches.
 
 ## Keys and the prefix
 
