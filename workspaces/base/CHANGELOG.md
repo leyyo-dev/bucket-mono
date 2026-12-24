@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.51 (2026-12-24)
+
+READMEs: the lists of environment keys, errors, codes and literals written by leyyo-build lists and checked with the others (broker-11)
+
 ## 2.0.50 (2026-12-24)
 
 part hashes off the event loop, a completion copies its parts with one buffer, putPart keeps no bytes (file-236)

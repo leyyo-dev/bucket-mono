@@ -129,13 +129,21 @@ Since 2026-12-02 (common-1660) a plain `http://` `endpoint` off loopback is refu
 
 ## Environment variables
 
-| Key                           | Type                 | Default    | Secret | Aliases |
-| ----------------------------- | -------------------- | ---------- | ------ | ------- |
-| `BUCKET_S3_ENDPOINT`          | text \| undefined    | (optional) |        |         |
-| `BUCKET_S3_REGION`            | text \| undefined    | (optional) |        |         |
-| `BUCKET_S3_ACCESS_KEY_ID`     | text \| undefined    | (optional) | secret |         |
-| `BUCKET_S3_SECRET_ACCESS_KEY` | text \| undefined    | (optional) | secret |         |
-| `BUCKET_S3_FORCE_PATH_STYLE`  | boolean \| undefined | (optional) |        |         |
+| Key                                  | Type                 | Default    | Secret | Aliases |
+| ------------------------------------ | -------------------- | ---------- | ------ | ------- |
+| `BUCKET_S3_NAME`                     | text                 | (required) |        |         |
+| `BUCKET_S3_PREFIX`                   | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_SHOULD_CREATE`            | boolean \| undefined | (optional) |        |         |
+| `BUCKET_S3_EAGER`                    | boolean \| undefined | (optional) |        |         |
+| `BUCKET_S3_LINK_TTL_SECONDS`         | integer \| undefined | (optional) |        |         |
+| `BUCKET_S3_REQUEST_TIMEOUT_MS`       | integer \| undefined | (optional) |        |         |
+| `BUCKET_S3_DOWNLOAD_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `BUCKET_S3_INSECURE_REASON`          | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_ENDPOINT`                 | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_REGION`                   | text \| undefined    | (optional) |        |         |
+| `BUCKET_S3_ACCESS_KEY_ID`            | text \| undefined    | (optional) | secret |         |
+| `BUCKET_S3_SECRET_ACCESS_KEY`        | text \| undefined    | (optional) | secret |         |
+| `BUCKET_S3_FORCE_PATH_STYLE`         | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

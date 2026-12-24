@@ -125,8 +125,8 @@ Since 2026-12-02 (common-1660) a plain `http://` blob endpoint (`url`, or the `B
 | `BUCKET_AZURE_EAGER`                       | boolean \| undefined | (optional) |        |         |
 | `BUCKET_AZURE_LINK_TTL_SECONDS`            | integer \| undefined | (optional) |        |         |
 | `BUCKET_AZURE_REQUEST_TIMEOUT_MS`          | integer \| undefined | (optional) |        |         |
-| `BUCKET_AZURE_CONNECTION_STRING`           | text \| undefined    | (optional) | secret |         |
-| `BUCKET_AZURE_URL`                         | text \| undefined    | (optional) | secret |         |
+| `BUCKET_AZURE_DOWNLOAD_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
+| `BUCKET_AZURE_INSECURE_REASON`             | text \| undefined    | (optional) |        |         |
 | `BUCKET_AZURE_TENANT_ID`                   | text \| undefined    | (optional) |        |         |
 | `BUCKET_AZURE_CLIENT_ID`                   | text \| undefined    | (optional) |        |         |
 | `BUCKET_AZURE_CLIENT_SECRET`               | text \| undefined    | (optional) | secret |         |
@@ -135,6 +135,8 @@ Since 2026-12-02 (common-1660) a plain `http://` blob endpoint (`url`, or the `B
 | `BUCKET_AZURE_FEDERATED_TOKEN_FILE`        | text \| undefined    | (optional) |        |         |
 | `BUCKET_AZURE_MANAGED_IDENTITY_CLIENT_ID`  | text \| undefined    | (optional) |        |         |
 | `BUCKET_AZURE_AUTHORITY_HOST`              | text \| undefined    | (optional) |        |         |
+| `BUCKET_AZURE_CONNECTION_STRING`           | text \| undefined    | (optional) | secret |         |
+| `BUCKET_AZURE_URL`                         | text \| undefined    | (optional) | secret |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

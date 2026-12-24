@@ -151,10 +151,12 @@ Since 2026-12-02 (common-1660) a plain `http://` `apiEndpoint` (a `host:port` em
 | `BUCKET_GCS_EAGER`                       | boolean \| undefined | (optional) |        |                         |
 | `BUCKET_GCS_LINK_TTL_SECONDS`            | integer \| undefined | (optional) |        |                         |
 | `BUCKET_GCS_REQUEST_TIMEOUT_MS`          | integer \| undefined | (optional) |        |                         |
+| `BUCKET_GCS_DOWNLOAD_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |                         |
+| `BUCKET_GCS_INSECURE_REASON`             | text \| undefined    | (optional) |        |                         |
 | `BUCKET_GCS_PROJECT_ID`                  | text \| undefined    | (optional) |        | `GOOGLE_CLOUD_PROJECT`  |
-| `BUCKET_GCS_API_ENDPOINT`                | text \| undefined    | (optional) |        | `STORAGE_EMULATOR_HOST` |
 | `BUCKET_GCS_CREDENTIALS_JSON`            | text \| undefined    | (optional) | secret |                         |
 | `BUCKET_GCS_IMPERSONATE_SERVICE_ACCOUNT` | text \| undefined    | (optional) |        |                         |
+| `BUCKET_GCS_API_ENDPOINT`                | text \| undefined    | (optional) |        | `STORAGE_EMULATOR_HOST` |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

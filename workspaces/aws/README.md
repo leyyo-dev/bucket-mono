@@ -67,25 +67,27 @@ Since 2026-12-02 (common-1660) a plain `http://` `endpoint` off loopback is refu
 
 ## Environment variables
 
-| Key                                  | Type                 | Default    | Secret | Aliases                                   |
-| ------------------------------------ | -------------------- | ---------- | ------ | ----------------------------------------- |
-| `BUCKET_AWS_NAME`                    | text                 | (required) |        |                                           |
-| `BUCKET_AWS_PREFIX`                  | text \| undefined    | (optional) |        |                                           |
-| `BUCKET_AWS_SHOULD_CREATE`           | boolean \| undefined | (optional) |        |                                           |
-| `BUCKET_AWS_EAGER`                   | boolean \| undefined | (optional) |        |                                           |
-| `BUCKET_AWS_LINK_TTL_SECONDS`        | integer \| undefined | (optional) |        |                                           |
-| `BUCKET_AWS_REQUEST_TIMEOUT_MS`      | integer \| undefined | (optional) |        |                                           |
-| `BUCKET_AWS_ENDPOINT`                | text \| undefined    | (optional) |        | `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` |
-| `BUCKET_AWS_REGION`                  | text \| undefined    | (optional) |        | `AWS_REGION`                              |
-| `BUCKET_AWS_ACCESS_KEY_ID`           | text \| undefined    | (optional) | secret |                                           |
-| `BUCKET_AWS_SECRET_ACCESS_KEY`       | text \| undefined    | (optional) | secret |                                           |
-| `BUCKET_AWS_SESSION_TOKEN`           | text \| undefined    | (optional) | secret |                                           |
-| `BUCKET_AWS_PROFILE`                 | text \| undefined    | (optional) |        |                                           |
-| `BUCKET_AWS_ROLE_ARN`                | text \| undefined    | (optional) |        |                                           |
-| `BUCKET_AWS_ROLE_SESSION_NAME`       | text \| undefined    | (optional) |        |                                           |
-| `BUCKET_AWS_EXTERNAL_ID`             | text \| undefined    | (optional) |        |                                           |
-| `BUCKET_AWS_WEB_IDENTITY_TOKEN_FILE` | text \| undefined    | (optional) |        |                                           |
-| `BUCKET_AWS_FORCE_PATH_STYLE`        | boolean \| undefined | (optional) |        |                                           |
+| Key                                   | Type                 | Default    | Secret | Aliases                                   |
+| ------------------------------------- | -------------------- | ---------- | ------ | ----------------------------------------- |
+| `BUCKET_AWS_NAME`                     | text                 | (required) |        |                                           |
+| `BUCKET_AWS_PREFIX`                   | text \| undefined    | (optional) |        |                                           |
+| `BUCKET_AWS_SHOULD_CREATE`            | boolean \| undefined | (optional) |        |                                           |
+| `BUCKET_AWS_EAGER`                    | boolean \| undefined | (optional) |        |                                           |
+| `BUCKET_AWS_LINK_TTL_SECONDS`         | integer \| undefined | (optional) |        |                                           |
+| `BUCKET_AWS_REQUEST_TIMEOUT_MS`       | integer \| undefined | (optional) |        |                                           |
+| `BUCKET_AWS_DOWNLOAD_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |                                           |
+| `BUCKET_AWS_INSECURE_REASON`          | text \| undefined    | (optional) |        |                                           |
+| `BUCKET_AWS_REGION`                   | text \| undefined    | (optional) |        | `AWS_REGION`                              |
+| `BUCKET_AWS_ACCESS_KEY_ID`            | text \| undefined    | (optional) | secret |                                           |
+| `BUCKET_AWS_SECRET_ACCESS_KEY`        | text \| undefined    | (optional) | secret |                                           |
+| `BUCKET_AWS_SESSION_TOKEN`            | text \| undefined    | (optional) | secret |                                           |
+| `BUCKET_AWS_PROFILE`                  | text \| undefined    | (optional) |        |                                           |
+| `BUCKET_AWS_ROLE_ARN`                 | text \| undefined    | (optional) |        |                                           |
+| `BUCKET_AWS_ROLE_SESSION_NAME`        | text \| undefined    | (optional) |        |                                           |
+| `BUCKET_AWS_EXTERNAL_ID`              | text \| undefined    | (optional) |        |                                           |
+| `BUCKET_AWS_WEB_IDENTITY_TOKEN_FILE`  | text \| undefined    | (optional) |        |                                           |
+| `BUCKET_AWS_ENDPOINT`                 | text \| undefined    | (optional) |        | `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` |
+| `BUCKET_AWS_FORCE_PATH_STYLE`         | boolean \| undefined | (optional) |        |                                           |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

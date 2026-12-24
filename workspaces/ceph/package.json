@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-ceph",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "The Ceph RGW driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
