@@ -9,7 +9,7 @@ interface InjectBucketOptions {
 }
 
 const injectBucketDef = builtin('leyyo.bucket.InjectBucket', () =>
-  registry.define<InjectBucketOptions>({
+  registry.define<InjectBucketOptions, 'accessor'>({
     fqn: 'leyyo.bucket.InjectBucket',
     targets: ['accessor'],
     category: 'di',
