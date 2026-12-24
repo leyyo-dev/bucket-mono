@@ -1,5 +1,6 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BUCKET_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The storage could not be reached or the connection broke; retrying later may help. The only
@@ -7,5 +8,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Bucket {{connection}} is unavailable ({{op}})',
+  internalParams: BUCKET_INTERNAL_PARAMS,
 })
 export class BucketUnavailableError extends ServiceUnavailableError {}

@@ -12,6 +12,7 @@ import { BucketObjectTooLargeError } from './bucket-object-too-large.error.ts';
 import { BucketStorageError } from './bucket-storage.error.ts';
 import type { BucketErrorClass } from './base.ts';
 import { FQN } from './namespace.ts';
+import { BUCKET_INTERNAL_PARAMS } from './internal-params.ts';
 
 /** The classes a driver may report with `BucketReportedError`, by name. */
 const REPORTED: ReadonlyMap<string, BucketErrorClass> = new Map(
@@ -37,6 +38,7 @@ const REPORTED: ReadonlyMap<string, BucketErrorClass> = new Map(
  */
 @ErrorDef(FQN, {
   message: 'A bucket driver reported {{kind}}',
+  internalParams: BUCKET_INTERNAL_PARAMS,
 })
 export class BucketReportedError extends BaseError {
   /** Takes the class it stands for, a message for the cause chain and more params. */

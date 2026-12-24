@@ -1,5 +1,6 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BUCKET_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * `read` refused an object larger than its `maxBytes`, before buffering more of it; `maxBytes`
@@ -7,5 +8,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Bucket {{connection}} has an object larger than {{maxBytes}} bytes to read ({{op}})',
+  internalParams: BUCKET_INTERNAL_PARAMS,
 })
 export class BucketObjectTooLargeError extends ContentTooLargeError {}

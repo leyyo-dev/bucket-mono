@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DeveloperError, Injectable, logger } from '@leyyo/core';
+import { DeveloperError, errorTexts, Injectable, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
@@ -15,6 +15,8 @@ import {
   BucketObjectNotFoundError,
   BucketObjectTooLargeError,
   bucketPager,
+  BucketQuotaError,
+  BucketRangeError,
   BucketReportedError,
   buckets,
   BucketStorageError,
@@ -330,6 +332,48 @@ describe('operations and errors', () => {
     const wrapped = BucketReportedError.of(BucketObjectNotFoundError, 'Gone', cause);
     assert.equal(wrapped.kind, BucketObjectNotFoundError);
     assert.ok(bucket.mapError(wrapped, 'get') instanceof BucketObjectNotFoundError);
+  });
+
+  test('[bucket-t351] a missing object answers a caller with its key and no connection or driver, while the service reads them', async () => {
+    const bucket = FakeBucket.create().configure(OPTIONS).attach();
+    await bucket.connect();
+    const missing = await testTool.rejectionOf(bucket.stat('a.txt'));
+    assert.ok(missing instanceof BucketObjectNotFoundError);
+    testMatch.like(missing.params, { connection: 'main', driver: bucket.tech, key: 'a.txt' });
+    assert.ok(missing.message.includes('main'));
+    const json = missing.toPublicJSON();
+    assert.deepEqual(json.params, { op: 'stat', key: 'a.txt' });
+    assert.equal(json.message, 'Bucket has no object of this key (stat)');
+    assert.equal(errorTexts.localize(missing), json.message);
+  });
+
+  test('[bucket-t352] every error class of the package keeps the connection and the driver out of an answer', () => {
+    const params = { connection: 'main', driver: 'fake', op: 'get', key: 'a.txt', maxBytes: 10 };
+    for (const cls of [
+      BucketAuthenticationError,
+      BucketConflictError,
+      BucketInputError,
+      BucketNotFoundError,
+      BucketObjectNotFoundError,
+      BucketObjectTooLargeError,
+      BucketQuotaError,
+      BucketRangeError,
+      BucketStorageError,
+      BucketTimeoutError,
+      BucketUnavailableError,
+    ]) {
+      const error = new cls(params);
+      assert.deepEqual(
+        error.toPublicJSON().params,
+        { op: 'get', key: 'a.txt', maxBytes: 10 },
+        cls.name,
+      );
+      assert.equal(error.params['connection'], 'main', cls.name);
+      assert.equal(error.params['driver'], 'fake', cls.name);
+    }
+    const reported = new BucketReportedError(BucketStorageError, 'lost', params);
+    assert.equal(reported.toPublicJSON().params['connection'], undefined);
+    assert.equal(reported.params['connection'], 'main');
   });
 });
 

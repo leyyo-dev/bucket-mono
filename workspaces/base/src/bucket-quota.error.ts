@@ -1,5 +1,6 @@
 import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BUCKET_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The storage throttled the request: a rate limit or a request quota (S3's `SlowDown`, Azure's
@@ -9,5 +10,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Bucket {{connection}} refused the request: a limit was reached ({{op}})',
+  internalParams: BUCKET_INTERNAL_PARAMS,
 })
 export class BucketQuotaError extends TooManyRequestsError {}
