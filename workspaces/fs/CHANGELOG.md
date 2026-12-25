@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-25)
+
+raise the ranges of packages whose newer names are imported
+
 ## 2.0.36 (2026-12-25)
 
 bucket: uploads and moves are never half visible; limits, conflicts and checksums told by every driver
