@@ -51,6 +51,11 @@ export class BucketAws extends BucketS3 {
     return true;
   }
 
+  /** AWS S3 keeps `If-None-Match: *` on a copy (documented, not tested here). */
+  protected override get hasConditionalCopy(): boolean {
+    return true;
+  }
+
   /** AWS has its own endpoint; `endpoint` is optional. */
   protected override get isEndpointRequired(): boolean {
     return false;

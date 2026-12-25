@@ -131,7 +131,7 @@ export class BucketHost {
     return {
       area: 'bucket',
       name: bucket.name,
-      open: () => bucket.connect(),
+      open: (signal?: AbortSignal) => bucket.connect(signal),
       probe: () => connections.probe(bucket),
       unavailable: () =>
         new BucketUnavailableError({ connection: bucket.name, driver: bucket.tech, op: 'down' }),

@@ -14,6 +14,10 @@ interface GuardedStreamOptions {
    * stopped reading, with the error when it failed.
    */
   readonly onSettle?: (e?: unknown) => void;
+  /** The bytes the source has to give; one that ends before them fails with `cutError`. */
+  readonly sizeBytes?: number;
+  /** The error of a source that ended after `received` bytes, fewer than `sizeBytes`. */
+  readonly cutError?: (received: number) => unknown;
 }
 
 /**
@@ -30,6 +34,7 @@ abstract class GuardedStream {
   private _timer: NodeJS.Timeout | undefined;
   private _isStopped = false;
   private _isSettled = false;
+  private _received = 0;
 
   /** Takes the source (it locks it) and what to do with its errors and its end. */
   protected constructor(source: ReadableStream<Uint8Array>, options: GuardedStreamOptions) {
@@ -107,12 +112,18 @@ abstract class GuardedStream {
       return;
     }
     if (result.done) {
+      const { sizeBytes, cutError } = this._options;
+      if (sizeBytes !== undefined && cutError !== undefined && this._received < sizeBytes) {
+        this.fail(cutError(this._received));
+        return;
+      }
       this._isSettled = true;
       controller.close();
       this.afterEnd();
       this._options.onSettle?.();
       return;
     }
+    this._received += result.value.byteLength;
     controller.enqueue(result.value);
     this.afterChunk();
   }

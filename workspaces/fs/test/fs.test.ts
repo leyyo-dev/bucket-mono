@@ -2,17 +2,30 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rename, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { afterAll, afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { backgroundWork, config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import {
+  backgroundWork,
+  config,
+  connections,
+  DeveloperError,
+  envSource,
+  registry,
+  Sealed,
+  testResets,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { testKit } from '@leyyo/test';
 import { vitestKit } from '@leyyo/test/vitest';
 import {
   BucketAuthenticationError,
+  BucketFullError,
+  BucketHost,
   BucketInputError,
   BucketNotFoundError,
+  BucketObjectNotFoundError,
   buckets,
+  BucketStorageError,
   BucketTimeoutError,
   BucketUnavailableError,
   type BucketSettings,
@@ -397,16 +410,21 @@ describe('request time', () => {
 
   test('[bucket-t123] every request fails within requestTimeoutMs when the file system hangs', async () => {
     let isHung = false;
+    let releases: (() => void)[] = [];
+    // A request that is answered only between the calls (bucket-t376: two at once stop the rest).
+    const hang = (): Promise<undefined> =>
+      new Promise((resolve) => {
+        releases.push(() => {
+          resolve(undefined);
+        });
+      });
     const hanging = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
-      readFile: (path: string) =>
-        isHung ? new Promise(() => undefined) : bucketFsLocalFiles.readFile(path),
-      readdir: (path: string) =>
-        isHung ? new Promise(() => undefined) : bucketFsLocalFiles.readdir(path),
-      unlink: (path: string) =>
-        isHung ? new Promise(() => undefined) : bucketFsLocalFiles.unlink(path),
+      readFile: (path: string) => (isHung ? hang() : bucketFsLocalFiles.readFile(path)),
+      readdir: (path: string) => (isHung ? hang() : bucketFsLocalFiles.readdir(path)),
+      unlink: (path: string) => (isHung ? hang() : bucketFsLocalFiles.unlink(path)),
       createWriteStream: (path: string) =>
         isHung
-          ? new Writable({ construct: () => undefined })
+          ? new Writable({ construct: (done) => releases.push(done) })
           : bucketFsLocalFiles.createWriteStream(path),
     });
     const bucket = FilesFs.over('hung-requests', hanging)
@@ -425,6 +443,11 @@ describe('request time', () => {
       () => bucket.delete('a.txt'),
     ]) {
       assert.ok((await testTool.rejectionOf(call())) instanceof BucketTimeoutError);
+      for (const release of releases) {
+        release();
+      }
+      releases = [];
+      await testTool.settle(5);
     }
     isHung = false;
     await bucket.delete('a.txt');
@@ -901,6 +924,67 @@ describe('metadata and data', () => {
     await age(join(root, '.leyyo-intents', 'data-fail', intents[0] ?? ''));
     testMatch.like(await bucket.sweep(), { intents: 1, dataFiles: 1 });
     testMatch.same(await dataFilesOf('data-fail', 'a.txt'), []);
+    await bucket.close();
+  });
+
+  /** The local file operations on a disk that takes no new bytes while `state.isFull`. */
+  function filling(state: { isFull: boolean; canUnlinkData?: boolean }): BucketFsFiles {
+    return Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      writeFile: async (path: string, text: string) => {
+        if (state.isFull) {
+          // As node does: the file is made, its bytes are not taken.
+          await bucketFsLocalFiles.writeFile(path, '');
+          throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+        }
+        await bucketFsLocalFiles.writeFile(path, text);
+      },
+      unlink: (path: string) =>
+        state.canUnlinkData === false && /[0-9a-f]{40}-[0-9a-f-]{36}$/.test(path)
+          ? Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }))
+          : bucketFsLocalFiles.unlink(path),
+    });
+  }
+
+  test('[bucket-t355] an object is deleted on a full disk, its data too', async () => {
+    const state = { isFull: false };
+    const bucket = FilesFs.over('full', filling(state))
+      .configure({ name: 'full', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a/b.txt', 'old');
+    await bucket.put('c.txt', 'kept');
+    state.isFull = true;
+    await assert.rejects(bucket.put('d.txt', 'new'), BucketFullError);
+    await bucket.delete('a/b.txt');
+    assert.equal(await bucket.exists('a/b.txt'), false);
+    testMatch.same(await dataFilesOf('full', 'a/b.txt'), []);
+    testMatch.same(await intentsOf('full'), []);
+    assert.equal(new TextDecoder().decode(await bucket.read('c.txt')), 'kept');
+    // A key that is not there stops nothing, as on a disk with room.
+    await bucket.deleteMany(['missing.txt', 'c.txt']);
+    assert.equal(await bucket.exists('c.txt'), false);
+    await bucket.close();
+  });
+
+  test('[bucket-t356] a delete on a full disk that stops halfway is finished by the sweep', async () => {
+    const state = { isFull: false, canUnlinkData: true };
+    const bucket = FilesFs.over('full-cut', filling(state))
+      .configure({ name: 'full-cut', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'old');
+    state.isFull = true;
+    state.canUnlinkData = false;
+    await bucket.delete('a.txt');
+    assert.equal(await bucket.exists('a.txt'), false);
+    assert.equal((await dataFilesOf('full-cut', 'a.txt')).length, 1);
+    const intents = await intentsOf('full-cut');
+    assert.equal(intents.length, 1);
+    await age(join(root, '.leyyo-intents', 'full-cut', intents[0] ?? ''));
+    state.canUnlinkData = true;
+    testMatch.like(await bucket.sweep(), { intents: 1, dataFiles: 1 });
+    testMatch.same(await dataFilesOf('full-cut', 'a.txt'), []);
+    testMatch.same(await intentsOf('full-cut'), []);
     await bucket.close();
   });
 
@@ -1441,6 +1525,190 @@ describe('a write in flight', () => {
     isHung = false;
     await bucket.completeMultipart(upload, [part]);
     assert.equal(Buffer.from(await bucket.read('parts/stalled.txt')).toString(), 'whole');
+    await bucket.close();
+  });
+
+  test('[bucket-t367] a full disk and too many open files never take the connection down', async () => {
+    config.load({ sources: [testTool.source()] });
+    onTestFinished(async () => {
+      connections.$testReset();
+      config.$testReset();
+      await testResets.$testRun();
+    });
+    let code: string | undefined;
+    const files = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      writeFile: (path: string, text: string) =>
+        code === undefined
+          ? bucketFsLocalFiles.writeFile(path, text)
+          : Promise.reject(Object.assign(new Error(code), { code })),
+    });
+    const bucket = FilesFs.over('limits', files)
+      .configure({ name: 'limits', root, shouldCreate: true })
+      .optional()
+      .attach();
+    const host = new BucketHost();
+    await host.connect();
+    onTestFinished(() => host.close());
+    await bucket.put('a.txt', 'kept');
+    for (const [given, cls] of [
+      ['ENOSPC', BucketFullError],
+      ['EDQUOT', BucketFullError],
+      ['EMFILE', BucketStorageError],
+      ['ENFILE', BucketStorageError],
+    ] as const) {
+      code = given;
+      const failure = await testTool.rejectionOf(bucket.put('b.txt', 'x'));
+      assert.ok(failure instanceof cls, given);
+      assert.equal(connections.find('bucket', 'limits')?.isUp, true, given);
+      // Reads go on.
+      assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'kept');
+    }
+  });
+
+  test('[bucket-t368] an object overwritten between its metadata and its data is read and copied as the new one', async () => {
+    // Two processes on one root: the other one replaces the object once the metadata is read.
+    const other = BucketFs.create('overwriter')
+      .configure({ name: 'overwrite', root, shouldCreate: true })
+      .attach();
+    await other.connect();
+    let overwrites = 0;
+    const replaced = async (): Promise<void> => {
+      if (overwrites > 0) {
+        overwrites -= 1;
+        await other.put('a.txt', `new ${String(overwrites)}`, { contentType: 'text/new' });
+      }
+    };
+    const files = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      readFile: async (path: string) => {
+        const text = await bucketFsLocalFiles.readFile(path);
+        await replaced();
+        return text;
+      },
+    });
+    const bucket = FilesFs.over('reader', files)
+      .configure({ name: 'overwrite', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await other.put('a.txt', 'old', { contentType: 'text/old' });
+    overwrites = 2;
+    const object = await bucket.get('a.txt');
+    assert.equal(await new Response(object.body).text(), 'new 0');
+    assert.equal(object.info.contentType, 'text/new');
+    overwrites = 1;
+    await other.put('a.txt', 'old', { contentType: 'text/old' });
+    await bucket.copy('a.txt', 'b.txt');
+    assert.equal(new TextDecoder().decode(await other.read('b.txt')), 'new 0');
+    testMatch.like(await other.stat('b.txt'), { contentType: 'text/new', size: 5 });
+    await bucket.close();
+    await other.close();
+  });
+
+  test('[bucket-t374] on a file system that ignores case a key that is another one but for its case is refused', async () => {
+    const probe = join(root, 'Case-Probe');
+    await writeFile(probe, '');
+    const isCaseBlind = await stat(join(root, 'case-probe')).then(
+      () => true,
+      () => false,
+    );
+    const bucket = BucketFs.create('twins')
+      .configure({ name: 'twins', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    await bucket.put('Docs/Report.pdf', 'A');
+    const twins = ['Docs/report.pdf', 'docs/Report.pdf', 'docs/other.pdf'];
+    if (isCaseBlind) {
+      for (const twin of twins) {
+        const failure = await testTool.rejectionOf(bucket.put(twin, 'B'));
+        assert.ok(failure instanceof BucketInputError, twin);
+        testMatch.like(failure.params, { field: 'key', reason: 'case-twin', key: twin });
+      }
+      await assert.rejects(bucket.copy('Docs/Report.pdf', 'Docs/REPORT.pdf'), BucketInputError);
+    } else {
+      for (const twin of twins) {
+        await bucket.put(twin, 'B');
+      }
+    }
+    assert.equal(new TextDecoder().decode(await bucket.read('Docs/Report.pdf')), 'A');
+    // The same key again, and a new one beside it, are written.
+    await bucket.put('Docs/Report.pdf', 'C');
+    await bucket.put('Docs/Other.txt', 'D');
+    assert.equal(new TextDecoder().decode(await bucket.read('Docs/Report.pdf')), 'C');
+    await bucket.close();
+  });
+
+  test('[bucket-t375] parts written side by side never meet half a record, and a part of an upload that is gone brings nothing back', async () => {
+    const bucket = BucketFs.create('parts')
+      .configure({ name: 'parts', root, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    const upload = await bucket.startMultipart('a.bin');
+    const bytes = new Uint8Array(1024);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < 800) {
+        next += 1;
+        await bucket.putPart(upload, next, bytes);
+      }
+    };
+    await Promise.all(Array.from({ length: 16 }, worker));
+    await bucket.abortMultipart(upload);
+
+    // The upload is aborted while a part is being written.
+    const stop: { run?: () => Promise<void> } = {};
+    const files = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      rename: async (from: string, to: string, canOverwrite: boolean) => {
+        await stop.run?.();
+        await bucketFsLocalFiles.rename(from, to, canOverwrite);
+      },
+    });
+    const slow = FilesFs.over('parts-slow', files)
+      .configure({ name: 'parts', root, shouldCreate: true })
+      .attach();
+    await slow.connect();
+    const gone = await slow.startMultipart('b.bin');
+    stop.run = () => bucket.abortMultipart(gone);
+    await assert.rejects(slow.putPart(gone, 1, bytes), BucketObjectNotFoundError);
+    const left = await readdir(join(root, '.leyyo-tmp'));
+    testMatch.same(
+      left.filter((f) => f.includes(gone.uploadId)),
+      [],
+    );
+    await slow.close();
+    await bucket.close();
+  });
+
+  test('[bucket-t376] a file system that hangs gets no more requests after two, and is used again once it answers', async () => {
+    let isHung = false;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let requests = 0;
+    const files = Object.assign(Object.create(bucketFsLocalFiles) as BucketFsFiles, {
+      readFile: async (path: string) => {
+        if (isHung) {
+          requests += 1;
+          await gate;
+        }
+        return bucketFsLocalFiles.readFile(path);
+      },
+    });
+    const bucket = FilesFs.over('hanging', files)
+      .configure({ name: 'hanging', root, shouldCreate: true, requestTimeoutMs: 30 })
+      .attach();
+    await bucket.connect();
+    await bucket.put('a.txt', 'kept');
+    isHung = true;
+    // Each request that hangs holds one of the few threads of Node's file and DNS work.
+    await assert.rejects(bucket.stat('a.txt'), BucketTimeoutError);
+    await assert.rejects(bucket.stat('a.txt'), BucketTimeoutError);
+    await assert.rejects(bucket.stat('a.txt'), BucketUnavailableError);
+    await assert.rejects(bucket.ping(), BucketUnavailableError);
+    assert.equal(requests, 2);
+    isHung = false;
+    release();
+    await testTool.settle(10);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'kept');
     await bucket.close();
   });
 

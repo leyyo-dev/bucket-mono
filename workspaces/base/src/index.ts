@@ -38,6 +38,7 @@ export {
 export { BucketAuthenticationError } from './bucket-authentication.error.ts';
 export { BucketConflictError } from './bucket-conflict.error.ts';
 export { BucketInputError } from './bucket-input.error.ts';
+export { BucketFullError } from './bucket-full.error.ts';
 export { BucketNotFoundError } from './bucket-not-found.error.ts';
 export { BucketObjectNotFoundError } from './bucket-object-not-found.error.ts';
 export { BucketObjectTooLargeError } from './bucket-object-too-large.error.ts';

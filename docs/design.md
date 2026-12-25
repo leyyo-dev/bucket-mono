@@ -145,19 +145,22 @@ only when the parts are put together.
   `reason: 'unknown-part'`; an upload that is gone (completed, aborted) is
   `BucketObjectNotFoundError`. Every call is measured as the `multipart` operation.
 - By driver:
-  | Driver             | How                                                                                                       |
-  | ------------------ | --------------------------------------------------------------------------------------------------------- |
-  | S3 and its vendors | `CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`, `AbortMultipartUpload`; S3's limits     |
-  | Azure              | blocks of the blob (`Put Block`, `Put Block List`), 1 byte to 4000 MiB, 50000; the id carries the headers |
-  | File system, SFTP  | emulated: parts in `.leyyo-tmp`, written as one object at the completion; S3's limits                     |
-  | Memory             | parts in memory; S3's limits                                                                              |
-  | GCS                | part objects composed at the completion (`compose`, 32 at a time, chained); 1 byte to 5 TiB, 10000        |
-  | GridFS             | none yet (`hasMultipart` is `false`)                                                                      |
-- Azure has no upload of its own: the upload id is a random nonce with the media type, headers and
-  metadata the block list is committed with (a few KB at most), and a block id is the nonce, the
-  part number and the part's MD5 (all block ids of a blob have one length). Uncommitted blocks
-  cannot be removed alone: `abortMultipart` does nothing and Azure drops them after 7 days, so a
-  part after an abort or a completion is not refused there (bucket-t300 is a gap of its suite).
+  | Driver             | How                                                                                                          |
+  | ------------------ | ------------------------------------------------------------------------------------------------------------ |
+  | S3 and its vendors | `CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`, `AbortMultipartUpload`; S3's limits        |
+  | Azure              | blocks (`Put Block`, `Put Block List`) on a blob of the upload, copied to the key; 1 byte to 4000 MiB, 50000 |
+  | File system, SFTP  | emulated: parts in `.leyyo-tmp`, written as one object at the completion; S3's limits                        |
+  | Memory             | parts in memory; S3's limits                                                                                 |
+  | GCS                | part objects composed at the completion (`compose`, 32 at a time, chained); 1 byte to 5 TiB, 10000           |
+  | GridFS             | none yet (`hasMultipart` is `false`)                                                                         |
+- Azure has no upload of its own, and the uncommitted blocks of a blob belong to every writer of it
+  (a commit or a `put` drops the blocks of the others, and block ids of two lengths are refused), so
+  since 2026-12-25 an upload is the folder `.leyyo-parts/<uuid>/` under the prefix, as on GCS:
+  `upload.json` (the key and the headers) and `data`, which takes the blocks. The completion commits
+  `data`, copies it to the key on the storage and deletes the folder; an abort deletes it (an empty
+  blob written over `data` drops its uncommitted blocks). Before, the blocks went to the target blob
+  and the upload id carried the headers, which a client holding the id could change (bucket-t377,
+  bucket-t378).
 - Ceph (todo bucket-330, 2026-12-23): the Ceph Object Gateway answers `NoSuchUpload` (404) for
   a part or an abort of an upload that is gone, but the completion of an aborted upload with a 500
   `InternalError`, "This multipart completion is already in progress": the answer it also gives
@@ -202,6 +205,7 @@ one) `key` in the params and the original as the cause:
 | `BucketRangeError`          | 416    | the range starts after the end                                                        |
 | `BucketInputError`          | 400    | a key, metadata or another value is wrong; `field` names it                           |
 | `BucketObjectTooLargeError` | 413    | `read` met an object larger than its `maxBytes`                                       |
+| `BucketFullError`           | 507    | the storage has no room left (`ENOSPC`, `EDQUOT`); the connection stays up            |
 | `BucketStorageError`        | 500    | anything else                                                                         |
 
 A missing bucket is the setup's fault, not the caller's, so it is 500 and not 404; like refused
@@ -271,7 +275,8 @@ the open (the start, for an eager bucket) and the health check instead of fillin
 Bounded leftovers (2026-11-15): every write puts its data under a name of its own and the rename
 of the metadata commits it, so a failed or timed-out metadata write never pairs new bytes with an
 old size or etag; a delete removes the metadata first. Each write, copy and delete records an
-intent naming the data files it may leave behind and settles it at its end; the sweep (at connect,
+intent naming the data files it may leave behind and settles it at its end (a delete whose intent
+cannot be written, on a full disk, moves the metadata itself to the intents, 2026-12-24); the sweep (at connect,
 then hourly, 1000 entries a run) settles intents and deletes `.leyyo-tmp` files older than 24 hours
 (`sweep.maxAgeMs`, `.intervalMs`, `.limit`; `BUCKET_FS_SWEEP_*`), logging the counts. Objects of
 the old layout (`<h>`) are read and replaced as they are. The old layout leaves (2026-11-16): the
@@ -287,6 +292,13 @@ as `<h>.old` (one atomic rename) and compared, then the new one goes into place,
 back when it changed, with a rename that never replaces; a write in the meantime stays, and a
 delete removes `<h>.new` and `<h>.old` first. Until the marker is there, reads and deletes look at
 `<h>.old` while the metadata is away, and the pass puts back what a crashed move left out.
+
+Without an atomic replace (an SFTP server without `posix-rename`) an overwrite is two renames
+(2026-12-25): the intent names the metadata file put aside (`.leyyo-tmp/<uuid>.json-old`) before the
+first one. Reads look there when the key has no metadata, and settling the intent moves it back
+before any data is deleted; the sweep never deletes such a file by its age. The own write whose
+answer was lost is known by a random token of the call (`leyyo-write`, S3 and GCS), never by its
+content: two writers may store the same bytes.
 
 Objects spread over at most 4096 × 4096 folders whatever the keys look like; the metadata keeps
 the key's own path, so `list` walks it in key order by prefix, one folder at a time, and stops

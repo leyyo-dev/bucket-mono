@@ -1,10 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type {
   BlobClient,
   BlobGenerateSasUrlOptions,
   BlobItem,
   BlobServiceClient,
+  BlockBlobClient,
   BlockBlobUploadOptions,
   ListBlobsFlatSegmentResponse,
   ListBlobsHierarchySegmentResponse,
@@ -70,6 +71,12 @@ export class BucketAzureSetup extends BucketSetup<
   BucketAzureNative
 > {}
 
+/** What `upload.json` of a multipart upload holds: the full key it writes and its headers. */
+interface AzureUpload {
+  readonly key: string;
+  readonly start: BucketMultipartStart;
+}
+
 /** The poller of a copy, and what it gives once the copy is done. */
 type CopyPoller = Awaited<ReturnType<BlobClient['beginCopyFromURL']>>;
 type CopyResult = Awaited<ReturnType<CopyPoller['pollUntilDone']>>;
@@ -125,8 +132,13 @@ const PART_LIMITS: BucketPartLimits = Object.freeze({
   maxPartBytes: 4000 * 1024 * 1024,
   maxParts: 50_000,
 });
-/** The random part of an upload id: 12 bytes, 16 characters of base64url. */
-const NONCE = /^[A-Za-z0-9_-]{16}$/;
+/** The folder of the blobs of the multipart uploads, never listed. */
+const PARTS = '.leyyo-parts';
+/** The blob of an upload with its key and headers, and the one that takes its blocks. */
+const UPLOAD_FILE = 'upload.json';
+const DATA_FILE = 'data';
+/** An upload id: a UUID. */
+const UPLOAD_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** The entity tag of a part: its MD5 in hex. */
 const MD5_HEX = /^[0-9a-f]{32}$/;
 /** How far back a user delegation link starts, for clocks that differ. */
@@ -144,12 +156,12 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
  * upload, and Azure does not hold it to the given media type nor to a size: a SAS signs no
  * request header, so `canBindSize` is `false` and `signUrl` refuses `contentLengthBytes`.
  *
- * Multipart uploads are blocks of the blob (`Put Block`, then `Put Block List`), 1 byte to
- * 4000 MiB, at most 50000. Azure has no upload of its own: the upload id carries a random nonce
- * and the media type, headers and metadata the list is committed with (so it may be a few KB
- * long), and a block id is the nonce, the part number and the MD5 of the part. Uncommitted
- * blocks cannot be removed on their own: `abortMultipart` does nothing, and Azure drops them
- * after 7 days; a part written after it, or after the completion, is not refused.
+ * Multipart uploads are blocks (`Put Block`, then `Put Block List`), 1 byte to 4000 MiB, at most
+ * 50000. Azure has no upload of its own, and the blocks of a blob belong to every writer of it, so
+ * an upload has two blobs under `.leyyo-parts/<id>/` (below the prefix of the connection, hidden
+ * from `list`): `upload.json` with the key and the headers, and `data` that takes the blocks. The
+ * completion commits `data`, copies it to the key on the storage and deletes both; `abortMultipart`
+ * deletes them. An upload left open keeps its blobs: a lifecycle rule of the account removes them.
  */
 export class BucketAzure extends BucketBase<
   BlobServiceClient,
@@ -303,6 +315,7 @@ export class BucketAzure extends BucketBase<
         ...answer,
         contentLength: total === undefined ? answer.contentLength : Number(total),
       }),
+      isDecoded: (answer.contentEncoding ?? '') !== '',
       body,
     };
   }
@@ -349,14 +362,18 @@ export class BucketAzure extends BucketBase<
         token: tree?.continuationToken,
       };
     }
+    const parts = `${this._partsRoot()}/`;
     return {
-      items: page.blobs.map((i) => ({
-        key: i.name,
-        size: i.properties.contentLength ?? 0,
-        etag: this.etagOf(i.properties.etag),
-        lastModified: i.properties.lastModified,
-      })),
-      prefixes: page.prefixes,
+      // The blobs of multipart uploads are never listed.
+      items: page.blobs
+        .filter((i) => !i.name.startsWith(parts))
+        .map((i) => ({
+          key: i.name,
+          size: i.properties.contentLength ?? 0,
+          etag: this.etagOf(i.properties.etag),
+          lastModified: i.properties.lastModified,
+        })),
+      prefixes: page.prefixes.filter((p) => p !== parts),
       ...(page.token === undefined || page.token === '' ? {} : { cursor: page.token }),
     };
   }
@@ -469,14 +486,18 @@ export class BucketAzure extends BucketBase<
     return PART_LIMITS;
   }
 
-  protected override startParts(
-    _native: BlobServiceClient,
-    _key: string,
+  protected override async startParts(
+    native: BlobServiceClient,
+    key: string,
     start: BucketMultipartStart,
   ): Promise<string> {
-    const nonce = randomBytes(12).toString('base64url');
-    const headers = Buffer.from(JSON.stringify(start)).toString('base64url');
-    return Promise.resolve(`${nonce}.${headers}`);
+    const uploadId = randomUUID();
+    const upload: AzureUpload = { key, start };
+    const text = JSON.stringify(upload);
+    await this._partBlobOf(native, uploadId, UPLOAD_FILE).upload(text, Buffer.byteLength(text), {
+      blobHTTPHeaders: { blobContentType: 'application/json' },
+    });
+    return uploadId;
   }
 
   protected override async writePart(
@@ -487,17 +508,20 @@ export class BucketAzure extends BucketBase<
     bytes: Uint8Array,
     signal?: AbortSignal,
   ): Promise<string> {
-    const { nonce } = this._uploadOf(uploadId);
+    await this._uploadOf(native, key, uploadId);
     // Azure checks the block against its MD5 (`Content-MD5`), so the hash stays MD5: in slices,
     // with a turn of the event loop between them.
     const md5 = await bucketDigest.md5Of(bytes);
     const etag = md5.toString('hex');
-    await this._blobOf(native, key)
-      .getBlockBlobClient()
-      .stageBlock(this._blockIdOf(nonce, partNumber, etag), bytes, bytes.byteLength, {
+    await this._partBlobOf(native, uploadId, DATA_FILE).stageBlock(
+      this._blockIdOf(partNumber, etag),
+      bytes,
+      bytes.byteLength,
+      {
         transactionalContentMD5: md5,
         ...(signal === undefined ? {} : { abortSignal: signal }),
-      });
+      },
+    );
     return etag;
   }
 
@@ -508,37 +532,59 @@ export class BucketAzure extends BucketBase<
     parts: readonly BucketPart[],
     signal?: AbortSignal,
   ): Promise<string> {
-    const { nonce, start } = this._uploadOf(uploadId);
+    const { start } = await this._uploadOf(native, key, uploadId);
     if (parts.some((p) => !MD5_HEX.test(p.etag))) {
       throw this.partFailure(key);
     }
+    const data = this._partBlobOf(native, uploadId, DATA_FILE);
     try {
-      const answer = await this._blobOf(native, key)
-        .getBlockBlobClient()
-        .commitBlockList(
-          parts.map((p) => this._blockIdOf(nonce, p.partNumber, p.etag)),
-          {
-            blobHTTPHeaders: {
-              blobContentType: start.contentType,
-              ...(start.contentDisposition === undefined
-                ? {}
-                : { blobContentDisposition: start.contentDisposition }),
-              ...(start.cacheControl === undefined ? {} : { blobCacheControl: start.cacheControl }),
-            },
-            metadata: { ...start.metadata },
-            ...(signal === undefined ? {} : { abortSignal: signal }),
+      await data.commitBlockList(
+        parts.map((p) => this._blockIdOf(p.partNumber, p.etag)),
+        {
+          blobHTTPHeaders: {
+            blobContentType: start.contentType,
+            ...(start.contentDisposition === undefined
+              ? {}
+              : { blobContentDisposition: start.contentDisposition }),
+            ...(start.cacheControl === undefined ? {} : { blobCacheControl: start.cacheControl }),
           },
-        );
-      return this.etagOf(answer.etag);
+          metadata: { ...start.metadata },
+          ...(signal === undefined ? {} : { abortSignal: signal }),
+        },
+      );
     } catch (e) {
       // A block id that was never staged: a part not written, or an entity tag of another write.
       throw this.fieldOf(e, 'code') === 'InvalidBlockList' ? this.partFailure(key) : e;
     }
+    // The headers and the metadata go with the copy. The upload stays until it is done, so a
+    // completion that failed here can be called again.
+    const etag = await this.copyObject(native, data.name, key, true, signal);
+    try {
+      await this._dropParts(native, uploadId);
+    } catch (e) {
+      // The object is written; the blobs left behind go with the lifecycle rule of the account.
+      log.warn('The parts of a completed upload were not deleted', {
+        bucket: this.name,
+        uploadId,
+        error: e,
+      });
+    }
+    return etag;
   }
 
-  protected override abortParts(): Promise<void> {
-    // Uncommitted blocks cannot be removed on their own; Azure drops them after 7 days.
-    return Promise.resolve();
+  protected override async abortParts(
+    native: BlobServiceClient,
+    key: string,
+    uploadId: string,
+  ): Promise<void> {
+    if (!UPLOAD_ID.test(uploadId)) {
+      return;
+    }
+    const upload = await this._findUploadOf(native, uploadId);
+    // Blobs left by a completion whose clean-up failed have no upload blob; they go too.
+    if (upload === undefined || upload.key === key) {
+      await this._dropParts(native, uploadId);
+    }
   }
 
   protected errorClassOf(e: unknown): BucketErrorClass | undefined {
@@ -655,39 +701,67 @@ export class BucketAzure extends BucketBase<
   }
 
   /**
-   * The nonce and the start of an upload id made by `startParts`.
-   * @throws {BucketReportedError} of `BucketInputError` for an id of something else.
+   * The upload of an id, for the full key it writes.
+   * @throws {BucketReportedError} of `BucketInputError` for an id of something else, of
+   * `BucketObjectNotFoundError` when the upload is gone (completed or aborted) or writes another key.
    */
-  private _uploadOf(uploadId: string): { nonce: string; start: BucketMultipartStart } {
-    const dot = uploadId.indexOf('.');
-    const nonce = uploadId.slice(0, dot);
-    if (dot < 0 || !NONCE.test(nonce)) {
+  private async _uploadOf(
+    native: BlobServiceClient,
+    key: string,
+    uploadId: string,
+  ): Promise<AzureUpload> {
+    if (!UPLOAD_ID.test(uploadId)) {
       throw new BucketReportedError(BucketInputError, 'The upload id is not one of this driver');
     }
-    let start: unknown;
+    const upload = await this._findUploadOf(native, uploadId);
+    if (upload?.key !== key) {
+      throw new BucketReportedError(BucketObjectNotFoundError, 'The upload is gone');
+    }
+    return upload;
+  }
+
+  /** The upload of an id; `undefined` when its blob is gone. */
+  private async _findUploadOf(
+    native: BlobServiceClient,
+    uploadId: string,
+  ): Promise<AzureUpload | undefined> {
     try {
-      start = JSON.parse(Buffer.from(uploadId.slice(dot + 1), 'base64url').toString('utf8'));
+      const raw = await this._partBlobOf(native, uploadId, UPLOAD_FILE).downloadToBuffer();
+      return JSON.parse(raw.toString('utf8')) as AzureUpload;
     } catch (e) {
-      throw BucketReportedError.of(BucketInputError, 'The upload id is not one of this driver', e);
+      if (this.fieldOf(e, 'statusCode') === 404) {
+        return undefined;
+      }
+      throw e;
     }
-    if (
-      typeof start !== 'object' ||
-      start === null ||
-      typeof (start as { contentType?: unknown }).contentType !== 'string'
-    ) {
-      throw new BucketReportedError(BucketInputError, 'The upload id is not one of this driver');
-    }
-    return { nonce, start: start as BucketMultipartStart };
+  }
+
+  /** Deletes the blobs of an upload, the upload blob first: a part written meanwhile finds it gone. */
+  private async _dropParts(native: BlobServiceClient, uploadId: string): Promise<void> {
+    await this._partBlobOf(native, uploadId, UPLOAD_FILE).deleteIfExists();
+    const data = this._partBlobOf(native, uploadId, DATA_FILE);
+    // Blocks that were never committed are no blob yet and cannot be deleted; an empty blob
+    // written over them drops them.
+    await data.upload('', 0);
+    await data.deleteIfExists();
+  }
+
+  /** The folder of the blobs of every upload: under the prefix of the connection. */
+  private _partsRoot(): string {
+    return this.prefix === undefined ? PARTS : `${this.prefix}/${PARTS}`;
+  }
+
+  /** A blob of an upload. */
+  private _partBlobOf(native: BlobServiceClient, uploadId: string, name: string): BlockBlobClient {
+    return this._blobOf(native, `${this._partsRoot()}/${uploadId}/${name}`).getBlockBlobClient();
   }
 
   /**
-   * The block id of a part: the nonce, the part number and its MD5, all of one length (a blob
-   * takes block ids of one length only), base64 as Azure wants it.
+   * The block id of a part: the part number and its MD5, all of one length (a blob takes block
+   * ids of one length only), base64 as Azure wants it.
    */
-  private _blockIdOf(nonce: string, partNumber: number, etag: string): string {
-    return Buffer.from(`${nonce}-${String(partNumber).padStart(5, '0')}-${etag}`).toString(
-      'base64',
-    );
+  private _blockIdOf(partNumber: number, etag: string): string {
+    return Buffer.from(`${String(partNumber).padStart(5, '0')}-${etag}`).toString('base64');
   }
 
   /** The blob of a full key. */

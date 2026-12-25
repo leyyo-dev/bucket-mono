@@ -7,6 +7,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
   BucketConflictError,
+  BucketInputError,
   BucketNotFoundError,
   BucketObjectNotFoundError,
   BucketQuotaError,
@@ -218,10 +219,6 @@ describe.skipIf(connectionString === undefined)('suite', () => {
           connectionString,
         })
         .attach(),
-    gaps: {
-      'bucket-t300':
-        'Azure has no multipart upload of its own: uncommitted blocks stay until it drops them (7 days)',
-    },
     // An upload through a SAS link names the blob type.
     fetchLink: (url, init) =>
       fetch(url, {
@@ -231,6 +228,53 @@ describe.skipIf(connectionString === undefined)('suite', () => {
           ...(init.method === 'PUT' ? { 'x-ms-blob-type': 'BlockBlob' } : {}),
         },
       }),
+  });
+});
+
+describe.skipIf(connectionString === undefined)('multipart uploads', () => {
+  test('[bucket-t378] an upload id carries nothing a client could change, and its blobs are never listed and go with an abort', async () => {
+    const bucket = BucketAzure.create('parts')
+      .configure({
+        name: env['name'] ?? 'leyyo-test',
+        prefix: `parts-${String(process.pid)}`,
+        shouldCreate: true,
+        connectionString,
+      })
+      .attach();
+    await bucket.connect();
+    const bytes = new TextEncoder().encode('x');
+    const upload = await bucket.startMultipart('a.png', {
+      contentType: 'image/png',
+      metadata: { scan: 'pending' },
+    });
+    const part = await bucket.putPart(upload, 1, bytes);
+    assert.match(upload.uploadId, /^[0-9a-f-]{36}$/);
+    // The form of the ids until 2026-12-25: a nonce and the headers, which the client could write.
+    const forged = `${'a'.repeat(16)}.${Buffer.from('{"contentType":"text/html"}').toString('base64url')}`;
+    for (const uploadId of [forged, '../other']) {
+      await assert.rejects(
+        bucket.completeMultipart({ ...upload, uploadId }, [part]),
+        BucketInputError,
+      );
+    }
+    // An upload writes its own key only.
+    await assert.rejects(
+      bucket.completeMultipart({ ...upload, key: 'b.png' }, [part]),
+      BucketObjectNotFoundError,
+    );
+    const listed = await bucket.list({ limit: 100, delimiter: '/' });
+    testMatch.same([listed.items, listed.prefixes], [[], []]);
+    await bucket.abortMultipart(upload);
+    const container = (await clientOf(bucket)).getContainerClient(env['name'] ?? 'leyyo-test');
+    const left: string[] = [];
+    for await (const blob of container.listBlobsFlat({
+      prefix: `parts-${String(process.pid)}/`,
+      includeUncommitedBlobs: true,
+    })) {
+      left.push(blob.name);
+    }
+    testMatch.same(left, []);
+    await bucket.close();
   });
 });
 

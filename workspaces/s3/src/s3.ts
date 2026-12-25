@@ -1,4 +1,5 @@
 import type { S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
@@ -117,6 +118,13 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
 };
 
 const DELETE_BATCH = 1000;
+/**
+ * The metadata of a create-only put that tells the write from another one: a random text per call,
+ * never given to callers, whose names have no `-`.
+ */
+const WRITE_TOKEN = 'leyyo-write';
+/** The most bytes of metadata S3 takes, its names included. */
+const MAX_METADATA_BYTES = 2048;
 
 /**
  * A bucket on an S3 API, through the AWS SDK: the generic driver for an S3-compatible storage
@@ -130,9 +138,10 @@ const DELETE_BATCH = 1000;
  * `CompleteMultipartUpload`, `AbortMultipartUpload`) with S3's limits (`partLimits`). The
  * SDK is loaded when the bucket opens (`await import(...)`), so importing the driver loads none;
  * applications take it from `@leyyo/bucket-s3/sdk`.
- * `copy` with `canOverwrite: false` checks the target first, so two copies at the same moment may
- * both win; `put` with it is atomic (`If-None-Match: *`) where `hasConditionalPut` is true, and
- * checks the target first elsewhere.
+ * `canOverwrite: false` is atomic (`If-None-Match: *`) for `put` where `hasConditionalPut` is true
+ * and for `copy` where `hasConditionalCopy` is. Elsewhere the target is checked first, so two
+ * writers at the same moment may both win; `isPutCreateAtomic` and `isCopyCreateAtomic` tell it and
+ * the first such call warns.
  */
 export class BucketS3<O extends BucketS3Options = BucketS3Options> extends BucketBase<S3Client, O> {
   private readonly _library: BucketS3Native;
@@ -175,6 +184,29 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
   // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- the vendor drivers override it with a getter
   protected get hasConditionalPut(): boolean {
     return false;
+  }
+
+  /**
+   * Whether the storage keeps `If-None-Match: *` on a copy (tested, or documented by the vendor);
+   * without it `copy` with `canOverwrite: false` checks the target first.
+   */
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- the vendor drivers override it with a getter
+  protected get hasConditionalCopy(): boolean {
+    return false;
+  }
+
+  /**
+   *
+   */
+  override get isPutCreateAtomic(): boolean {
+    return this.hasConditionalPut;
+  }
+
+  /**
+   *
+   */
+  override get isCopyCreateAtomic(): boolean {
+    return this.hasConditionalCopy;
   }
 
   /** Whether the options need `endpoint`; only AWS has a default one. */
@@ -270,6 +302,8 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       const onAbort = (): void => {
         void upload.abort().catch(() => undefined);
       };
+      // Aborted while the target was checked or the SDK loaded: the listener would never hear it.
+      signal?.throwIfAborted();
       signal?.addEventListener('abort', onAbort, { once: true });
       try {
         const done = await upload.done();
@@ -279,20 +313,65 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
       }
     }
     const body = write.body;
+    const token = write.canOverwrite ? undefined : this._tokenOf(write.metadata);
     const { PutObjectCommand } = await s3Sdk.client();
-    const answer = await this._bounded(
-      (o) =>
-        native.send(
-          new PutObjectCommand({
-            ...params,
-            Body: body,
-            ...(write.canOverwrite ? {} : { IfNoneMatch: '*' }),
-          }),
-          o,
-        ),
-      write.signal,
+    try {
+      const answer = await this._bounded(
+        (o) =>
+          native.send(
+            new PutObjectCommand({
+              ...params,
+              Body: body,
+              ...(write.canOverwrite ? {} : { IfNoneMatch: '*' }),
+              ...(token === undefined
+                ? {}
+                : { Metadata: { ...params.Metadata, [WRITE_TOKEN]: token } }),
+            }),
+            o,
+          ),
+        write.signal,
+      );
+      return this.etagOf(answer.ETag);
+    } catch (e) {
+      const etag = token === undefined ? undefined : await this._ownEtag(native, key, e, token);
+      if (etag === undefined) {
+        throw e;
+      }
+      return etag;
+    }
+  }
+
+  /** A new token of a put; none when the metadata leaves no room for it. */
+  private _tokenOf(metadata: Readonly<Record<string, string>>): string | undefined {
+    const token = randomUUID();
+    const size = Object.entries({ ...metadata, [WRITE_TOKEN]: token }).reduce(
+      (sum, [name, value]) => sum + name.length + value.length,
+      0,
     );
-    return this.etagOf(answer.ETag);
+    return size > MAX_METADATA_BYTES ? undefined : token;
+  }
+
+  /**
+   * The entity tag of a create-only put refused with a 412 after the SDK sent it again, when the
+   * object carries the token of this put: the storage took the first request and only its answer
+   * was lost, so the write is no conflict with itself. The bytes would not tell it: two writers may
+   * store the same ones, and only one of them wins. `undefined` for a first request (`attempts`).
+   */
+  private async _ownEtag(
+    native: S3Client,
+    key: string,
+    e: unknown,
+    token: string,
+  ): Promise<string | undefined> {
+    const attempts = this.fieldOf(this.fieldOf(e, '$metadata'), 'attempts');
+    if (this._statusOf(e) !== 412 || typeof attempts !== 'number' || attempts < 2) {
+      return undefined;
+    }
+    const { HeadObjectCommand } = await s3Sdk.client();
+    const found = await this._bounded((o) =>
+      native.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: key }), o),
+    ).catch(() => undefined);
+    return found?.Metadata?.[WRITE_TOKEN] === token ? this.etagOf(found.ETag) : undefined;
   }
 
   protected async readObject(
@@ -404,10 +483,16 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
     canOverwrite: boolean,
     signal?: AbortSignal,
   ): Promise<string> {
-    if (!canOverwrite && (await this.statObject(native, to)) !== undefined) {
+    if (
+      !canOverwrite &&
+      !this.hasConditionalCopy &&
+      (await this.statObject(native, to)) !== undefined
+    ) {
       throw new BucketReportedError(BucketConflictError);
     }
     const { CopyObjectCommand } = await s3Sdk.client();
+    // A copy takes the metadata of its source, so it has no token of its own: one refused after a
+    // lost answer stays a conflict.
     const answer = await this._bounded(
       (o) =>
         native.send(
@@ -416,6 +501,7 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
             Key: to,
             CopySource: `${this.bucketName}/${from.split('/').map(encodeURIComponent).join('/')}`,
             MetadataDirective: 'COPY',
+            ...(canOverwrite ? {} : { IfNoneMatch: '*' }),
           }),
           o,
         ),
@@ -760,7 +846,9 @@ export class BucketS3<O extends BucketS3Options = BucketS3Options> extends Bucke
         ? {}
         : { contentDisposition: answer.ContentDisposition }),
       ...(answer.CacheControl === undefined ? {} : { cacheControl: answer.CacheControl }),
-      metadata: { ...answer.Metadata },
+      metadata: Object.fromEntries(
+        Object.entries(answer.Metadata ?? {}).filter(([k]) => k !== WRITE_TOKEN),
+      ),
     };
   }
 

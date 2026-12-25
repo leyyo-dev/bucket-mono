@@ -6,7 +6,7 @@ import { buffer } from 'node:stream/consumers';
 import { afterAll, beforeAll, describe, test as vitestTest } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { DeveloperError } from '@leyyo/core';
+import { BaseError, DeveloperError } from '@leyyo/core';
 import {
   BucketConflictError,
   BucketInputError,
@@ -88,6 +88,17 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
         }
       },
   });
+
+  /** Whether create-only writes at the same moment had one winner; at least one without conditions. */
+  const assertRace = (
+    outcomes: readonly PromiseSettledResult<unknown>[],
+    isAtomic: boolean,
+  ): void => {
+    const lost = outcomes.filter((o) => o.status === 'rejected');
+    const won = outcomes.length - lost.length;
+    assert.ok(isAtomic ? won === 1 : won > 0, `${String(won)} of them won`);
+    assert.ok(lost.every((o) => o.reason instanceof BucketConflictError));
+  };
 
   beforeAll(async () => {
     bucket = target.attach(`suite-${suffix}`, `leyyo-suite/${suffix}`);
@@ -345,6 +356,98 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
       await assert.rejects(bucket.put('a//b', refused), BucketInputError);
       assert.equal(refused.destroyed, true);
     });
+
+    test(`[bucket-t362] a source stream that breaks is BucketInputError, never a lost storage, and leaves no object`, async () => {
+      // As the request of a client that aborts its upload.
+      const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+      async function* broken(): AsyncGenerator<Uint8Array> {
+        yield new Uint8Array(70_000);
+        await Promise.reject(reset);
+      }
+      const failure = await testTool.rejectionOf(bucket.put('broken.bin', broken()));
+      assert.ok(failure instanceof BucketInputError);
+      testMatch.like(failure.params, { field: 'body', reason: 'source-failed' });
+      assert.equal(await bucket.exists('broken.bin'), false);
+    });
+
+    test(`[bucket-t371] an upload stopped by its signal leaves the object as it was`, async () => {
+      await bucket.put('stopped.txt', 'old');
+      const controller = new AbortController();
+      const reason = new DeveloperError('leyyo.bucket.suite.stopped', 'The caller stopped');
+      let isReading = false;
+      async function* endless(): AsyncGenerator<Uint8Array> {
+        yield new TextEncoder().encode('new-');
+        isReading = true;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      const running = testTool.rejectionOf(
+        bucket.put('stopped.txt', Readable.toWeb(Readable.from(endless())) as ReadableStream, {
+          signal: controller.signal,
+        }),
+      );
+      await testTool.until(() => isReading, { timeoutMs: 3000, intervalMs: 5 });
+      controller.abort(reason);
+      assert.equal(await running, reason);
+      await testTool.settle(200);
+      assert.equal(new TextDecoder().decode(await bucket.read('stopped.txt')), 'old');
+    });
+
+    test(`[bucket-t372] a download whose object is overwritten meanwhile gives every byte or fails, never a part as the whole`, async () => {
+      const size = 24 * 1024 * 1024;
+      await bucket.put('replaced.bin', new Uint8Array(size));
+      const reader = (await bucket.get('replaced.bin')).body.getReader();
+      let received = (await reader.read()).value?.byteLength ?? 0;
+      // Not waited for: MinIO holds an overwrite back until the reader is done.
+      const overwriting = bucket.put('replaced.bin', 'short');
+      overwriting.catch(() => undefined);
+      await testTool.settle(300);
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) {
+            break;
+          }
+          received += chunk.value.byteLength;
+        }
+      } catch (e) {
+        assert.ok(e instanceof BaseError);
+        received = size;
+      }
+      assert.equal(received, size);
+      await overwriting;
+    }, 30_000);
+
+    test(`[bucket-t363] of several puts at once with canOverwrite: false one wins, only one where the storage writes conditionally`, async () => {
+      for (let round = 0; round < 2; round += 1) {
+        const key = `race/put-${String(round)}.txt`;
+        const outcomes = await Promise.allSettled(
+          Array.from({ length: 8 }, (_, index) =>
+            bucket.put(key, `writer ${String(index)}`, { canOverwrite: false }),
+          ),
+        );
+        const winner = outcomes.findIndex((o) => o.status === 'fulfilled');
+        assertRace(outcomes, bucket.isPutCreateAtomic);
+        if (bucket.isPutCreateAtomic) {
+          assert.equal(
+            new TextDecoder().decode(await bucket.read(key)),
+            `writer ${String(winner)}`,
+          );
+        }
+      }
+    }, 30_000);
+
+    test(`[bucket-t364] of several copies at once with canOverwrite: false one wins, only one where the storage copies conditionally`, async () => {
+      await bucket.put('race/source.txt', 'source');
+      for (let round = 0; round < 2; round += 1) {
+        const key = `race/copy-${String(round)}.txt`;
+        const outcomes = await Promise.allSettled(
+          Array.from({ length: 8 }, () =>
+            bucket.copy('race/source.txt', key, { canOverwrite: false }),
+          ),
+        );
+        assertRace(outcomes, bucket.isCopyCreateAtomic);
+      }
+    }, 30_000);
   });
 
   describe(`links`, () => {
@@ -521,6 +624,31 @@ export function bucketSuite(_file: number, target: BucketSuiteTarget): void {
       );
       assert.equal(text(await bucket.read('parts/completed.txt')), 'y');
     });
+
+    test(`[bucket-t377] uploads of one key never touch each other, nor a stream put meanwhile`, async () => {
+      if (!bucket.hasMultipart) {
+        return;
+      }
+      const size = Math.max(4, bucket.partLimits.minPartBytes);
+      const [one, two] = [
+        await bucket.startMultipart('parts/shared.bin'),
+        await bucket.startMultipart('parts/shared.bin'),
+      ];
+      const ofOne = await bucket.putPart(one, 1, new Uint8Array(size).fill(97));
+      const ofTwo = await bucket.putPart(two, 1, new Uint8Array(size).fill(98));
+      const chunk = new Uint8Array(1024 * 1024).fill(99);
+      const chunks = Array.from({ length: 20 }, () => chunk);
+      await bucket.put('parts/shared.bin', Readable.from(chunks), {
+        contentType: 'application/octet-stream',
+      });
+      assert.equal((await bucket.stat('parts/shared.bin')).size, 20 * chunk.byteLength);
+      const firstOf = async (): Promise<number | undefined> =>
+        (await bucket.read('parts/shared.bin'))[0];
+      await bucket.completeMultipart(one, [ofOne]);
+      assert.equal(await firstOf(), 97);
+      await bucket.completeMultipart(two, [ofTwo]);
+      assert.equal(await firstOf(), 98);
+    }, 60_000);
 
     test(`[bucket-t301] wrong part numbers, bytes and part lists are BucketInputError naming the field`, async () => {
       if (!bucket.hasMultipart) {

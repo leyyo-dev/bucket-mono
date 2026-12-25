@@ -91,6 +91,11 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
 /** Only an object that does not exist yet: generation 0. */
 const CREATE_ONLY = { preconditionOpts: { ifGenerationMatch: 0 } } as const;
 const DELETE_BATCH = 100;
+/**
+ * The metadata of a create-only put that tells the write from another one: a random text per call,
+ * never given to callers, whose names have no `-`.
+ */
+const WRITE_TOKEN = 'leyyo-write';
 /** The most source objects of one compose request. */
 const COMPOSE_SOURCES = 32;
 /**
@@ -206,19 +211,19 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   }
 
   protected async checkBucket(native: Storage): Promise<void> {
-    const [exists] = await native.bucket(this.bucketName).exists();
+    const [exists] = await this._bounded(() => native.bucket(this.bucketName).exists());
     if (!exists) {
       throw new BucketReportedError(BucketNotFoundError);
     }
   }
 
   protected async createBucket(native: Storage): Promise<void> {
-    const [exists] = await native.bucket(this.bucketName).exists();
+    const [exists] = await this._bounded(() => native.bucket(this.bucketName).exists());
     if (exists) {
       return;
     }
     try {
-      await native.createBucket(this.bucketName);
+      await this._bounded(() => native.createBucket(this.bucketName));
     } catch (e) {
       if (this.fieldOf(e, 'code') !== 409) {
         throw e;
@@ -243,17 +248,19 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     if (!(write.body instanceof Uint8Array)) {
       // A resumable upload goes through gaxios, whose timeout would limit the whole upload; the
       // stream is limited where the storage stalls instead.
-      await this.idleWrite(write.body, this.requestTimeoutOf(), (body) =>
+      await this.idleWrite(write.body, this._limitMs(), (body) =>
         pipeline(
           Readable.fromWeb(body),
           file.createWriteStream(options),
           write.signal === undefined ? {} : { signal: write.signal },
         ),
       );
-    } else {
+    } else if (write.canOverwrite || write.signal !== undefined) {
       await this._save(file, write.body, { ...options, resumable: false }, write.signal);
+    } else {
+      await this._saveNew(file, write.body, { ...options, resumable: false });
     }
-    return file.metadata.etag ?? (await file.getMetadata())[0].etag ?? '';
+    return file.metadata.etag ?? (await this._bounded(() => file.getMetadata()))[0].etag ?? '';
   }
 
   protected async readObject(
@@ -261,7 +268,7 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     key: string,
     range?: BucketRange,
   ): Promise<BucketRead> {
-    const [metadata] = await this._fileOf(native, key).getMetadata();
+    const [metadata] = await this._bounded(() => this._fileOf(native, key).getMetadata());
     const info = this._infoOf(key, metadata);
     if (range !== undefined && range.start >= info.size) {
       throw new BucketReportedError(BucketRangeError);
@@ -273,12 +280,16 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       ...(range === undefined ? {} : { start: range.start, validation: false as const }),
       ...(range?.end === undefined ? {} : { end: range.end }),
     });
-    return { info, body: Readable.toWeb(body) as ReadableStream<Uint8Array> };
+    return {
+      info,
+      isDecoded: metadata.contentEncoding === 'gzip',
+      body: this.idleRead(Readable.toWeb(body) as ReadableStream<Uint8Array>, this._limitMs()),
+    };
   }
 
   protected async statObject(native: Storage, key: string): Promise<BucketObjectInfo | undefined> {
     try {
-      const [metadata] = await this._fileOf(native, key).getMetadata();
+      const [metadata] = await this._bounded(() => this._fileOf(native, key).getMetadata());
       return this._infoOf(key, metadata);
     } catch (e) {
       if (this.fieldOf(e, 'code') === 404) {
@@ -292,13 +303,15 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     native: Storage,
     request: BucketListRequest,
   ): Promise<BucketListResult> {
-    const [files, next, answer] = await native.bucket(this.bucketName).getFiles({
-      prefix: request.prefix,
-      maxResults: request.limit,
-      autoPaginate: false,
-      ...(request.delimiter === undefined ? {} : { delimiter: request.delimiter }),
-      ...(request.cursor === undefined ? {} : { pageToken: request.cursor }),
-    });
+    const [files, next, answer] = await this._bounded(() =>
+      native.bucket(this.bucketName).getFiles({
+        prefix: request.prefix,
+        maxResults: request.limit,
+        autoPaginate: false,
+        ...(request.delimiter === undefined ? {} : { delimiter: request.delimiter }),
+        ...(request.cursor === undefined ? {} : { pageToken: request.cursor }),
+      }),
+    );
     const prefixes = (answer as { prefixes?: string[] } | undefined)?.prefixes ?? [];
     const token = (next as { pageToken?: string } | null | undefined)?.pageToken;
     const parts = `${this._partsRoot()}/`;
@@ -330,11 +343,10 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     if (!canOverwrite && (await this.statObject(native, to)) !== undefined) {
       throw new BucketReportedError(BucketConflictError);
     }
-    const [copy] = await this._fileOf(native, from).copy(
-      this._fileOf(native, to),
-      canOverwrite ? {} : CREATE_ONLY,
+    const [copy] = await this._bounded(() =>
+      this._fileOf(native, from).copy(this._fileOf(native, to), canOverwrite ? {} : CREATE_ONLY),
     );
-    return copy.metadata.etag ?? (await copy.getMetadata())[0].etag ?? '';
+    return copy.metadata.etag ?? (await this._bounded(() => copy.getMetadata()))[0].etag ?? '';
   }
 
   protected async deleteObjects(native: Storage, keys: readonly string[]): Promise<void> {
@@ -342,7 +354,9 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       await Promise.all(
         keys
           .slice(index, index + DELETE_BATCH)
-          .map((k) => this._fileOf(native, k).delete({ ignoreNotFound: true })),
+          .map((k) =>
+            this._bounded(() => this._fileOf(native, k).delete({ ignoreNotFound: true })),
+          ),
       );
     }
   }
@@ -352,23 +366,26 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     key: string,
     request: BucketLinkRequest,
   ): Promise<string> {
-    const [url] = await this._fileOf(native, key).getSignedUrl({
-      version: 'v4',
-      action: request.method === 'put' ? 'write' : 'read',
-      expires: Date.now() + request.expiresInSeconds * 1000,
-      ...(request.contentType === undefined ? {} : { contentType: request.contentType }),
-      // A signed range is checked by GCS against the body; the uploader sends the header as signed.
-      ...(request.contentLengthBytes === undefined
-        ? {}
-        : {
-            extensionHeaders: {
-              'x-goog-content-length-range': `${String(request.contentLengthBytes)},${String(request.contentLengthBytes)}`,
-            },
-          }),
-      ...(request.contentDisposition === undefined
-        ? {}
-        : { responseDisposition: request.contentDisposition }),
-    });
+    // The IAM API signs when the credentials hold no private key.
+    const [url] = await this._bounded(() =>
+      this._fileOf(native, key).getSignedUrl({
+        version: 'v4',
+        action: request.method === 'put' ? 'write' : 'read',
+        expires: Date.now() + request.expiresInSeconds * 1000,
+        ...(request.contentType === undefined ? {} : { contentType: request.contentType }),
+        // A signed range is checked by GCS against the body; the uploader sends the header as signed.
+        ...(request.contentLengthBytes === undefined
+          ? {}
+          : {
+              extensionHeaders: {
+                'x-goog-content-length-range': `${String(request.contentLengthBytes)},${String(request.contentLengthBytes)}`,
+              },
+            }),
+        ...(request.contentDisposition === undefined
+          ? {}
+          : { responseDisposition: request.contentDisposition }),
+      }),
+    );
     return url;
   }
 
@@ -393,9 +410,11 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   ): Promise<string> {
     const uploadId = randomUUID();
     const upload: GcsUpload = { key, start };
-    await this._fileOf(native, this._partKeyOf(uploadId, UPLOAD_FILE)).save(
-      JSON.stringify(upload),
-      { contentType: 'application/json', resumable: false },
+    await this._bounded(() =>
+      this._fileOf(native, this._partKeyOf(uploadId, UPLOAD_FILE)).save(JSON.stringify(upload), {
+        contentType: 'application/json',
+        resumable: false,
+      }),
     );
     return uploadId;
   }
@@ -531,7 +550,9 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
   /** The upload of an id; `undefined` when its object is gone. */
   private async _findUploadOf(native: Storage, uploadId: string): Promise<GcsUpload | undefined> {
     try {
-      const [raw] = await this._fileOf(native, this._partKeyOf(uploadId, UPLOAD_FILE)).download();
+      const [raw] = await this._bounded(() =>
+        this._fileOf(native, this._partKeyOf(uploadId, UPLOAD_FILE)).download(),
+      );
       return JSON.parse(raw.toString('utf8')) as GcsUpload;
     } catch (e) {
       if (this.fieldOf(e, 'code') === 404) {
@@ -543,10 +564,22 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
 
   /** The objects in the folder of an upload: its parts, the upload and the composed steps. */
   private async _partFilesOf(native: Storage, uploadId: string): Promise<File[]> {
-    const [files] = await native
-      .bucket(this.bucketName)
-      .getFiles({ prefix: this._partKeyOf(uploadId, '') });
-    return files;
+    const prefix = this._partKeyOf(uploadId, '');
+    const found: File[] = [];
+    let pageToken: string | undefined;
+    do {
+      // Page by page: the limit is one of a request, not of the whole folder.
+      const [files, next] = await this._bounded(() =>
+        native.bucket(this.bucketName).getFiles({
+          prefix,
+          autoPaginate: false,
+          ...(pageToken === undefined ? {} : { pageToken }),
+        }),
+      );
+      found.push(...files);
+      pageToken = (next as { pageToken?: string } | null | undefined)?.pageToken;
+    } while (pageToken !== undefined);
+    return found;
   }
 
   /** Deletes the folder of an upload. */
@@ -604,12 +637,43 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     sources: readonly string[],
     destination: FileMetadata,
   ): Promise<FileMetadata> {
-    const [answer] = await this._fileOf(native, target).request({
-      method: 'POST',
-      uri: '/compose',
-      json: { destination, sourceObjects: sources.map((name) => ({ name })) },
-    });
+    const [answer] = await this._bounded(() =>
+      this._fileOf(native, target).request({
+        method: 'POST',
+        uri: '/compose',
+        json: { destination, sourceObjects: sources.map((name) => ({ name })) },
+      }),
+    );
     return answer as FileMetadata;
+  }
+
+  /** The limit of one request: `requestTimeoutMs`, else the `timeout` of `.native(...)`. */
+  private _limitMs(): number {
+    return this.requestTimeoutOf(this._library.timeout);
+  }
+
+  /**
+   * Runs one call of the library within `_limitMs` (`0`: no limit). The library takes no signal
+   * for it, so a call past the limit fails here while its request may still end on the storage.
+   */
+  private async _bounded<T>(call: () => Promise<T>): Promise<T> {
+    const ms = this._limitMs();
+    if (ms <= 0) {
+      return call();
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new BucketReportedError(BucketTimeoutError, `The call took more than ${String(ms)} ms`),
+        );
+      }, ms);
+    });
+    try {
+      return await Promise.race([call(), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** The options of the client: `.native(...)`, the options over it. */
@@ -626,11 +690,9 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
       ...this._library,
       ...(projectId === undefined ? {} : { projectId }),
       ...(endpoint === undefined ? {} : { apiEndpoint: endpoint }),
-      // The library's timeout is an idle one (its timer restarts with every chunk), so a long
-      // download is never cut; a resumable upload is limited by idleWrite instead.
-      ...(requestTimeoutMs === undefined && this._library.timeout !== undefined
-        ? {}
-        : { timeout: this.requestTimeoutOf() }),
+      // On Node.js the library drops it (teeny-request 11 hands it to node-fetch, which has no such
+      // option); there `_bounded`, `idleRead` and `idleWrite` are the limit.
+      timeout: this._limitMs(),
     };
   }
 
@@ -655,13 +717,47 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
     options: CreateWriteStreamOptions,
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    if (signal === undefined) {
-      await file.save(Buffer.from(bytes), options);
-      return;
+    await this._bounded(() =>
+      signal === undefined
+        ? file.save(Buffer.from(bytes), options)
+        : pipeline(Readable.from([Buffer.from(bytes)]), file.createWriteStream(options), {
+            signal,
+          }),
+    );
+  }
+
+  /**
+   * `save` of a create-only put, which the library sends again after a lost answer (its
+   * precondition makes that safe): when the repeated request is refused and the object carries the
+   * token of this put, the first one was stored, so the put is no conflict with itself. The same
+   * bytes would not tell it: another writer may have stored them.
+   */
+  private async _saveNew(
+    file: File,
+    bytes: Uint8Array,
+    options: CreateWriteStreamOptions & { readonly metadata: FileMetadata },
+  ): Promise<void> {
+    const token = randomUUID();
+    const own = { ...options.metadata.metadata, [WRITE_TOKEN]: token };
+    // The library asks a source function for the bytes once per request.
+    let attempts = 0;
+    const source = (): Readable => {
+      attempts += 1;
+      return Readable.from([Buffer.from(bytes)]);
+    };
+    try {
+      await this._bounded(() =>
+        file.save(source, { ...options, metadata: { ...options.metadata, metadata: own } }),
+      );
+    } catch (e) {
+      if (attempts < 2 || this.fieldOf(e, 'code') !== 412) {
+        throw e;
+      }
+      const found = await this._bounded(() => file.getMetadata()).catch(() => undefined);
+      if (found?.[0].metadata?.[WRITE_TOKEN] !== token) {
+        throw e;
+      }
     }
-    await pipeline(Readable.from([Buffer.from(bytes)]), file.createWriteStream(options), {
-      signal,
-    });
   }
 
   /** The file of a full key; of one generation when it is given. */
@@ -685,7 +781,9 @@ export class BucketGcs extends BucketBase<Storage, BucketGcsOptions> {
         : { contentDisposition: metadata.contentDisposition }),
       ...(metadata.cacheControl === undefined ? {} : { cacheControl: metadata.cacheControl }),
       metadata: Object.fromEntries(
-        Object.entries(custom).flatMap(([k, v]) => (v === null ? [] : [[k, String(v)]])),
+        Object.entries(custom).flatMap(([k, v]) =>
+          v === null || k === WRITE_TOKEN ? [] : [[k, String(v)]],
+        ),
       ),
     };
   }

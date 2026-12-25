@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { BaseError, DeveloperError, networkErrors } from '@leyyo/core';
+import { BaseError, DeveloperError, logger, networkErrors } from '@leyyo/core';
 import {
   BucketAuthenticationError,
   BucketConflictError,
@@ -17,6 +18,8 @@ import { LegacyAuthenticationError, LegacyQuotaError, LegacyUnavailableError } f
 import type { Ssh2 } from '@leyyo/legacy-ssh';
 import { ssh2 } from '@leyyo/legacy-ssh/sdk';
 import type { LegacySftp } from '@leyyo/legacy-sftp';
+
+const log = logger.named('leyyo.bucket.BucketSftpFiles');
 
 // ssh2 comes with @leyyo/legacy-ssh, which re-exports it from its /sdk entry.
 type SFTPWrapper = Ssh2.SFTPWrapper;
@@ -182,13 +185,19 @@ class SftpWriter extends Writable {
  * `BucketFs` on a remote folder. Paths are the server's (POSIX, relative to the login folder or
  * absolute). Each request waits at most `requestTimeoutMs` when it is given. A rename that replaces
  * a file is `posix-rename@openssh.com` (atomic); one that must not replace is the plain SFTP
- * rename, which OpenSSH makes with a hard link and which so refuses an existing target. Copies are
+ * rename, which OpenSSH makes with a hard link and which so refuses an existing target;
+ * `probeRenames` finds a server that replaces it, where the target is checked first. Copies are
  * read and written through the connection: SFTP has no copy of its own that every server offers.
  */
 export class BucketSftpFiles implements BucketFsFiles {
   private readonly _connection: LegacySftp;
   private readonly _isOwned: boolean;
   private readonly _timeoutMs: number | undefined;
+  /** What the plain rename does with an existing target; `undefined` when the probe failed. */
+  private _isRenameExclusive: boolean | undefined = true;
+  /** Whether the probe saw `posix-rename@openssh.com` work. */
+  private _hasPosixRename = false;
+  private _isProbed = false;
 
   /**
    * Takes the connection, whether the bucket owns it (and closes it) and how long a request may
@@ -337,40 +346,162 @@ export class BucketSftpFiles implements BucketFsFiles {
   }
 
   /**
-   * Moves a file: replacing with `posix-rename@openssh.com` (atomic), or, on a server without it,
-   * by removing the target first; without `canOverwrite` with the plain rename, which refuses an
-   * existing target (`BucketConflictError`).
+   * Whether the plain rename is known to refuse an existing target (`probeRenames`); `true` before
+   * the probe, `false` when it could not tell.
+   */
+  get isRenameExclusive(): boolean {
+    return this._isRenameExclusive === true;
+  }
+
+  /**
+   * Finds out how the server renames, once, with two trial files in `folder`: OpenSSH refuses an
+   * existing target of the plain rename, other servers (SFTPGo) replace it, and SFTP has no way to
+   * ask. Servers refuse with different statuses, so the files tell, not the status. Never fails: a
+   * probe that could not tell is logged, and the target is then checked before a rename.
+   */
+  async probeRenames(folder: string): Promise<void> {
+    if (this._isProbed) {
+      return;
+    }
+    this._isProbed = true;
+    const [from, to] = [`${randomUUID()}-from`, `${randomUUID()}-to`].map((name) =>
+      posix.join(folder, name),
+    ) as [string, string];
+    try {
+      await this.writeFile(from, '');
+      await this.writeFile(to, '');
+      try {
+        await this._plainRename(from, to);
+        this._isRenameExclusive = false;
+      } catch {
+        // Refused, or replaced and told wrong.
+        const isLeft = (await this.stat(from)) !== undefined;
+        this._isRenameExclusive = isLeft && (await this.stat(to)) !== undefined;
+      }
+      if (this._isRenameExclusive) {
+        await this._posixRename(from, to);
+        this._hasPosixRename = true;
+      }
+    } catch (e) {
+      if (!this._isUnsupported(e)) {
+        this._isRenameExclusive = undefined;
+        log.warn(
+          'how the SFTP server renames could not be found out; a target is checked before a rename, which is not atomic',
+          e,
+          { folder },
+        );
+      }
+    } finally {
+      await this.unlink(from).catch(() => undefined);
+      await this.unlink(to).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Where a replace leaves the old file when it is cut off halfway: beside the file that moves;
+   * `undefined` on a server that replaces in one step (`posix-rename@openssh.com`, or a plain
+   * rename that replaces).
+   */
+  asideOf(from: string): string | undefined {
+    return this._hasPosixRename || this._isRenameExclusive === false ? undefined : `${from}-old`;
+  }
+
+  /**
+   * Moves a file. Replacing, with `posix-rename@openssh.com` (atomic); on a server without it, with
+   * the plain rename where that replaces, else by moving the target aside first and back when the
+   * move fails, so the old file is never lost (it is missing for a moment). Without `canOverwrite`,
+   * with the plain rename, which refuses an existing target (`BucketConflictError`); where it would
+   * replace, the target is checked first, which is not atomic (`isRenameExclusive`).
    */
   async rename(from: string, to: string, canOverwrite: boolean): Promise<void> {
     if (canOverwrite) {
-      try {
-        await this._call<undefined>((s, c) => {
-          s.ext_openssh_rename(from, to, (e) => {
-            c(e, undefined);
-          });
-        });
-        return;
-      } catch (e) {
-        if (!(e instanceof Error) || !e.message.startsWith(UNSUPPORTED)) {
-          throw e;
-        }
-      }
-      // A server without posix-rename: the plain rename never replaces, so the target goes first.
-      await this.unlink(to);
+      await this._replace(from, to);
+      return;
+    }
+    if (!this.isRenameExclusive && (await this.stat(to)) !== undefined) {
+      throw new BucketReportedError(BucketConflictError, 'The target exists');
     }
     try {
-      await this._call<undefined>((s, c) => {
-        s.rename(from, to, (e) => {
-          c(e, undefined);
-        });
-      });
+      await this._plainRename(from, to);
     } catch (e) {
-      const code = (e as { code?: unknown } | undefined)?.code;
-      if (code === STATUS_CODE.FAILURE && (await this.stat(to)) !== undefined) {
+      // Servers refuse an existing target with different statuses, so the files tell.
+      if (
+        typeof (e as { code?: unknown } | undefined)?.code === 'number' &&
+        (await this._areBothLeft(from, to))
+      ) {
         throw BucketReportedError.of(BucketConflictError, 'The target exists', e);
       }
       throw e;
     }
+  }
+
+  /** Whether both files of a refused rename are still there; `false` when that cannot be asked. */
+  private async _areBothLeft(from: string, to: string): Promise<boolean> {
+    try {
+      return (await this.stat(from)) !== undefined && (await this.stat(to)) !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
+  /** `rename` that replaces the target. */
+  private async _replace(from: string, to: string): Promise<void> {
+    try {
+      await this._posixRename(from, to);
+      return;
+    } catch (e) {
+      if (!this._isUnsupported(e)) {
+        throw e;
+      }
+    }
+    if (this._isRenameExclusive === false) {
+      await this._plainRename(from, to);
+      return;
+    }
+    // Beside the file that moves (the temporary folder). Cut off between the two renames, the old
+    // file stays there: `BucketFs` knows the place from its intent (`asideOf`) and brings it back.
+    const aside = `${from}-old`;
+    const isAside =
+      (await this._missing(this._plainRename(to, aside).then(() => true as const))) === true;
+    try {
+      await this._plainRename(from, to);
+    } catch (e) {
+      if (isAside) {
+        await this._plainRename(aside, to).catch((f: unknown) => {
+          log.warn('a file moved aside for an overwrite that failed could not be moved back', f, {
+            file: to,
+            aside,
+          });
+        });
+      }
+      throw e;
+    }
+    if (isAside) {
+      await this.unlink(aside).catch(() => undefined);
+    }
+  }
+
+  /** The atomic replace of OpenSSH; throws before sending where the server does not offer it. */
+  private _posixRename(from: string, to: string): Promise<undefined> {
+    return this._call<undefined>((s, c) => {
+      s.ext_openssh_rename(from, to, (e) => {
+        c(e, undefined);
+      });
+    });
+  }
+
+  /** Whether ssh2 did not send a request because the server does not offer its extension. */
+  private _isUnsupported(e: unknown): boolean {
+    return e instanceof Error && e.message.startsWith(UNSUPPORTED);
+  }
+
+  /** The rename of SFTP itself; what it does with an existing target is the server's. */
+  private _plainRename(from: string, to: string): Promise<undefined> {
+    return this._call<undefined>((s, c) => {
+      s.rename(from, to, (e) => {
+        c(e, undefined);
+      });
+    });
   }
 
   /**
@@ -412,6 +543,19 @@ export class BucketSftpFiles implements BucketFsFiles {
     const done = await this._missing(
       this._call<true>((s, c) => {
         s.unlink(path, (e) => {
+          c(e, true);
+        });
+      }),
+    );
+    return done === true;
+  }
+
+  /** Sets the times of a file to now (of this machine); `false` when it does not exist. */
+  async touch(path: string): Promise<boolean> {
+    const now = new Date();
+    const done = await this._missing(
+      this._call<true>((s, c) => {
+        s.utimes(path, now, now, (e) => {
           c(e, true);
         });
       }),

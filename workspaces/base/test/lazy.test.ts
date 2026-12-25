@@ -1,6 +1,12 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, DeveloperError, testResets } from '@leyyo/core';
+import {
+  config,
+  connections,
+  DeveloperError,
+  ServiceUnavailableError,
+  testResets,
+} from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { BucketHost, buckets, BucketUnavailableError } from '@leyyo/bucket';
 import { BucketMemory } from '@leyyo/bucket/testing';
@@ -95,5 +101,45 @@ describe('when a bucket connection opens (dsr.3.8)', () => {
     assert.equal(connections.find('bucket', 'cache')?.isUp, true);
     await cache.put('b.txt', 'x');
     assert.equal(await cache.exists('b.txt'), true);
+  });
+});
+
+describe('an aborted open', () => {
+  test('[bucket-t359] an open its caller aborts fails at once, so the next connect opens again; the late client is closed', async () => {
+    const bucket = FakeBucket.create('aborted').configure({}).attach();
+    let release = (): void => undefined;
+    bucket.openGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const controller = new AbortController();
+    const connecting = bucket.connect(controller.signal);
+    // The open is on its way.
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    controller.abort();
+    await assert.rejects(connecting, BucketUnavailableError);
+    bucket.openGate = undefined;
+    // Aborted before it begins: nothing is opened.
+    await assert.rejects(bucket.connect(controller.signal), BucketUnavailableError);
+    assert.equal(bucket.opens, 1);
+    await bucket.connect(new AbortController().signal);
+    const live = bucket.native;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(bucket.native, live);
+    assert.equal(bucket.opens, 2);
+    assert.equal(bucket.shuts, 1);
+    await bucket.close();
+  });
+
+  test('[bucket-t360] a first open past the deadline of @leyyo/core is given up, and the next call opens again', async () => {
+    config.load({ sources: [testTool.source({ CONNECTIONS_OPEN_TIMEOUT_MS: '30' })] });
+    const bucket = FakeBucket.create('hung').configure({ eager: false }).attach();
+    await start();
+    bucket.openGate = new Promise(() => undefined);
+    await assert.rejects(bucket.put('a.txt', 'x'), ServiceUnavailableError);
+    bucket.openGate = undefined;
+    // Before the abort reached the driver, this call waited on the hung open and failed too.
+    await bucket.put('a.txt', 'x');
+    assert.equal(bucket.opens, 2);
   });
 });

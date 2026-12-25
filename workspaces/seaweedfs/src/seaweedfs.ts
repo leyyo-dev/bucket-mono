@@ -56,4 +56,9 @@ export class BucketSeaweedfs extends BucketS3 {
   protected override get hasConditionalPut(): boolean {
     return true;
   }
+
+  /** SeaweedFS keeps `If-None-Match: *` on a copy. */
+  protected override get hasConditionalCopy(): boolean {
+    return true;
+  }
 }

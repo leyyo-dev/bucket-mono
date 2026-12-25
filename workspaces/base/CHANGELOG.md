@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.54 (2026-12-25)
+
+bucket: uploads and moves are never half visible; limits, conflicts and checksums told by every driver
+
 ## 2.0.51 (2026-12-24)
 
 READMEs: the lists of environment keys, errors, codes and literals written by leyyo-build lists and checked with the others (broker-11)

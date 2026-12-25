@@ -381,14 +381,14 @@ export class BucketGridfs extends BucketBase<BucketGridfsClient, BucketGridfsOpt
     let scanned = 0;
     // The token of the document that ran past `maxScan`, when the scan stopped there.
     let cutAt: string | undefined;
+    const ofPrefix =
+      request.prefix === '' ? undefined : { $regex: `^${this._escape(request.prefix)}` };
     for (;;) {
       const cursor = native.files.find(
-        {
-          filename: {
-            ...(request.prefix === '' ? {} : { $regex: `^${this._escape(request.prefix)}` }),
-            ...bound,
-          },
-        },
+        // Without a condition no `filename` at all: MongoDB reads `{}` as "equals an empty object".
+        ofPrefix === undefined && bound === undefined
+          ? {}
+          : { filename: { ...ofPrefix, ...bound } },
         {
           sort: { filename: 1, uploadDate: 1, _id: 1 },
           projection: { _id: 1, filename: 1, length: 1, uploadDate: 1 },

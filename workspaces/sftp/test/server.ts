@@ -41,6 +41,13 @@ export interface FakeSshServer {
   drop(): void;
   /** While `true`, SFTP requests get no answer, as a hung server would. */
   hang(isHung: boolean): void;
+  /** While `true`, a plain rename replaces an existing target, as SFTPGo's does. */
+  replace(isReplacing: boolean): void;
+  /** Refuses the renames `isRefused` names with `status` (4, failure, by default); `undefined`: none. */
+  refuseRename(
+    isRefused: ((from: string, to: string) => boolean) | undefined,
+    status?: number,
+  ): void;
   /** Stops the server and removes its folder. */
   stop(): Promise<void>;
 }
@@ -56,7 +63,12 @@ export async function startFakeSshServer(): Promise<FakeSshServer> {
   const fingerprint = `SHA256:${createHash('sha256').update(hostPublic).digest('base64').replace(/=+$/, '')}`;
   const clients = new Set<Connection>();
   let logins = 0;
-  const state = { isHung: false };
+  const state: ServerState = {
+    isHung: false,
+    isReplacing: false,
+    isRefused: undefined,
+    refusal: STATUS_CODE.FAILURE,
+  };
   const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
     clients.add(client);
     client.on('close', () => clients.delete(client));
@@ -113,6 +125,13 @@ export async function startFakeSshServer(): Promise<FakeSshServer> {
     hang(isHung) {
       state.isHung = isHung;
     },
+    replace(isReplacing) {
+      state.isReplacing = isReplacing;
+    },
+    refuseRename(isRefused, status) {
+      state.isRefused = isRefused;
+      state.refusal = status ?? STATUS_CODE.FAILURE;
+    },
     async stop() {
       for (const client of clients) {
         client.end();
@@ -157,11 +176,20 @@ function isAccepted(ctx: AuthContext, userPublic: ParsedKey): boolean {
   );
 }
 
+/** What the tests change of a running server. */
+interface ServerState {
+  isHung: boolean;
+  isReplacing: boolean;
+  isRefused: ((from: string, to: string) => boolean) | undefined;
+  /** The status of a refused rename. */
+  refusal: number;
+}
+
 /** One open handle of the SFTP server: a file or a folder. */
 type Handle = { readonly fd: number } | { readonly dir: string; isDone: boolean };
 
-/** Serves SFTP over `folder` as `/`, as OpenSSH does: a rename never overwrites. */
-function serveSftp(sftp: SFTPWrapper, folder: string, state: { isHung: boolean }): void {
+/** Serves SFTP over `folder` as `/`, as OpenSSH does: a rename never overwrites (`isReplacing` acts another server). */
+function serveSftp(sftp: SFTPWrapper, folder: string, state: ServerState): void {
   // A hung server takes every request and answers none.
   const emit = sftp.emit.bind(sftp);
   sftp.emit = ((event: string | symbol, ...args: unknown[]): boolean =>
@@ -331,8 +359,11 @@ function serveSftp(sftp: SFTPWrapper, folder: string, state: { isHung: boolean }
   });
   sftp.on('RENAME', (id, from, to) => {
     attempt(id, () => {
-      if (fs.existsSync(local(to))) {
-        sftp.status(id, STATUS_CODE.FAILURE);
+      if (
+        state.isRefused?.(from, to) === true ||
+        (!state.isReplacing && fs.existsSync(local(to)))
+      ) {
+        sftp.status(id, state.refusal);
         return;
       }
       fs.renameSync(local(from), local(to));

@@ -158,9 +158,25 @@ finish in time), `BucketQuotaError` (429: the storage throttled it), `BucketAuth
 credentials or rights, the bucket itself missing; problems of the setup),
 `BucketObjectNotFoundError` (404), `BucketConflictError` (409),
 `BucketRangeError` (416), `BucketInputError` (400, `field` names the value),
-`BucketObjectTooLargeError` (413, an object larger than the `maxBytes` of `read`) and
+`BucketObjectTooLargeError` (413, an object larger than the `maxBytes` of `read`),
+`BucketFullError` (507: the storage has no room left, a full disk or quota) and
 `BucketStorageError` for anything else. The params hold the connection, the operation and the
 key; the original error is the cause.
+
+**Behaviour change (2026-12-25):**
+
+- A `put` whose stream fails says so with `BucketInputError` (`field: 'body'`, `reason:
+'source-failed'`, the error of the stream as the cause) and leaves the health of the connection
+  alone. Before, a stream over a broken socket was `BucketUnavailableError` and marked the
+  connection down (bucket-t361, bucket-t362).
+- A stream `put` stopped by its signal never stores what came so far. Before, the body ended as if
+  it were whole, so the memory bucket kept a cut object (bucket-t371).
+- A download that ends before its last byte fails with `BucketStorageError` (`reason:
+'cut-short'`, `receivedBytes`, `sizeBytes`). Before, an object replaced or deleted while it was
+  read could come as a shorter one without an error (GridFS; bucket-t372, bucket-t373).
+- A closed or aborted start gives up the open that is running (bucket-t359, bucket-t360).
+- `isPutCreateAtomic` and `isCopyCreateAtomic` of a bucket say whether `canOverwrite: false` is
+  atomic on its storage; where it only checks the key first, the first such call logs a warning.
 
 ## Bodies
 
@@ -438,6 +454,7 @@ The error classes the package defines.
 | --------------------------- | ------ | -------------------------- | ----------------------------------------------------------------------------------- |
 | `BucketAuthenticationError` | 500    | `BaseError`                | Bucket {{connection}} refused the credentials or a right ({{op}})                   |
 | `BucketConflictError`       | 409    | `ConflictError`            | Bucket {{connection}} already has an object of this key ({{op}})                    |
+| `BucketFullError`           | 507    | `InsufficientStorageError` | Bucket {{connection}} has no room left ({{op}})                                     |
 | `BucketInputError`          | 400    | `BadRequestError`          | Bucket {{connection}} refused the {{field}} of the call ({{op}})                    |
 | `BucketNotFoundError`       | 500    | `BaseError`                | Bucket {{connection}} does not exist in the storage ({{op}})                        |
 | `BucketObjectNotFoundError` | 404    | `NotFoundError`            | Bucket {{connection}} has no object of this key ({{op}})                            |

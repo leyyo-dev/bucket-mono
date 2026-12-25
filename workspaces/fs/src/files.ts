@@ -69,6 +69,13 @@ export interface BucketFsFiles {
    * when the target exists.
    */
   rename(from: string, to: string, canOverwrite: boolean): Promise<void>;
+  /**
+   * Where `rename` with `canOverwrite` leaves the replaced target when it is cut off halfway: a
+   * file beside `from`, on a file system that has to move the target aside first; `undefined` where
+   * the replace is one step. Optional: without it every replace is one step. `BucketFs` records it
+   * before a write and brings the file back.
+   */
+  asideOf?(from: string): string | undefined;
   /** Copies a file into a new path. */
   copyFile(from: string, to: string): Promise<void>;
   /**
@@ -78,6 +85,11 @@ export interface BucketFsFiles {
    * reads and writes the files through `createReadStream` and `createWriteStream`.
    */
   concat?(sources: readonly string[], target: string, options: BucketFsConcat): Promise<number>;
+  /**
+   * Sets the time of the last change of a file to now; `false` when it does not exist. Optional:
+   * without it `BucketFs` replaces the file with a copy of itself.
+   */
+  touch?(path: string): Promise<boolean>;
   /** Deletes a file; `false` when it did not exist. */
   unlink(path: string): Promise<boolean>;
   /** Deletes an empty directory; `false` when it is missing or not empty. */

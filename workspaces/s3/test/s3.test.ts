@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { strict as assert } from 'node:assert';
@@ -391,6 +392,101 @@ describe('sealed fields', () => {
     buckets.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
+  });
+});
+
+describe('create-only writes', () => {
+  /**
+   * A storage with `If-None-Match` whose first PUT is stored but its answer lost, so the SDK sends
+   * it again: `stored` is what it holds then, that PUT or the same bytes of another writer.
+   */
+  async function lossyServer(stored: 'own' | 'other'): Promise<{
+    endpoint: string;
+    readonly puts: number;
+    close(): Promise<void>;
+  }> {
+    const state = { puts: 0, etag: '', headers: {} as Record<string, string> };
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (c: Buffer) => chunks.push(c));
+      request.on('end', () => {
+        if (request.method === 'HEAD') {
+          const isMissing = state.etag === '' && request.url?.includes('lock') === true;
+          response
+            .writeHead(
+              isMissing ? 404 : 200,
+              isMissing ? {} : { etag: `"${state.etag}"`, ...state.headers },
+            )
+            .end();
+          return;
+        }
+        state.puts += 1;
+        if (state.puts === 1) {
+          state.etag = createHash('md5').update(Buffer.concat(chunks)).digest('hex');
+          for (const [name, value] of Object.entries(request.headers)) {
+            if (name.startsWith('x-amz-meta-')) {
+              const isToken = name !== 'x-amz-meta-owner';
+              state.headers[name] = stored === 'other' && isToken ? 'another' : String(value);
+            }
+          }
+          request.socket.destroy();
+          return;
+        }
+        response
+          .writeHead(412, { 'content-type': 'application/xml' })
+          .end('<Error><Code>PreconditionFailed</Code></Error>');
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      endpoint: `http://127.0.0.1:${String(port)}`,
+      get puts() {
+        return state.puts;
+      },
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  test('[bucket-t365] a create-only put whose answer was lost is not a conflict with itself after the retry of the SDK; the same bytes of another writer are one', async () => {
+    for (const stored of ['own', 'other'] as const) {
+      const server = await lossyServer(stored);
+      try {
+        const bucket = BucketS3.create(`lossy-${stored}`)
+          .configure({
+            name: 'x',
+            endpoint: server.endpoint,
+            forcePathStyle: true,
+            accessKeyId: 'id',
+            secretAccessKey: 'secret',
+          })
+          .attach();
+        await bucket.connect();
+        const put = bucket.put('lock', 'locked', {
+          canOverwrite: false,
+          metadata: { owner: 'me' },
+        });
+        if (stored === 'own') {
+          assert.equal((await put).etag, createHash('md5').update('locked').digest('hex'));
+          // What tells the own write is no metadata of the caller.
+          testMatch.same((await bucket.stat('lock')).metadata, { owner: 'me' });
+        } else {
+          await assert.rejects(put, BucketConflictError);
+        }
+        assert.equal(server.puts, 2);
+        await bucket.close();
+      } finally {
+        await server.close();
+      }
+    }
   });
 });
 

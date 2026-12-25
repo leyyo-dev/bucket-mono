@@ -1,4 +1,6 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { Readable, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
@@ -223,6 +225,7 @@ describe.skipIf(apiEndpoint === undefined)('suite', () => {
           apiEndpoint,
         })
         .attach(),
+    gaps: { 'bucket-t364': 'fake-gcs-server ignores ifGenerationMatch on a copy; GCS keeps it' },
     ...(process.env['GOOGLE_APPLICATION_CREDENTIALS'] === undefined ? {} : { fetchLink: fetch }),
   });
 });
@@ -500,4 +503,169 @@ describe('time limits (dsr.10.3)', () => {
     assert.equal(await writeTo(bucket, sink, slowSource(4, 60)), 'e');
     assert.equal(Buffer.concat(taken).toString(), 'xxxx');
   });
+
+  /** A storage that has the bucket; after `mute()` it answers no call, or stalls in a body. */
+  async function mutingServer(): Promise<{
+    endpoint: string;
+    mute(how: 'all' | 'body'): void;
+    close(): Promise<void>;
+  }> {
+    let muted: 'none' | 'all' | 'body' = 'none';
+    const server = createServer((request, response) => {
+      request.resume();
+      if (muted === 'all') {
+        return;
+      }
+      if ((request.url ?? '').includes('alt=media')) {
+        response.writeHead(200, { 'content-type': 'text/plain', 'content-length': '4096' });
+        response.write(Buffer.alloc(1024));
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ name: 'x', size: '4096', generation: '1', etag: 'e' }));
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      endpoint: `http://127.0.0.1:${String(port)}`,
+      mute: (how) => {
+        muted = how;
+      },
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  test('[bucket-t353] a storage that goes silent fails every call with BucketTimeoutError within requestTimeoutMs', async () => {
+    const server = await mutingServer();
+    const bucket = BucketGcs.create('limit-mute')
+      .configure({
+        name: 'x',
+        projectId: 'p',
+        apiEndpoint: server.endpoint,
+        requestTimeoutMs: 200,
+      })
+      .attach();
+    try {
+      await bucket.connect();
+      const upload = { key: 'a.bin', uploadId: '00000000-0000-4000-8000-000000000000' };
+      server.mute('all');
+      const bytes = new TextEncoder().encode('x');
+      const calls: Record<string, () => Promise<unknown>> = {
+        ping: () => bucket.ping(),
+        stat: () => bucket.stat('a.bin'),
+        get: () => bucket.get('a.bin'),
+        list: () => bucket.list({}),
+        put: () => bucket.put('a.bin', bytes),
+        copy: () => bucket.copy('a.bin', 'b.bin'),
+        delete: () => bucket.delete('a.bin'),
+        startMultipart: () => bucket.startMultipart('a.bin'),
+        putPart: () => bucket.putPart(upload, 1, bytes),
+        abortMultipart: () => bucket.abortMultipart(upload),
+      };
+      await Promise.all(
+        Object.entries(calls).map(async ([name, call]) => {
+          const startedAt = Date.now();
+          assert.ok((await testTool.rejectionOf(call())) instanceof BucketTimeoutError, name);
+          assert.ok(Date.now() - startedAt < 2000, name);
+        }),
+      );
+    } finally {
+      await bucket.close();
+      await server.close();
+    }
+  });
+
+  test('[bucket-t354] a download whose body stalls fails with BucketTimeoutError; the timeout of .native() is the limit without requestTimeoutMs', async () => {
+    const server = await mutingServer();
+    const bucket = BucketGcs.create('limit-body')
+      .configure({ name: 'x', projectId: 'p', apiEndpoint: server.endpoint })
+      .native({ timeout: 200 })
+      .attach();
+    try {
+      await bucket.connect();
+      server.mute('body');
+      const object = await bucket.get('a.bin');
+      const reading = (async () => {
+        for await (const chunk of object.body) {
+          assert.ok(chunk.byteLength > 0);
+        }
+      })();
+      assert.ok((await testTool.rejectionOf(reading)) instanceof BucketTimeoutError);
+      server.mute('all');
+      assert.ok((await testTool.rejectionOf(bucket.stat('a.bin'))) instanceof BucketTimeoutError);
+    } finally {
+      await bucket.close();
+      await server.close();
+    }
+  });
+});
+
+test('[bucket-t366] a create-only put whose answer was lost is not a conflict with itself after the retry of the library; the same bytes of another writer are one', async () => {
+  for (const stored of ['own', 'other']) {
+    const state = { puts: 0, metadata: {} as Record<string, string> };
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (c: Buffer) => chunks.push(c));
+      request.on('end', () => {
+        if (request.method === 'POST') {
+          state.puts += 1;
+          if (state.puts === 1) {
+            const sent = /\{.*\}/.exec(Buffer.concat(chunks).toString('utf8'))?.[0] ?? '{}';
+            state.metadata = (JSON.parse(sent) as { metadata: Record<string, string> }).metadata;
+            if (stored === 'other') {
+              state.metadata = { owner: 'me' };
+            }
+            // The object is stored; the answer never arrives.
+            request.socket.destroy();
+            return;
+          }
+          response
+            .writeHead(412, { 'content-type': 'application/json' })
+            .end('{"error":{"code":412,"message":"conditionNotMet"}}');
+          return;
+        }
+        const md5Hash = createHash('md5').update('locked').digest('base64');
+        response
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ name: 'lock', etag: 'e1', md5Hash, metadata: state.metadata }));
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const { port } = server.address() as AddressInfo;
+      const bucket = BucketGcs.create(`lossy-${stored}`)
+        .configure({ name: 'x', projectId: 'p', apiEndpoint: `http://127.0.0.1:${String(port)}` })
+        .attach();
+      await bucket.connect();
+      const put = bucket.put('lock', 'locked', {
+        canOverwrite: false,
+        metadata: { owner: 'me' },
+      });
+      if (stored === 'own') {
+        assert.equal((await put).etag, 'e1');
+        testMatch.same((await bucket.stat('lock')).metadata, { owner: 'me' });
+      } else {
+        await assert.rejects(put, BucketConflictError);
+      }
+      assert.equal(state.puts, 2);
+      await bucket.close();
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
 });

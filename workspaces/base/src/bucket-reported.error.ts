@@ -9,6 +9,7 @@ import { BucketConflictError } from './bucket-conflict.error.ts';
 import { BucketRangeError } from './bucket-range.error.ts';
 import { BucketInputError } from './bucket-input.error.ts';
 import { BucketObjectTooLargeError } from './bucket-object-too-large.error.ts';
+import { BucketFullError } from './bucket-full.error.ts';
 import { BucketStorageError } from './bucket-storage.error.ts';
 import type { BucketErrorClass } from './base.ts';
 import { FQN } from './namespace.ts';
@@ -27,6 +28,7 @@ const REPORTED: ReadonlyMap<string, BucketErrorClass> = new Map(
     BucketRangeError,
     BucketInputError,
     BucketObjectTooLargeError,
+    BucketFullError,
     BucketStorageError,
   ].map((c) => [c.name, c]),
 );

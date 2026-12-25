@@ -162,9 +162,13 @@ export class BucketSetup<D extends BucketBase, O extends object, C extends objec
     this._leyyo ??= {
       build: () => {
         this._assertOpen();
-        const bucket = this._build();
-        buckets.$leyyo.untrack(this);
-        return bucket;
+        // Also when the build fails: the caller has the error, and the pool must not build this
+        // connection of another area again and report it at its next read.
+        try {
+          return this._build();
+        } finally {
+          buckets.$leyyo.untrack(this);
+        }
       },
     };
     return this._leyyo;

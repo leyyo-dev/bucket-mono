@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { readdirSync, renameSync, statSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -393,7 +394,9 @@ describe('root', () => {
     await bucket.connect();
     await bucket.put('a.txt', 'abc');
     // The files of the bucket, with a read that opens, sends a byte and then nothing more.
-    const files = (bucket as unknown as { _sftpFiles: BucketFsFiles })._sftpFiles;
+    const files = (
+      bucket as unknown as { openedFiles(native: unknown): BucketFsFiles }
+    ).openedFiles(bucket.native);
     const kindOf = (e: unknown): unknown =>
       e instanceof BucketReportedError ? e.kind : (e as Error | undefined)?.name;
     server.hang(true);
@@ -864,6 +867,262 @@ describe('a write in flight', () => {
     await writing;
     assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'new and longer body');
     await bucket.delete('a.txt');
+    await bucket.close();
+  });
+});
+
+describe('renames of a server without posix-rename', () => {
+  afterEach(() => {
+    server.replace(false);
+    server.refuseRename(undefined);
+    buckets.$testReset();
+  });
+
+  /** An open bucket of its own on the fake server. */
+  async function opened(name: string): Promise<BucketSftp> {
+    const bucket = BucketSftp.create(name)
+      .configure({ ...serverOf(), name, shouldCreate: true })
+      .attach();
+    await bucket.connect();
+    return bucket;
+  }
+
+  test('[bucket-t369] on a server whose rename replaces, canOverwrite: false still refuses an existing key, and says it is not atomic', async () => {
+    server.replace(true);
+    const bucket = await opened('replacing');
+    assert.equal(bucket.isPutCreateAtomic, false);
+    assert.equal(bucket.isCopyCreateAtomic, false);
+    await bucket.put('a.txt', 'first', { canOverwrite: false });
+    await assert.rejects(
+      bucket.put('a.txt', 'second', { canOverwrite: false }),
+      BucketConflictError,
+    );
+    await bucket.put('b.txt', 'other');
+    await assert.rejects(
+      bucket.copy('b.txt', 'a.txt', { canOverwrite: false }),
+      BucketConflictError,
+    );
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'first');
+    await bucket.put('a.txt', 'third');
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'third');
+    await bucket.close();
+
+    server.replace(false);
+    const refusing = await opened('refusing');
+    assert.equal(refusing.isPutCreateAtomic, true);
+    await refusing.close();
+  });
+
+  test('[bucket-t370] an overwrite whose move fails keeps the old object', async () => {
+    const bucket = await opened('failing-move');
+    await bucket.put('a.txt', 'old');
+    // The new metadata cannot move into place; the old one may still go away and come back.
+    server.refuseRename((from, to) => to.includes('.leyyo-meta') && !from.endsWith('-old'));
+    await assert.rejects(bucket.put('a.txt', 'new'));
+    server.refuseRename(undefined);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
+    await bucket.put('a.txt', 'new');
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'new');
+    const left = await readdir(join(server.folder, ROOT, '.leyyo-tmp'));
+    assert.equal(
+      left.some((f) => f.endsWith('-old')),
+      false,
+    );
+    await bucket.close();
+  });
+
+  /** The files of the root whose path has `part`. */
+  async function filesWith(part: string): Promise<string[]> {
+    const found = await readdir(join(server.folder, ROOT), { recursive: true });
+    return found.filter((f) => f.includes(part));
+  }
+
+  /** Overwrites `key` over a connection that is lost between the two renames of the overwrite. */
+  async function cutOff(name: string, key: string): Promise<void> {
+    const bucket = BucketSftp.create(name)
+      .configure({ ...serverOf(), name, shouldCreate: true, requestTimeoutMs: 400 })
+      .attach();
+    await bucket.connect();
+    await bucket.put(key, 'old');
+    server.refuseRename((_from, to) => {
+      if (!to.includes('.leyyo-meta')) {
+        return false;
+      }
+      server.hang(true);
+      server.drop();
+      return true;
+    });
+    await assert.rejects(bucket.put(key, 'new'));
+    server.refuseRename(undefined);
+    server.hang(false);
+    assert.equal((await filesWith('.json-old')).length, 1);
+    buckets.$testReset();
+  }
+
+  test('[bucket-t379] an overwrite cut off between its two renames keeps the old object: it is read at once and back in place after the sweep; a delete takes it for good', async () => {
+    await cutOff('cut-off', 'a.txt');
+    const open = async (): Promise<BucketSftp> => {
+      const bucket = BucketSftp.create('cut-off')
+        .configure({ ...serverOf(), name: 'cut-off', sweep: { maxAgeMs: 86_400_000 } })
+        .attach();
+      await bucket.connect();
+      return bucket;
+    };
+    const reader = await open();
+    assert.equal(new TextDecoder().decode(await reader.read('a.txt')), 'old');
+    await assert.rejects(
+      reader.put('a.txt', 'other', { canOverwrite: false }),
+      BucketConflictError,
+    );
+    await reader.close();
+    buckets.$testReset();
+    // The sweep of another bucket on the root, which cannot know the file, leaves it.
+    const stranger = BucketSftp.create('stranger')
+      .configure({
+        ...serverOf(),
+        name: 'stranger',
+        shouldCreate: true,
+        sweep: { maxAgeMs: 1 },
+      })
+      .attach();
+    await stranger.connect();
+    await stranger.sweep();
+    await stranger.close();
+    assert.equal((await filesWith('.json-old')).length, 1);
+    buckets.$testReset();
+    // Long before `maxAgeMs`.
+    const intents = join(server.folder, ROOT, '.leyyo-intents', 'cut-off');
+    const before = new Date(Date.now() - 120_000);
+    for (const name of await readdir(intents)) {
+      await utimes(join(intents, name), before, before);
+    }
+    const bucket = await open();
+    await bucket.sweep();
+    testMatch.same(
+      (await bucket.list()).items.map((i) => i.key),
+      ['a.txt'],
+    );
+    assert.equal((await filesWith('.json-old')).length, 0);
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'old');
+    await bucket.close();
+    buckets.$testReset();
+
+    await cutOff('cut-deleted', 'b.txt');
+    const deleting = BucketSftp.create('cut-deleted')
+      .configure({ ...serverOf(), name: 'cut-deleted', sweep: { maxAgeMs: 1 } })
+      .attach();
+    await deleting.connect();
+    await deleting.delete('b.txt');
+    await deleting.sweep();
+    assert.equal(await deleting.exists('b.txt'), false);
+    assert.equal((await filesWith('.json-old')).length, 0);
+    await deleting.close();
+  });
+
+  test('[bucket-t380] a server that refuses the trial rename with another status opens, and an existing key is a conflict', async () => {
+    // 11 is FILE_ALREADY_EXISTS of a later version of SFTP, 3 PERMISSION_DENIED.
+    for (const status of [11, 3]) {
+      server.refuseRename((_from, to) => to.endsWith('-to'), status);
+      const bucket = await opened(`refused-${String(status)}`);
+      assert.equal(bucket.isPutCreateAtomic, true);
+      await bucket.close();
+      buckets.$testReset();
+    }
+    // Moved, but told as refused: the files say that it replaces.
+    server.refuseRename((from, to) => {
+      if (to.endsWith('-to')) {
+        renameSync(join(server.folder, from), join(server.folder, to));
+        return true;
+      }
+      return false;
+    });
+    const lying = await opened('lying');
+    assert.equal(lying.isPutCreateAtomic, false);
+    await lying.close();
+  });
+
+  test('[bucket-t385] whatever status a server refuses an existing key with, a create-only write is a conflict', async () => {
+    const bucket = await opened('any-status');
+    await bucket.put('k', 'a');
+    for (const status of [3, 4, 11]) {
+      server.refuseRename((_from, to) => to.includes('.leyyo-meta'), status);
+      await assert.rejects(bucket.put('k', 'b', { canOverwrite: false }), BucketConflictError);
+    }
+    // Refused though the key is free: the refusal stays what it is.
+    server.refuseRename((_from, to) => to.includes('.leyyo-meta'), 3);
+    await assert.rejects(
+      bucket.put('free', 'b', { canOverwrite: false }),
+      BucketAuthenticationError,
+    );
+    await bucket.close();
+  });
+
+  test('[bucket-t386] the intent of an overwrite is fresh when its renames begin, however long the upload took', async () => {
+    const bucket = await opened('long-upload');
+    await bucket.put('k', 'old');
+    const release = Promise.withResolvers<undefined>();
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode('ne'));
+        await release.promise;
+        controller.enqueue(new TextEncoder().encode('w'));
+        controller.close();
+      },
+    });
+    const putting = bucket.put('k', body);
+    const intents = join(server.folder, ROOT, '.leyyo-intents', 'long-upload');
+    await vi.waitFor(async () => {
+      assert.equal((await readdir(intents)).length, 1);
+    });
+    const before = new Date(Date.now() - 120_000);
+    for (const name of await readdir(intents)) {
+      await utimes(join(intents, name), before, before);
+    }
+    const ages: number[] = [];
+    server.refuseRename((_from, to) => {
+      if (to.endsWith('.json-old')) {
+        ages.push(
+          ...readdirSync(intents).map((n) => Date.now() - statSync(join(intents, n)).mtimeMs),
+        );
+      }
+      return false;
+    });
+    release.resolve(undefined);
+    await putting;
+    assert.equal(ages.length, 1);
+    assert.ok((ages[0] ?? Infinity) < 30_000);
+    await bucket.close();
+  });
+
+  test('[bucket-t381] an open that ends after it was aborted leaves the newer one alone', async () => {
+    const release = Promise.withResolvers<undefined>();
+    const connect = vi
+      .spyOn(LegacySftp.prototype, 'connect')
+      .mockImplementationOnce(async function (this: LegacySftp) {
+        await release.promise;
+        connect.mockRestore();
+        await this.connect();
+      });
+    const bucket = BucketSftp.create('late')
+      .configure({ ...serverOf(), name: 'late', shouldCreate: true })
+      .attach();
+    const abort = new AbortController();
+    const first = bucket.connect(abort.signal);
+    await testTool.settle(5);
+    abort.abort();
+    await assert.rejects(first, BucketUnavailableError);
+    await bucket.connect();
+    const { sftp } = bucket;
+    const logins = server.logins;
+    release.resolve(undefined);
+    await vi.waitFor(() => {
+      assert.equal(server.logins, logins + 1);
+    });
+    await testTool.settle(200);
+    // Not `equal`: its message would print both connections.
+    assert.ok(bucket.sftp === sftp);
+    await bucket.put('a.txt', 'x');
+    assert.equal(new TextDecoder().decode(await bucket.read('a.txt')), 'x');
     await bucket.close();
   });
 });

@@ -157,6 +157,10 @@ interface FsIntent {
   readonly path: string;
   readonly key: string;
   readonly files: readonly string[];
+  /** The name of the temporary file the new metadata is written to; none for a delete. */
+  readonly meta?: string;
+  /** Where the replaced metadata is while it is moved aside, in `.leyyo-tmp` (`asideOf`). */
+  readonly aside?: string;
 }
 
 /** The link settings of a bucket that has links. */
@@ -166,6 +170,10 @@ interface FsLink {
 }
 
 const BUCKET_NAME = /^[a-z0-9][a-z0-9._-]*$/;
+/** The requests that may hang before the file system gets no more: half of Node's 4 threads. */
+const MAX_HUNG = 2;
+/** How often a read opens the data of an object that other processes keep overwriting. */
+const DATA_TRIES = 5;
 const META = '.leyyo-meta';
 const TMP = '.leyyo-tmp';
 const INTENTS = '.leyyo-intents';
@@ -195,6 +203,10 @@ const HELD_REARMS = 3;
 const PARTS = 'mp-';
 /** An upload id of the driver: a UUID. */
 const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Metadata moved aside, in `.leyyo-tmp`: only its intent settles it, never its age. */
+const ASIDE_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json-[a-z]+$/;
+/** An intent this old (ms) that left metadata aside was cut off: the two renames take less. */
+const ASIDE_AGE_MS = 60_000;
 const DEFAULT_DISPOSITION = 'attachment';
 const DEFAULT_SWEEP_AGE_MS = 86_400_000;
 const DEFAULT_SWEEP_INTERVAL_MS = 3_600_000;
@@ -237,7 +249,14 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   BucketFsNative,
   O
 > {
+  /** The files of the last open, for their error classes only: every open's are the same. */
   private _files: BucketFsFiles | undefined;
+  /** What `openFiles` gave each client of the bucket. */
+  private readonly _opened = new WeakMap<BucketFsNative, BucketFsFiles>();
+  /** The requests that ran out of time and have not settled yet. */
+  private _hung = 0;
+  /** Whether names that differ only in case are one file; `undefined` before the first check. */
+  private _isCaseBlind: boolean | undefined;
   private _hasIntentFolder = false;
   private _stopSweeps: StopWork | undefined;
   private _sweeping: Promise<unknown> | undefined;
@@ -271,15 +290,18 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
    * Opens the bucket, then sweeps the leftovers in the background (the start never waits for it)
    * and every `sweep.intervalMs` after.
    */
-  override async connect(): Promise<void> {
+  override async connect(signal?: AbortSignal): Promise<void> {
     const wasConnected = this.isConnected;
-    await super.connect();
+    await super.connect(signal);
     if (wasConnected) {
       return;
     }
     this._isClosing = false;
     this._sweepInBackground();
     const intervalMs = this._sweepOf().intervalMs;
+    // Two calls that shared one open both come here.
+    this._stopSweeps?.();
+    this._stopSweeps = undefined;
     if (intervalMs > 0) {
       this._stopSweeps = backgroundWork.every('leyyo.bucket.BucketFs.sweep', intervalMs, () => {
         this._sweepInBackground();
@@ -513,10 +535,11 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         },
       );
     }
-    const files = this._timedFiles(await this.openFiles());
+    const opened = await this.openFiles();
+    const files = this._timedFiles(opened);
     this._files = files;
     this._hasIntentFolder = false;
-    return {
+    const native: BucketFsNative = {
       files,
       root,
       objects: files.join(root, this.bucketName),
@@ -524,6 +547,13 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       temporary: files.join(root, TMP),
       intents: files.join(root, INTENTS, this.bucketName),
     };
+    this._opened.set(native, opened);
+    return native;
+  }
+
+  /** The files `openFiles` gave for a client: of its own open, never of another one. */
+  protected openedFiles(native: BucketFsNative): BucketFsFiles {
+    return this._opened.get(native) ?? native.files;
   }
 
   protected async shut(native: BucketFsNative): Promise<void> {
@@ -616,6 +646,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
           metadata: write.metadata,
         },
         write.canOverwrite,
+        intent,
       );
     } catch (e) {
       await this._settleAfter(native, intent, e);
@@ -646,7 +677,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       run: async (temporary) => {
         let output: Writable;
         try {
-          output = await this._ready(native.files.createWriteStream(temporary));
+          output = await this._ready(() => native.files.createWriteStream(temporary));
         } catch (e) {
           await cancel();
           throw e;
@@ -689,7 +720,8 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   ): FsFill {
     const { files } = native;
     if (files.concat === undefined) {
-      const open = (path: string): Promise<Readable> => this._ready(files.createReadStream(path));
+      const open = (path: string): Promise<Readable> =>
+        this._ready(() => files.createReadStream(path));
       const body = ReadableStream.from(
         (async function* concat(): AsyncGenerator<Uint8Array> {
           for (const path of paths) {
@@ -708,7 +740,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         size: await concat(paths, temporary, {
           // Every read and write within `requestTimeoutMs`: the completion fails where the file
           // system stalls that long, never for the size of the object.
-          within: (request) => this._within(request, 'copy of a part'),
+          within: (request) => this._watched(request, 'copy of a part'),
           ...this._signalOf(signal),
         }),
         etag,
@@ -721,21 +753,19 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     key: string,
     range?: BucketRange,
   ): Promise<BucketRead> {
-    const meta = await this._readMeta(native, key);
-    if (meta === undefined) {
-      throw new BucketReportedError(BucketObjectNotFoundError, 'No metadata of the key');
-    }
-    if (range !== undefined && range.start >= meta.size) {
-      throw new BucketReportedError(BucketRangeError, 'The range starts after the end');
-    }
-    const file = await this._ready(
-      native.files.createReadStream(
-        this._objectPathOf(native, this._fileOf(meta)),
-        range === undefined
-          ? undefined
-          : { start: range.start, ...(range.end === undefined ? {} : { end: range.end }) },
-      ),
-    );
+    const [meta, file] = await this._withData(native, key, (current, path) => {
+      if (range !== undefined && range.start >= current.size) {
+        throw new BucketReportedError(BucketRangeError, 'The range starts after the end');
+      }
+      return this._ready(() =>
+        native.files.createReadStream(
+          path,
+          range === undefined
+            ? undefined
+            : { start: range.start, ...(range.end === undefined ? {} : { end: range.end }) },
+        ),
+      );
+    });
     // The bytes fail where the file system stalls, never where the reader is slow.
     return {
       info: this._infoOf(meta),
@@ -815,8 +845,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     canOverwrite: boolean,
   ): Promise<string> {
     const { files } = native;
-    const meta = await this._readMeta(native, from);
-    if (meta === undefined) {
+    if ((await this._readMeta(native, from)) === undefined) {
       throw new BucketReportedError(BucketObjectNotFoundError, 'No metadata of the key');
     }
     const hash = this._hashOf(to);
@@ -824,9 +853,14 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     const target = this._objectPathOf(native, file);
     const temporary = files.join(native.temporary, randomUUID());
     const intent = await this._intentOf(native, to, file);
+    let meta: FsMeta;
     try {
       try {
-        await files.copyFile(this._objectPathOf(native, this._fileOf(meta)), temporary);
+        [meta] = await this._withData(native, from, async (_current, path) => {
+          // A copy that found no source may have made its target.
+          await files.unlink(temporary);
+          await files.copyFile(path, temporary);
+        });
         await files.mkdir(files.dirname(target), true);
         await files.rename(temporary, target, false);
       } finally {
@@ -836,6 +870,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         native,
         { ...meta, key: to, hash, file, lastModified: new Date().toISOString() },
         canOverwrite,
+        intent,
       );
     } catch (e) {
       await this._settleAfter(native, intent, e);
@@ -855,9 +890,18 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       }
       // The intent first, then the metadata: an object without it is no longer an object, and a
       // data file that fails to go is settled later instead of staying on the disk for good.
-      const intent = await this._intentOf(native, key);
+      let intent: FsIntent;
+      try {
+        intent = await this._intentOf(native, key);
+      } catch (e) {
+        intent = await this._takeMeta(native, key, e);
+      }
       const metaPath = this._metaPathOf(native, key);
       try {
+        // Metadata a cut-off overwrite left aside goes first, so it never comes back.
+        for (const { path } of await this._asidesOf(native, key)) {
+          await native.files.unlink(path);
+        }
         if (!this._isLayoutCurrent) {
           // A move of the old layout under way (`_swapMeta`): what it would put into place goes
           // first, then what it took out of place, so nothing of it comes back.
@@ -944,11 +988,11 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     signal?: AbortSignal,
   ): Promise<string> {
     const { files } = native;
-    const upload = await this._partsOf(native, key, uploadId);
+    await this._partsOf(native, key, uploadId);
     const temporary = files.join(native.temporary, randomUUID());
     let etag: string;
     try {
-      const output = await this._ready(files.createWriteStream(temporary));
+      const output = await this._ready(() => files.createWriteStream(temporary));
       // The tag is hashed on the thread pool while the bytes are written. As a put, the part
       // fails where the file system stops taking bytes (or never closes the file), within
       // `requestTimeoutMs` of no progress.
@@ -962,8 +1006,11 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     } finally {
       await files.unlink(temporary).catch(() => undefined);
     }
-    // Written again, so the sweep never takes an upload that still gets parts.
-    await files.writeFile(this._partsPathOf(native, uploadId), JSON.stringify(upload));
+    if (!(await this._keepParts(native, uploadId))) {
+      // Aborted or completed meanwhile: the part goes too.
+      await files.unlink(this._partPathOf(native, uploadId, partNumber, etag));
+      throw new BucketReportedError(BucketObjectNotFoundError, 'The multipart upload is gone');
+    }
     return etag;
   }
 
@@ -1031,10 +1078,13 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       throw new BucketReportedError(BucketNotFoundError, `The root is not a directory: ${root}`);
     }
     await this.checkMount(native);
-    const probe = files.join(native.temporary, `probe-${randomUUID()}`);
+    const name = `probe-${randomUUID()}`;
+    const probe = files.join(native.temporary, name);
     try {
       await files.mkdir(native.temporary, false);
       await files.writeFile(probe, '');
+      this._isCaseBlind ??=
+        (await files.stat(files.join(native.temporary, name.toUpperCase()))) !== undefined;
       await files.unlink(probe);
     } catch (e) {
       if (files.errorClassOf(e) === BucketAuthenticationError) {
@@ -1099,6 +1149,48 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   }
 
   /**
+   * A request to the file system within `requestTimeoutMs`. One that does not answer cannot be
+   * taken back: it holds a thread of Node's pool (4 by default), which the files and the DNS
+   * lookups of the whole process share. So once `MAX_HUNG` of them hang no other is made, and the
+   * calls fail with `BucketUnavailableError` until one of them answers.
+   */
+  private async _request<T>(request: () => Promise<T>): Promise<T> {
+    this._assertAnswering();
+    return this._watched(request(), 'request');
+  }
+
+  /** `_within` that counts the request as hanging when it runs out of time. */
+  private async _watched<T>(work: Promise<T>, what: string): Promise<T> {
+    try {
+      return await this._within(work, what);
+    } catch (e) {
+      if (this._isTimeout(e)) {
+        this._countHung(work);
+      }
+      throw e;
+    }
+  }
+
+  /** @throws {BucketReportedError} of `BucketUnavailableError` while the file system hangs. */
+  private _assertAnswering(): void {
+    if (this._hung >= MAX_HUNG) {
+      throw new BucketReportedError(
+        BucketUnavailableError,
+        `The file system does not answer: ${String(this._hung)} requests hang`,
+      );
+    }
+  }
+
+  /** Counts a request that ran out of time as hanging until it settles. */
+  private _countHung(work: Promise<unknown>): void {
+    this._hung += 1;
+    const settled = (): void => {
+      this._hung -= 1;
+    };
+    work.then(settled, settled);
+  }
+
+  /**
    * The upload of an id, when it writes the key.
    * @throws {BucketReportedError} of `BucketInputError` for an id that is no UUID,
    * of `BucketObjectNotFoundError` when the upload is gone or writes another key.
@@ -1120,6 +1212,31 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       throw new BucketReportedError(BucketObjectNotFoundError);
     }
     return upload;
+  }
+
+  /**
+   * Makes the record of an upload young again, so the sweep never takes an upload that still gets
+   * parts; `false` when the upload is gone. Its content is never written in place: another part
+   * would read half of it.
+   */
+  private async _keepParts(native: BucketFsNative, uploadId: string): Promise<boolean> {
+    const { files } = native;
+    const path = this._partsPathOf(native, uploadId);
+    if (files.touch !== undefined) {
+      return files.touch(path);
+    }
+    const text = await files.readFile(path);
+    if (text === undefined) {
+      return false;
+    }
+    const temporary = files.join(native.temporary, randomUUID());
+    try {
+      await files.writeFile(temporary, text);
+      await files.rename(temporary, path, true);
+    } finally {
+      await files.unlink(temporary).catch(() => undefined);
+    }
+    return true;
   }
 
   /** Deletes the record and every part of an upload. */
@@ -1161,7 +1278,9 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
    * `BucketTimeoutError` and the stream is destroyed. The transfer after the open fails only where
    * the file system stalls that long (`idleRead`, `idleWrite`), so a large object is never cut.
    */
-  private async _ready<S extends Readable | Writable>(stream: S): Promise<S> {
+  private async _ready<S extends Readable | Writable>(open: () => S): Promise<S> {
+    this._assertAnswering();
+    const stream = open();
     const opened = new Promise<S>((resolve, reject) => {
       const onError = (e: Error): void => {
         reject(e);
@@ -1175,6 +1294,14 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     try {
       return await this._within(opened, 'open of a file');
     } catch (e) {
+      if (this._isTimeout(e)) {
+        // Closed once the file system answers the open.
+        this._countHung(
+          new Promise<void>((resolve) => {
+            stream.once('close', resolve);
+          }),
+        );
+      }
       stream.destroy();
       throw e;
     }
@@ -1190,20 +1317,23 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     return {
       join: (...parts) => files.join(...parts),
       dirname: (path) => files.dirname(path),
-      stat: (path) => this._within(files.stat(path), 'request'),
-      mkdir: (path, isRecursive) => this._within(files.mkdir(path, isRecursive), 'request'),
+      stat: (path) => this._request(() => files.stat(path)),
+      mkdir: (path, isRecursive) => this._request(() => files.mkdir(path, isRecursive)),
       createReadStream: (path, range) => files.createReadStream(path, range),
       createWriteStream: (path) => files.createWriteStream(path),
-      rename: (from, to, canOverwrite) =>
-        this._within(files.rename(from, to, canOverwrite), 'request'),
+      rename: (from, to, canOverwrite) => this._request(() => files.rename(from, to, canOverwrite)),
+      ...(files.asideOf === undefined ? {} : { asideOf: (from) => files.asideOf?.(from) }),
       copyFile: (from, to) => files.copyFile(from, to),
       // `concat` limits its own reads and writes (`within`): the whole of it has no limit.
       ...(files.concat === undefined ? {} : { concat: files.concat.bind(files) }),
-      unlink: (path) => this._within(files.unlink(path), 'request'),
-      rmdir: (path) => this._within(files.rmdir(path), 'request'),
-      readdir: (path) => this._within(files.readdir(path), 'request'),
-      readFile: (path) => this._within(files.readFile(path), 'request'),
-      writeFile: (path, text) => this._within(files.writeFile(path, text), 'request'),
+      unlink: (path) => this._request(() => files.unlink(path)),
+      rmdir: (path) => this._request(() => files.rmdir(path)),
+      readdir: (path) => this._request(() => files.readdir(path)),
+      readFile: (path) => this._request(() => files.readFile(path)),
+      writeFile: (path, text) => this._request(() => files.writeFile(path, text)),
+      ...(files.touch === undefined
+        ? {}
+        : { touch: (path) => this._request(async () => files.touch?.(path) ?? false) }),
       close: () => files.close(),
       errorClassOf: (e) => files.errorClassOf(e),
     };
@@ -1295,6 +1425,12 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
   private async _intentOf(native: BucketFsNative, key: string, file?: string): Promise<FsIntent> {
     const { files } = native;
     const current = await this._readMeta(native, key);
+    if (file !== undefined && current === undefined && this._isCaseBlind === true) {
+      await this._assertNoTwin(native, key);
+    }
+    const meta = `${randomUUID()}${META_SUFFIX}`;
+    const aside =
+      file === undefined ? undefined : files.asideOf?.(files.join(native.temporary, meta));
     const intent: FsIntent = {
       path: files.join(native.intents, `${randomUUID()}${META_SUFFIX}`),
       key,
@@ -1302,13 +1438,87 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
         ...(file === undefined ? [] : [file]),
         ...(current === undefined ? [] : [this._fileOf(current)]),
       ],
+      ...(file === undefined ? {} : { meta }),
+      // Its name alone: the folder is always `.leyyo-tmp`.
+      ...(aside === undefined ? {} : { aside: aside.slice(aside.lastIndexOf(meta)) }),
     };
     if (!this._hasIntentFolder) {
       await files.mkdir(native.intents, true);
       this._hasIntentFolder = true;
     }
-    await files.writeFile(intent.path, JSON.stringify({ key, files: intent.files }));
+    try {
+      await this._writeIntent(files, intent);
+    } catch (e) {
+      if (!this._isTimeout(e)) {
+        // A full disk makes the file and takes none of its bytes.
+        await files.unlink(intent.path).catch(() => undefined);
+      }
+      throw e;
+    }
     return intent;
+  }
+
+  private _writeIntent(files: BucketFsFiles, intent: FsIntent): Promise<void> {
+    const { key, aside } = intent;
+    return files.writeFile(intent.path, JSON.stringify({ key, files: intent.files, aside }));
+  }
+
+  /**
+   * Refuses a new key whose metadata file, or a folder of it, is on disk under another case: the
+   * file system would write over the metadata of that key and lose its object, or hide the new
+   * object from `list`.
+   * @throws {BucketInputError} with `reason: 'case-twin'`.
+   */
+  private async _assertNoTwin(native: BucketFsNative, key: string): Promise<void> {
+    const { files } = native;
+    const fold = (name: string): string => name.normalize('NFC').toLowerCase();
+    let path = this._metaPathOf(native, key);
+    while (path.length > native.metadata.length) {
+      const folder = files.dirname(path);
+      const name = path.slice(folder.length + 1);
+      const names = ((await files.readdir(folder)) ?? []).map((e) => e.name);
+      if (!names.includes(name) && names.some((n) => fold(n) === fold(name))) {
+        throw this.keyFailure('put', key, 'case-twin');
+      }
+      path = folder;
+    }
+  }
+
+  /**
+   * The intent of a delete that could not be written (`cause`: a full disk): the metadata of the
+   * key itself, moved to the intents. The move needs no space, takes the object away and names its
+   * data file in one step, so a crash after it is finished by the sweep as any other.
+   * @throws {Error} `cause`, when it was a timeout or the move fails too.
+   */
+  private async _takeMeta(native: BucketFsNative, key: string, cause: unknown): Promise<FsIntent> {
+    if (this._isTimeout(cause)) {
+      throw cause;
+    }
+    const { files } = native;
+    const metaPath = this._metaPathOf(native, key);
+    const path = files.join(native.intents, `${randomUUID()}${META_SUFFIX}`);
+    let taken: FsIntent | undefined;
+    try {
+      await files.rename(metaPath, path, true);
+      taken = this._parseIntent(path, await files.readFile(path));
+    } catch {
+      const isGone = await this._readMeta(native, key).then(
+        (m) => m === undefined,
+        () => false,
+      );
+      if (isGone) {
+        return { path, key, files: [] };
+      }
+      // The first failure says why the delete stopped.
+      throw cause;
+    }
+    await this._prune(native, metaPath);
+    return taken ?? { path, key, files: [] };
+  }
+
+  /** Whether an operation of the file system ran out of time, so it may still finish. */
+  private _isTimeout(e: unknown): boolean {
+    return e instanceof BucketReportedError && e.kind === BucketTimeoutError;
   }
 
   /**
@@ -1317,7 +1527,7 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
    * than `sweep.maxAgeMs`; any other failure is settled now.
    */
   private async _settleAfter(native: BucketFsNative, intent: FsIntent, e: unknown): Promise<void> {
-    if (e instanceof BucketReportedError && e.kind === BucketTimeoutError) {
+    if (this._isTimeout(e)) {
       log.warn('a timed-out operation leaves its intent to the sweep', {
         bucket: this.name,
         intent: intent.path,
@@ -1331,12 +1541,15 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
    * Settles an intent: deletes each data file of it that the metadata of its key does not point
    * to, then the intent. Versions of the key the intent does not name (a writer that lost a race)
    * are deleted when older than `sweep.maxAgeMs`, else the intent is kept for them, so a write
-   * still under way is never touched. Never throws: what fails stays for the sweep.
+   * still under way is never touched. Metadata an overwrite left aside goes back first
+   * (`_settleAside`), so its data file is not taken for a leftover. Never throws: what fails stays
+   * for the sweep.
    * @returns the number of data files deleted.
    */
   private async _settle(native: BucketFsNative, intent: FsIntent): Promise<number> {
     const { files } = native;
     try {
+      await this._settleAside(native, intent);
       const meta = await this._readMeta(native, intent.key);
       const live = meta === undefined ? undefined : this._fileOf(meta);
       let deleted = 0;
@@ -1376,6 +1589,62 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       log.warn('an intent is left to the sweep', e, { bucket: this.name, intent: intent.path });
       return 0;
     }
+  }
+
+  /**
+   * Settles the metadata an overwrite moved aside (`asideOf`): when the overwrite was cut off before
+   * the new metadata was in place, the old one goes back, so the object is there again; else it is
+   * deleted.
+   */
+  private async _settleAside(native: BucketFsNative, intent: FsIntent): Promise<void> {
+    if (intent.aside === undefined) {
+      return;
+    }
+    const { files } = native;
+    const aside = files.join(native.temporary, intent.aside);
+    const target = this._metaPathOf(native, intent.key);
+    if ((await files.stat(target)) !== undefined) {
+      await files.unlink(aside);
+      return;
+    }
+    // Never over metadata written in the meantime (`exists`): then the sweep looks again.
+    const outcome = await this._move(files, aside, target, false);
+    if (outcome === 'moved') {
+      log.warn('an overwrite was cut off halfway; the old object is back', {
+        bucket: this.name,
+        key: intent.key,
+      });
+    } else if (outcome === 'exists') {
+      await files.unlink(aside);
+    }
+  }
+
+  /**
+   * The metadata of a key that overwrites have aside now, or left there when they were cut off:
+   * the pending intents name it. Nothing where a replace is one step (`asideOf`).
+   */
+  private async _asidesOf(
+    native: BucketFsNative,
+    key: string,
+  ): Promise<{ readonly path: string; readonly meta: FsMeta }[]> {
+    const { files } = native;
+    if (files.asideOf?.(native.temporary) === undefined) {
+      return [];
+    }
+    const found: { path: string; meta: FsMeta }[] = [];
+    for (const entry of (await files.readdir(native.intents)) ?? []) {
+      const intentPath = files.join(native.intents, entry.name);
+      const intent = this._parseIntent(intentPath, await files.readFile(intentPath));
+      if (intent?.key !== key || intent.aside === undefined) {
+        continue;
+      }
+      const path = files.join(native.temporary, intent.aside);
+      const meta = await this._readMetaAt(native, path, key);
+      if (meta !== undefined) {
+        found.push({ path, meta });
+      }
+    }
+    return found;
   }
 
   /** Waits for a running sweep, at most `requestTimeoutMs` (`0`: as long as it takes). */
@@ -1433,12 +1702,13 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     let temporaryFiles = 0;
     let intents = 0;
     let dataFiles = 0;
-    const isOld = async (path: string): Promise<boolean> => {
+    const isOld = async (path: string, ageMs = maxAgeMs): Promise<boolean> => {
       const found = await files.stat(path);
-      return found?.isFile === true && Date.now() - found.mtime.getTime() >= maxAgeMs;
+      return found?.isFile === true && Date.now() - found.mtime.getTime() >= ageMs;
     };
+    const canLeaveAside = files.asideOf?.(native.temporary) !== undefined;
     for (const entry of (await files.readdir(native.temporary)) ?? []) {
-      if (!entry.isFile) {
+      if (!entry.isFile || ASIDE_FILE.test(entry.name)) {
         continue;
       }
       if (this._isClosing) {
@@ -1467,6 +1737,13 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       }
       const path = files.join(native.intents, entry.name);
       if (!(await isOld(path))) {
+        if (canLeaveAside && (await isOld(path, ASIDE_AGE_MS))) {
+          // An object an overwrite left out of place does not wait for `maxAgeMs`.
+          const young = this._parseIntent(path, await files.readFile(path));
+          if (young !== undefined) {
+            await this._settleAside(native, young);
+          }
+        }
         continue;
       }
       const intent = this._parseIntent(path, await files.readFile(path));
@@ -1845,21 +2122,34 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
     }
   }
 
-  /** An intent read from its file, or `undefined` when it is not one (cut by a crash). */
+  /**
+   * An intent read from its file, or the metadata a delete moved there (`_takeMeta`); `undefined`
+   * when it is neither (cut by a crash).
+   */
   private _parseIntent(path: string, text: string | undefined): FsIntent | undefined {
     if (text === undefined) {
       return undefined;
     }
     try {
-      const { key, files } = JSON.parse(text) as { key?: unknown; files?: unknown };
-      if (typeof key !== 'string' || !Array.isArray(files)) {
+      const found = JSON.parse(text) as Partial<FsMeta> & { files?: unknown; aside?: unknown };
+      const { key, aside } = found;
+      if (typeof key !== 'string') {
         return undefined;
       }
       const hash = this._hashOf(key);
+      const files = found.hash === hash ? [found.file ?? hash] : found.files;
+      if (!Array.isArray(files)) {
+        return undefined;
+      }
       const valid = files.filter(
         (f): f is string => typeof f === 'string' && this._isVersionOf(f, hash),
       );
-      return { path, key, files: valid };
+      return {
+        path,
+        key,
+        files: valid,
+        ...(typeof aside === 'string' && ASIDE_FILE.test(aside) ? { aside } : {}),
+      };
     } catch {
       return undefined;
     }
@@ -1935,12 +2225,14 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
 
   /**
    * Writes the metadata of an object: into a temporary file, then renamed into place, which
-   * commits the write; without `canOverwrite` it fails when the key is an object.
+   * commits the write; without `canOverwrite` it fails when the key is an object. `intent` is the
+   * intent of the write, which knows the temporary file.
    */
   private async _writeMeta(
     native: BucketFsNative,
     meta: FsMeta,
     canOverwrite: boolean,
+    intent: FsIntent,
   ): Promise<void> {
     const { files } = native;
     const target = this._metaPathOf(native, meta.key);
@@ -1952,10 +2244,18 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
       // The object is out of place for a moment while it moves (`_swapMeta`): it exists.
       throw new BucketReportedError(BucketConflictError, 'The key is an object');
     }
-    const temporary = files.join(native.temporary, randomUUID());
+    if (!canOverwrite && (await this._asidesOf(native, meta.key)).length > 0) {
+      throw new BucketReportedError(BucketConflictError, 'The key is an object');
+    }
+    const temporary = files.join(native.temporary, intent.meta ?? randomUUID());
     try {
       await files.mkdir(files.dirname(target), true);
       await files.writeFile(temporary, JSON.stringify(meta));
+      if (canOverwrite && intent.aside !== undefined) {
+        // Written again, so it is young: a sweep takes an old one for a cut-off overwrite, and the
+        // upload of the data may have taken long (`ASIDE_AGE_MS`).
+        await this._writeIntent(files, intent);
+      }
       await files.rename(temporary, target, canOverwrite);
     } finally {
       await files.unlink(temporary).catch(() => undefined);
@@ -1964,17 +2264,53 @@ export class BucketFs<O extends BucketFsOptions = BucketFsOptions> extends Bucke
 
   /**
    * The metadata of a key, or `undefined` when it is not an object. Until the old layout is gone,
-   * metadata a move took out of place for a moment (`_swapMeta`) is found too.
+   * metadata a move took out of place for a moment (`_swapMeta`) is found too, and so is metadata an
+   * overwrite moved aside (`_asidesOf`).
    */
   private async _readMeta(native: BucketFsNative, key: string): Promise<FsMeta | undefined> {
     const path = this._metaPathOf(native, key);
     const meta = await this._readMetaAt(native, path, key);
-    if (meta !== undefined || this._isLayoutCurrent) {
+    const hasAsides = native.files.asideOf?.(native.temporary) !== undefined;
+    if (meta !== undefined || (this._isLayoutCurrent && !hasAsides)) {
       return meta;
     }
     // Out of place, or already back (or replaced) once the move ended.
-    const away = await this._readMetaAt(native, this._movePathsOf(native, key).old, key);
-    return away ?? (await this._readMetaAt(native, path, key));
+    const away = this._isLayoutCurrent
+      ? undefined
+      : await this._readMetaAt(native, this._movePathsOf(native, key).old, key);
+    const aside = away ?? (await this._asidesOf(native, key))[0]?.meta;
+    return aside ?? (await this._readMetaAt(native, path, key));
+  }
+
+  /**
+   * Opens the data of an object with `open` and gives its metadata with the outcome. An overwrite
+   * of another process between the two reads removes the data file the metadata named: the metadata
+   * is then read again and the new file opened, as long as it names another one (`DATA_TRIES`).
+   */
+  private async _withData<T>(
+    native: BucketFsNative,
+    key: string,
+    open: (meta: FsMeta, path: string) => Promise<T>,
+  ): Promise<[FsMeta, T]> {
+    let missing: { readonly file: string; readonly cause: unknown } | undefined;
+    for (let attempt = 1; ; attempt += 1) {
+      const meta = await this._readMeta(native, key);
+      if (meta === undefined) {
+        throw new BucketReportedError(BucketObjectNotFoundError, 'No metadata of the key');
+      }
+      const file = this._fileOf(meta);
+      if (missing?.file === file) {
+        throw missing.cause;
+      }
+      try {
+        return [meta, await open(meta, this._objectPathOf(native, file))];
+      } catch (e) {
+        if (attempt === DATA_TRIES || native.files.errorClassOf(e) !== BucketObjectNotFoundError) {
+          throw e;
+        }
+        missing = { file, cause: e };
+      }
+    }
   }
 
   /** The metadata of a key in a file, or `undefined` when it is missing or not of the key. */

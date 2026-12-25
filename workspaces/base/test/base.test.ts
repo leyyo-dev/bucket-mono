@@ -653,6 +653,27 @@ describe('multipart', () => {
 });
 
 describe('abort signals', () => {
+  test('[bucket-t373] a download that ends before its last byte fails, never as the whole object', async () => {
+    const bucket = FakeBucket.create('short').configure(OPTIONS).attach();
+    await bucket.connect();
+    await bucket.put('a.txt', '0123456789');
+    bucket.nextBody = Readable.from([Buffer.from('0123')]);
+    await assert.rejects(bucket.read('a.txt'), BucketStorageError);
+    bucket.nextBody = Readable.from([Buffer.from('23')]);
+    const cut = await bucket.get('a.txt', { range: { start: 2, end: 6 } });
+    await assert.rejects(new Response(cut.body).text(), BucketStorageError);
+    // A range that ends after the object, and an empty object, are whole as they are.
+    const tail = await bucket.get('a.txt', { range: { start: 8, end: 50 } });
+    assert.equal(await new Response(tail.body).text(), '89');
+    // A body the library decoded has a length of its own.
+    bucket.nextBody = Readable.from([Buffer.from('0123')]);
+    bucket.isNextDecoded = true;
+    assert.equal((await bucket.read('a.txt')).byteLength, 4);
+    await bucket.put('empty.txt', '');
+    assert.equal((await bucket.read('empty.txt')).byteLength, 0);
+    await bucket.close();
+  });
+
   test('[bucket-t329] put, putPart, copy and completeMultipart pass the signal to the driver and reject at once with its reason', async () => {
     const bucket = FakeBucket.create('signals').configure(OPTIONS).attach();
     await bucket.connect();

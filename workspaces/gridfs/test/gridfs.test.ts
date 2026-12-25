@@ -430,6 +430,35 @@ describe.skipIf(url === undefined)('GridFS layout', () => {
     assert.equal(await bucket.native.files.countDocuments({ filename: `${prefix}/two.txt` }), 0);
   });
 
+  test('[bucket-t357] a bucket without a prefix lists every object, page by page', async () => {
+    const whole = BucketGridfs.create('whole')
+      .configure(serverOf({ name: `whole_${String(process.pid)}_${String(Date.now())}` }))
+      .attach();
+    await whole.connect();
+    try {
+      await whole.put('a.txt', 'a');
+      await whole.put('b/c.txt', 'c');
+      const all = await whole.list({});
+      testMatch.same(
+        all.items.map((i) => i.key),
+        ['a.txt', 'b/c.txt'],
+      );
+      testMatch.same((await whole.list({ delimiter: '/' })).prefixes, ['b/']);
+      const first = await whole.list({ limit: 1 });
+      const next = await whole.list({
+        limit: 1,
+        ...(first.cursor === undefined ? {} : { cursor: first.cursor }),
+      });
+      testMatch.same(
+        [...first.items, ...next.items].map((i) => i.key),
+        ['a.txt', 'b/c.txt'],
+      );
+    } finally {
+      await whole.native.gridfs.drop();
+      await whole.close();
+    }
+  });
+
   test('[bucket-t176] ranges across chunks, an end past the object, an empty object', async () => {
     const part = await bucket.get('a/b.txt', { range: { start: 3, end: 8 } });
     assert.equal(new TextDecoder().decode(await buffer(part.body)), '345678');

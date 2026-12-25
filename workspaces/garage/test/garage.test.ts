@@ -14,6 +14,10 @@ s3VendorSuite({
     target: 'Garage 2.1.0 (dxflrs/garage:v2.1.0)',
     kind: 'container',
   },
+  gaps: {
+    'bucket-t377':
+      'Garage drops the open uploads of a key once a newer version of the object is complete',
+  },
   preset: {
     forcePathStyle: true,
     region: 'garage',

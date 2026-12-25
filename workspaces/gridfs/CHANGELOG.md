@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-25)
+
+bucket: uploads and moves are never half visible; limits, conflicts and checksums told by every driver
+
 ## 2.0.29 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)

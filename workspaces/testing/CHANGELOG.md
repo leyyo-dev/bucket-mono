@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.9 (2026-12-25)
+
+bucket: uploads and moves are never half visible; limits, conflicts and checksums told by every driver
+
 ## 2.0.8 (2026-12-24)
 
 part hashes off the event loop, a completion copies its parts with one buffer, putPart keeps no bytes (file-236)

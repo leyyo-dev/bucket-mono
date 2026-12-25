@@ -6,6 +6,7 @@
   "leyyo.bucket.BucketConnectionScope": "2.0.0",
   "leyyo.bucket.BucketConnectionScope#process": "2.0.0",
   "leyyo.bucket.BucketConnectionScope#request": "2.0.0",
+  "leyyo.bucket.BucketFullError": "2.0.0",
   "leyyo.bucket.BucketInputError": "2.0.0",
   "leyyo.bucket.BucketNotFoundError": "2.0.0",
   "leyyo.bucket.BucketObjectNotFoundError": "2.0.0",

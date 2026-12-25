@@ -5,7 +5,7 @@ import {
   type BucketSettings,
   type BucketHook,
 } from '@leyyo/bucket';
-import { BucketFs, type BucketFsFiles } from '@leyyo/bucket-fs';
+import { BucketFs, type BucketFsFiles, type BucketFsNative } from '@leyyo/bucket-fs';
 import { legacies } from '@leyyo/legacy';
 import type { LegacySshNative } from '@leyyo/legacy-ssh';
 import { LegacySftp, type LegacySftpOptions } from '@leyyo/legacy-sftp';
@@ -54,8 +54,6 @@ const BucketFsBase = BucketFs as unknown as abstract new (
  * `@leyyo/legacy-sftp`, outside the legacy pool; it closes only its own.
  */
 export class BucketSftp extends BucketFsBase {
-  private _sftpFiles: BucketSftpFiles | undefined;
-
   /** The setup of an SFTP bucket. */
   static create(name?: string): BucketSftpSetup {
     return new BucketSftpSetup(
@@ -80,8 +78,7 @@ export class BucketSftp extends BucketFsBase {
    * @throws {DeveloperError} `leyyo.bucket.not-open` before `connect`.
    */
   get sftp(): LegacySftp {
-    const files = this._sftpFiles;
-    if (files === undefined || !this.isConnected) {
+    if (!this.isConnected) {
       throw new DeveloperError(
         'leyyo.bucket.not-open',
         'The SFTP connection exists once the bucket is open',
@@ -93,7 +90,7 @@ export class BucketSftp extends BucketFsBase {
         },
       );
     }
-    return files.connection;
+    return this._sftpOf(this.native).connection;
   }
 
   /**
@@ -119,9 +116,37 @@ export class BucketSftp extends BucketFsBase {
     // Every request and the open of every stream (the copies' too) within the time of a request,
     // 5 seconds by default as in BucketFs; 0 is none.
     const ms = this.requestTimeoutOf(DEFAULT_REQUEST_MS);
-    const files = new BucketSftpFiles(connection, shared === undefined, ms === 0 ? undefined : ms);
-    this._sftpFiles = files;
-    return files;
+    return new BucketSftpFiles(connection, shared === undefined, ms === 0 ? undefined : ms);
+  }
+
+  /** `false` on a server whose rename replaces an existing target (SFTPGo), found at the open. */
+  override get isPutCreateAtomic(): boolean {
+    return !this.isConnected || this._sftpOf(this.native).isRenameExclusive;
+  }
+
+  /**
+   *
+   */
+  override get isCopyCreateAtomic(): boolean {
+    return this.isPutCreateAtomic;
+  }
+
+  protected override async checkBucket(native: BucketFsNative): Promise<void> {
+    await super.checkBucket(native);
+    await this._sftpOf(native).probeRenames(native.temporary);
+  }
+
+  protected override async createBucket(native: BucketFsNative): Promise<void> {
+    await super.createBucket(native);
+    await this._sftpOf(native).probeRenames(native.temporary);
+  }
+
+  /**
+   * The files of an open. Read from its client, never from a field: an open that was aborted may
+   * end after a newer one.
+   */
+  private _sftpOf(native: BucketFsNative): BucketSftpFiles {
+    return this.openedFiles(native) as BucketSftpFiles;
   }
 
   /** `requireMount` does not apply: SFTP tells no device. */

@@ -381,7 +381,8 @@ storage are learned when a call fails.
 caller keeps in its store; `putPart(upload, partNumber, bytes)` gives `{ partNumber, etag,
 sizeBytes }`; `completeMultipart(upload, parts)` puts the parts together in the order of their
 numbers and `abortMultipart(upload)` gives the upload up. S3 and every S3 vendor use S3's own
-multipart upload, Azure the blocks of the blob, GCS composes part objects kept in
+multipart upload, Azure takes blocks on a blob of the upload's own in `.leyyo-parts/<uuid>/` and
+copies it to the key, GCS composes part objects kept in
 `.leyyo-parts/<uuid>/` (32 per compose request, chained), the file system and SFTP drivers emulate
 it in `.leyyo-tmp`, and the memory bucket keeps the parts in memory. `hasMultipart` and `partLimits`
 (S3's 5 MiB, 5 GiB and 10000 by default; GCS 1 byte, 5 TiB and 10000) say what the driver
@@ -406,9 +407,10 @@ await bucket.completeMultipart(upload, parts);
   call there is the developer error `leyyo.bucket.no-multipart`, so a caller falls back to `put`
   with a stream.
 
-**Why it is shaped this way.** Azure has no upload of its own: the upload id carries a nonce and
-the headers the block list is committed with, so it is longer than S3's, and `abortMultipart` does
-nothing there (Azure drops uncommitted blocks after 7 days). GCS has no multipart upload of S3's
+**Why it is shaped this way.** Azure has no upload of its own, and the uncommitted blocks of a
+blob belong to every writer of it, so the blocks go to a blob of the upload and the key gets a copy
+of it at the completion (bucket-t377); the headers are kept in the storage, never in the upload id
+a client may hold (bucket-t378). GCS has no multipart upload of S3's
 kind: a resumable session takes its bytes only in order and in multiples of 256 KiB, which breaks
 parts in any order, so each part is an object of its own, composed at the completion and never
 listed; an upload left open keeps its parts until a lifecycle rule of the bucket on `.leyyo-parts/`

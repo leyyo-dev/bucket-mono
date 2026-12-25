@@ -8,6 +8,7 @@ import {
   DeveloperError,
   logger,
   networkErrors,
+  ServiceUnavailableError,
   sourceHookTool,
   sourceSettings,
   transportPolicy,
@@ -32,6 +33,7 @@ import { BodyStream } from './body-stream.ts';
 import { IdleGuard, UnreadGuard } from './idle-guard.ts';
 import { bucketMetrics, type BucketOperation } from './metrics.ts';
 import type { BucketAuthenticationError } from './bucket-authentication.error.ts';
+import type { BucketFullError } from './bucket-full.error.ts';
 import type { BucketNotFoundError } from './bucket-not-found.error.ts';
 import type { BucketQuotaError } from './bucket-quota.error.ts';
 import type { BucketRangeError } from './bucket-range.error.ts';
@@ -48,6 +50,7 @@ export type BucketErrorClass =
   | typeof BucketRangeError
   | typeof BucketInputError
   | typeof BucketObjectTooLargeError
+  | typeof BucketFullError
   | typeof BucketStorageError;
 
 /**
@@ -76,7 +79,8 @@ export interface BucketPutOptions {
   /**
    * Whether an existing object of the key is replaced; `true` by default. With `false` the write
    * fails with `BucketConflictError` when the key exists; it needs a text or bytes body, not a
-   * stream.
+   * stream. Atomic only where `isPutCreateAtomic` of the connection says so: elsewhere the key is
+   * checked first, and two writers at the same moment may both win.
    */
   readonly canOverwrite?: boolean;
   /**
@@ -171,6 +175,11 @@ export interface BucketRead {
   readonly info: BucketObjectInfo;
   /** The content; Node.js streams of a library become web streams with `Readable.toWeb`. */
   readonly body: ReadableStream<Uint8Array>;
+  /**
+   * Whether the library decodes the content (an object stored with `Content-Encoding: gzip`), so
+   * the body has another length than `info.size`; without it a body that ends early fails.
+   */
+  readonly isDecoded?: boolean;
 }
 
 /** How `list` lists objects. */
@@ -212,7 +221,10 @@ export interface BucketListResult {
 
 /** How `copy` copies an object. */
 export interface BucketCopyOptions {
-  /** Whether an existing object of the target key is replaced; `true` by default. */
+  /**
+   * Whether an existing object of the target key is replaced; `true` by default. `false` is atomic
+   * only where `isCopyCreateAtomic` of the connection says so.
+   */
   readonly canOverwrite?: boolean;
   /** Stops the copy, as the signal of `put` does (`BucketCallOptions`). */
   readonly signal?: AbortSignal;
@@ -570,6 +582,8 @@ export abstract class BucketBase<
   private _bucketPrefix: string | undefined;
   private _bucketLeyyo: BucketBaseLeyyo<O> | undefined;
   private _native: N | undefined;
+  /** The operations `_warnCheckedCreate` warned of. */
+  private readonly _checkedCreates = new Set<'put' | 'copy'>();
   /** The open in flight, so a second `connect` shares it and `close` waits for it. */
   private _connecting: Promise<void> | undefined;
   /** When the connection opened, epoch milliseconds, for the `closed` hook. */
@@ -860,6 +874,22 @@ export abstract class BucketBase<
     return false;
   }
 
+  /**
+   * Whether `put` with `canOverwrite: false` is atomic: of several writers at the same moment
+   * exactly one wins. `false` for a storage without conditional writes, whose driver checks the key
+   * first; never build a lock or a unique key on such a bucket.
+   */
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- drivers of storages without conditional writes override it with a getter
+  get isPutCreateAtomic(): boolean {
+    return true;
+  }
+
+  /** Whether `copy` with `canOverwrite: false` is atomic, as `isPutCreateAtomic` of `put`. */
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- drivers of storages without conditional copies override it with a getter
+  get isCopyCreateAtomic(): boolean {
+    return true;
+  }
+
   /** The limits of the parts of a multipart upload; S3's (5 MiB to 5 GiB, 10000 parts) by default. */
   get partLimits(): BucketPartLimits {
     return S3_PART_LIMITS;
@@ -872,8 +902,11 @@ export abstract class BucketBase<
    * one is in flight shares it.
    * @throws {BucketNotFoundError} when the bucket does not exist, and the other error classes,
    * mapped from the library's error.
+   * @param signal aborts the open (the deadline of a shared first open,
+   * `CONNECTIONS_OPEN_TIMEOUT_MS` of `@leyyo/core`): it fails at once, so the next call opens
+   * again, and a client that opens anyway is closed.
    */
-  async connect(): Promise<void> {
+  async connect(signal?: AbortSignal): Promise<void> {
     if (this._native !== undefined) {
       return;
     }
@@ -882,7 +915,7 @@ export abstract class BucketBase<
     }
     // A missing or wrong config is the config's error, never one of the storage.
     this.resolved();
-    const connecting = this._openConnection();
+    const connecting = this._openConnection(signal);
     this._connecting = connecting;
     try {
       await connecting;
@@ -894,23 +927,9 @@ export abstract class BucketBase<
   }
 
   /** Opens the client and checks the bucket, then reports it; `connect` keeps it in flight. */
-  private async _openConnection(): Promise<void> {
+  private async _openConnection(signal: AbortSignal | undefined): Promise<void> {
     await this._measure('connect', async () => {
-      let native: N;
-      try {
-        native = await this.open();
-      } catch (e) {
-        throw this.mapError(e, 'connect');
-      }
-      try {
-        await (this.options.shouldCreate === true
-          ? this.createBucket(native)
-          : this.checkBucket(native));
-      } catch (e) {
-        await this.shut(native).catch(() => undefined);
-        throw this.mapError(e, 'connect');
-      }
-      this._native = native;
+      this._native = await this._openWithin(signal);
     });
     this._bucketOpenedAt = Date.now();
     sourceHookTool.opened(bucketHooks, {
@@ -924,6 +943,69 @@ export abstract class BucketBase<
       ...(this._bucketShared === undefined ? {} : { sharedWith: this._bucketShared }),
       own: this._bucketHooks,
     });
+  }
+
+  /**
+   * `_openChecked` until `signal` aborts: then it fails at once with `BucketUnavailableError`, and
+   * a client that opens late is closed when it arrives.
+   */
+  private async _openWithin(signal: AbortSignal | undefined): Promise<N> {
+    if (signal === undefined) {
+      return this._openChecked();
+    }
+    const params = { ...this._paramsOf('connect'), reason: 'aborted' };
+    if (signal.aborted) {
+      throw new BucketUnavailableError(params);
+    }
+    const aborted = Promise.withResolvers<never>();
+    const state = { isAborted: false };
+    const onAbort = (): void => {
+      state.isAborted = true;
+      aborted.reject(new BucketUnavailableError(params));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const opening = this._openChecked();
+    try {
+      return await Promise.race([opening, aborted.promise]);
+    } catch (e) {
+      if (state.isAborted) {
+        // An open that fails late opened nothing; a client that fails to close is logged.
+        void opening.then(
+          (late) =>
+            Promise.resolve()
+              .then(() => this.shut(late))
+              .catch((f: unknown) => {
+                log.warn('a client that opened after its open was aborted failed to close', f, {
+                  bucket: this.name,
+                  driver: this.tech,
+                });
+              }),
+          () => undefined,
+        );
+      }
+      throw e;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /** Opens the client and checks or creates the bucket; a client whose check fails is closed. */
+  private async _openChecked(): Promise<N> {
+    let native: N;
+    try {
+      native = await this.open();
+    } catch (e) {
+      throw this.mapError(e, 'connect');
+    }
+    try {
+      await (this.options.shouldCreate === true
+        ? this.createBucket(native)
+        : this.checkBucket(native));
+    } catch (e) {
+      await this.shut(native).catch(() => undefined);
+      throw this.mapError(e, 'connect');
+    }
+    return native;
   }
 
   /**
@@ -961,7 +1043,9 @@ export abstract class BucketBase<
    * @throws {BucketInputError} for a wrong key or metadata, {BucketConflictError} when the key
    * exists and `canOverwrite` is `false`, {BucketUnavailableError} when the connection is not
    * open, and the other error classes, mapped from the library's error; the reason of `signal`
-   * once it aborts.
+   * once it aborts. A stream that fails while it is read is {BucketInputError} with `field: 'body'`
+   * and `reason: 'source-failed'`; an error of the platform it fails with (the application's own,
+   * no unavailable one) comes out as it is.
    * @throws {DeveloperError} `leyyo.bucket.stream-create-only` for a stream with `canOverwrite: false`.
    */
   put(key: string, body: BucketBody, options: BucketPutOptions = {}): Promise<BucketPutResult> {
@@ -974,16 +1058,19 @@ export abstract class BucketBase<
     return this._measure('put', async () => {
       let source: BodyStream | undefined;
       try {
-        source = this._sourceOf(body);
+        source = this._sourceOf(body, key);
         const full = this._keyOf(key, 'put');
         const write = this._writeOf(body, source, options);
         const native = await this._nativeFor('put');
+        if (!write.canOverwrite && !this.isPutCreateAtomic) {
+          this._warnCheckedCreate('put');
+        }
         return {
           key,
           etag: await this._abortable(
             options.signal,
             () => this.writeObject(native, full, write),
-            (e) => this.mapError(e, 'put', key),
+            (e) => source?.failure ?? this.mapError(e, 'put', key),
           ),
         };
       } catch (e) {
@@ -1129,6 +1216,9 @@ export abstract class BucketBase<
       const target = this._keyOf(to, 'copy');
       const native = await this._nativeFor('copy');
       const { signal } = options;
+      if (options.canOverwrite === false && !this.isCopyCreateAtomic) {
+        this._warnCheckedCreate('copy');
+      }
       const etag = await this._abortable(
         signal,
         () => this.copyObject(native, source, target, options.canOverwrite ?? true, signal),
@@ -1405,6 +1495,15 @@ export abstract class BucketBase<
       ...this._paramsOf('multipart', this._shortOrUndefined(key)),
       field: 'parts',
       reason: 'unknown-part',
+    });
+  }
+
+  /** A `BucketInputError` of the full key, for a driver whose storage cannot hold that key. */
+  protected keyFailure(op: string, key: string, reason: string): BaseError {
+    return new BucketInputError({
+      ...this._paramsOf(op, this._shortOrUndefined(key)),
+      field: 'key',
+      reason,
     });
   }
 
@@ -1697,7 +1796,8 @@ export abstract class BucketBase<
     } catch (e) {
       throw this.mapError(e, 'get', key);
     }
-    const body = this._bodyOf(object.body, key, onSettle);
+    const sizeBytes = object.isDecoded === true ? 0 : this._sizeOf(object.info.size, range);
+    const body = this._bodyOf(object.body, key, sizeBytes, onSettle);
     let node: Readable | undefined;
     return {
       info: { ...object.info, key },
@@ -1725,11 +1825,14 @@ export abstract class BucketBase<
   /**
    * The stream of a body whose errors are the error classes of the package. A body whose reader
    * takes no bytes for `downloadIdleTimeoutMs` while bytes wait for it fails with
-   * `BucketTimeoutError`, which destroys the source and gives back what holds it open.
+   * `BucketTimeoutError`, which destroys the source and gives back what holds it open. A body that
+   * ends before its `sizeBytes` fails with `BucketStorageError`: a storage that drops an object
+   * while it is read (an overwrite, a delete) may end the stream as if it were whole.
    */
   private _bodyOf(
     source: ReadableStream<Uint8Array>,
     key: string,
+    sizeBytes: number,
     onSettle?: (e?: unknown) => void,
   ): ReadableStream<Uint8Array> {
     const ms = this.resolved().downloadIdleTimeoutMs ?? DEFAULT_DOWNLOAD_IDLE_MS;
@@ -1737,8 +1840,25 @@ export abstract class BucketBase<
       ms,
       unreadError: () => this._unreadError(ms, key),
       errorOf: (e) => this.mapError(e, 'get', key),
+      sizeBytes,
+      cutError: (received) => this._cutError(received, sizeBytes, key),
       ...(onSettle === undefined ? {} : { onSettle }),
     }).readable;
+  }
+
+  /** The bytes of an object of `size` a range gives. */
+  private _sizeOf(size: number, range: BucketRange | undefined): number {
+    return range === undefined ? size : Math.min(size, (range.end ?? size - 1) + 1) - range.start;
+  }
+
+  /** The failure of a download that ended before its last byte. */
+  private _cutError(receivedBytes: number, sizeBytes: number, key: string): BucketStorageError {
+    return new BucketStorageError({
+      ...this._paramsOf('get', key),
+      reason: 'cut-short',
+      receivedBytes,
+      sizeBytes,
+    });
   }
 
   /** The failure of a download its reader left unread. */
@@ -1807,10 +1927,10 @@ export abstract class BucketBase<
   }
 
   /**
-   * The stream of a stream body of `put`; `undefined` for text and bytes.
+   * The stream of a stream body of `put`, whose own failure is never read as one of the storage; `undefined` for text and bytes.
    * @throws {BucketInputError} for a body that is none of them.
    */
-  private _sourceOf(body: BucketBody): BodyStream | undefined {
+  private _sourceOf(body: BucketBody, key: string): BodyStream | undefined {
     if (typeof body === 'string' || body instanceof Uint8Array) {
       return undefined;
     }
@@ -1819,7 +1939,15 @@ export abstract class BucketBase<
     if (!BodyStream.isSource(body)) {
       throw wrong();
     }
-    return new BodyStream(body, wrong);
+    return new BodyStream(body, wrong, (e) =>
+      e instanceof BaseError && !(e instanceof ServiceUnavailableError)
+        ? e
+        : BucketInputError.from(e, {
+            ...this._paramsOf('put', key),
+            field: 'body',
+            reason: 'source-failed',
+          }),
+    );
   }
 
   /** The write of `put`: text as bytes, a stream as its web stream, the defaults, the metadata checked. */
@@ -2161,6 +2289,18 @@ export abstract class BucketBase<
         hint: 'shouldCreate creates the bucket at bootstrap, so it opens the connection at start; with connectionScope request the client opens for each request and closes after it, and a request is no place to create a bucket.',
         fix: `Create the bucket of the "${this.name}" connection in a deploy or migration step and leave shouldCreate out of its options (or set it false), or use connectionScope process.`,
       },
+    );
+  }
+
+  /** Warns once per operation that `canOverwrite: false` only checks the key first here. */
+  private _warnCheckedCreate(op: 'put' | 'copy'): void {
+    if (this._checkedCreates.has(op)) {
+      return;
+    }
+    this._checkedCreates.add(op);
+    log.warn(
+      'canOverwrite: false is not atomic on this storage: the key is checked first, so two writers at the same moment may both win',
+      { bucket: this.name, driver: this.tech, op },
     );
   }
 

@@ -14,6 +14,7 @@
     "BucketRangeError": "Bucket {{connection}} cannot give this range of the object ({{op}})",
     "BucketInputError": "Bucket {{connection}} refused the {{field}} of the call ({{op}})",
     "BucketObjectTooLargeError": "Bucket {{connection}} has an object larger than {{maxBytes}} bytes to read ({{op}})",
+    "BucketFullError": "Bucket {{connection}} has no room left ({{op}})",
     "BucketStorageError": "Bucket {{connection}} failed ({{op}})",
     "BucketReportedError": "A bucket driver reported {{kind}}"
   }

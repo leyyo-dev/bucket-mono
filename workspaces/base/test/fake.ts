@@ -64,6 +64,8 @@ export class FakeBucket extends BucketMemory {
   failClose: Error | undefined;
   /** When set, the next read gives it as the body, with the info of the stored object. */
   nextBody: Readable | undefined;
+  /** Whether that body is one the library decoded. */
+  isNextDecoded = false;
   /** Whether it has the multipart uploads of the memory bucket; `false` acts a driver without. */
   hasParts = true;
   /** When set, writes, parts, copies and completions wait for it, as a hung storage would. */
@@ -181,7 +183,13 @@ export class FakeBucket extends BucketMemory {
       return object;
     }
     await object.body.cancel();
-    return { info: object.info, body: Readable.toWeb(body) as ReadableStream<Uint8Array> };
+    const isDecoded = this.isNextDecoded;
+    this.isNextDecoded = false;
+    return {
+      info: object.info,
+      isDecoded,
+      body: Readable.toWeb(body) as ReadableStream<Uint8Array>,
+    };
   }
 
   protected override errorClassOf(e: unknown): BucketErrorClass | undefined {

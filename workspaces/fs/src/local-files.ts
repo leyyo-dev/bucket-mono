@@ -11,6 +11,7 @@ import {
   rmdir,
   stat,
   unlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -18,7 +19,9 @@ import type { Readable, Writable } from 'node:stream';
 import {
   BucketAuthenticationError,
   BucketConflictError,
+  BucketFullError,
   BucketObjectNotFoundError,
+  BucketStorageError,
   BucketUnavailableError,
   type BucketErrorClass,
 } from '@leyyo/bucket';
@@ -34,9 +37,11 @@ const CODES: Readonly<Record<string, BucketErrorClass>> = {
   EACCES: BucketAuthenticationError,
   EPERM: BucketAuthenticationError,
   EROFS: BucketAuthenticationError,
-  ENOSPC: BucketUnavailableError,
-  EMFILE: BucketUnavailableError,
-  ENFILE: BucketUnavailableError,
+  // The file system is there and its reads go on: no room, and too many files open in the process.
+  ENOSPC: BucketFullError,
+  EDQUOT: BucketFullError,
+  EMFILE: BucketStorageError,
+  ENFILE: BucketStorageError,
   EBUSY: BucketUnavailableError,
   EIO: BucketUnavailableError,
   ETIMEDOUT: BucketUnavailableError,
@@ -155,6 +160,17 @@ class BucketFsLocalFilesImpl implements BucketFsFiles {
   async unlink(path: string): Promise<boolean> {
     try {
       await unlink(path);
+      return true;
+    } catch (e) {
+      this._assertMissing(e);
+      return false;
+    }
+  }
+
+  async touch(path: string): Promise<boolean> {
+    const now = new Date();
+    try {
+      await utimes(path, now, now);
       return true;
     } catch (e) {
       this._assertMissing(e);
