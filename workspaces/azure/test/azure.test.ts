@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, test, vi } from 'vitest';
+import { afterAll, afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { strict as assert } from 'node:assert';
@@ -526,4 +526,65 @@ describe('time limits (dsr.10.3)', () => {
       });
     }
   });
+});
+
+test('[bucket-t391] a create-only put whose answer was lost is no conflict with itself; the blob of another writer is one', async () => {
+  for (const stored of ['own', 'other']) {
+    const state = { puts: 0, token: '' };
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        if (request.url?.includes('restype=container') === true) {
+          response.writeHead(200).end();
+          return;
+        }
+        if (request.method === 'PUT') {
+          state.puts += 1;
+          if (state.puts === 1) {
+            state.token =
+              stored === 'own' ? String(request.headers['x-ms-meta-_leyyo_write']) : 'theirs';
+            // The blob is stored; the answer never arrives.
+            request.socket.destroy();
+            return;
+          }
+          response.writeHead(409, { 'x-ms-error-code': 'BlobAlreadyExists' }).end();
+          return;
+        }
+        response
+          .writeHead(200, {
+            etag: '"e1"',
+            'last-modified': new Date(0).toUTCString(),
+            'x-ms-meta-owner': 'me',
+            'x-ms-meta-_leyyo_write': state.token,
+          })
+          .end();
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    onTestFinished(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const { port } = server.address() as AddressInfo;
+    const key = Buffer.from('key').toString('base64');
+    const bucket = BucketAzure.create(`lossy-${stored}`)
+      .configure({
+        name: 'x',
+        connectionString: `DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=${key};BlobEndpoint=http://127.0.0.1:${String(port)}/devstoreaccount1;`,
+      })
+      .native({ retryOptions: { retryDelayInMs: 10, maxRetryDelayInMs: 20 } })
+      .attach();
+    await bucket.connect();
+    const put = bucket.put('lock', 'locked', { canOverwrite: false, metadata: { owner: 'me' } });
+    if (stored === 'own') {
+      assert.equal((await put).etag, 'e1');
+      testMatch.same((await bucket.stat('lock')).metadata, { owner: 'me' });
+    } else {
+      await assert.rejects(put, BucketConflictError);
+    }
+    assert.equal(state.puts, 2);
+    await bucket.close();
+  }
 });

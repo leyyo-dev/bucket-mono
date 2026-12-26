@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-26)
+
+azure: a create-only put whose answer was lost knows its own blob (bucket-t391)
+
 ## 2.0.34 (2026-12-25)
 
 bucket: uploads and moves are never half visible; limits, conflicts and checksums told by every driver

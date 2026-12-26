@@ -121,6 +121,12 @@ const STATUSES: Readonly<Record<number, BucketErrorClass>> = {
   504: BucketTimeoutError,
 };
 
+/**
+ * The metadata of a create-only put that tells the write from another one: a random text per call,
+ * never given to callers, whose names start with a letter (Azure takes no `-` in a name).
+ */
+const WRITE_TOKEN = '_leyyo_write';
+
 /** Only a blob that does not exist yet. */
 const CREATE_ONLY = { conditions: { ifNoneMatch: '*' } } as const;
 const DELETE_BATCH = 100;
@@ -267,6 +273,7 @@ export class BucketAzure extends BucketBase<
     write: BucketWrite,
   ): Promise<string> {
     const blob = this._blobOf(native, key).getBlockBlobClient();
+    const token = write.canOverwrite ? undefined : randomUUID();
     const options: BlockBlobUploadOptions = {
       blobHTTPHeaders: {
         blobContentType: write.contentType,
@@ -275,20 +282,46 @@ export class BucketAzure extends BucketBase<
           : { blobContentDisposition: write.contentDisposition }),
         ...(write.cacheControl === undefined ? {} : { blobCacheControl: write.cacheControl }),
       },
-      metadata: { ...write.metadata },
-      ...(write.canOverwrite ? {} : CREATE_ONLY),
+      metadata: { ...write.metadata, ...(token === undefined ? {} : { [WRITE_TOKEN]: token }) },
+      ...(token === undefined ? {} : CREATE_ONLY),
       ...(write.signal === undefined ? {} : { abortSignal: write.signal }),
     };
-    const answer =
-      write.body instanceof Uint8Array
-        ? await blob.upload(write.body, write.body.byteLength, options)
-        : await blob.uploadStream(
-            Readable.fromWeb(write.body),
-            STREAM_BUFFER_BYTES,
-            STREAM_CONCURRENCY,
-            options,
-          );
-    return this.etagOf(answer.etag);
+    try {
+      const answer =
+        write.body instanceof Uint8Array
+          ? await blob.upload(write.body, write.body.byteLength, options)
+          : await blob.uploadStream(
+              Readable.fromWeb(write.body),
+              STREAM_BUFFER_BYTES,
+              STREAM_CONCURRENCY,
+              options,
+            );
+      return this.etagOf(answer.etag);
+    } catch (e) {
+      const etag = token === undefined ? undefined : await this._ownWriteOf(blob, token, e);
+      if (etag === undefined) {
+        throw e;
+      }
+      return etag;
+    }
+  }
+
+  /**
+   * The entity tag of the blob a create-only put wrote itself, when the put failed as a conflict:
+   * the SDK sends a put again after a lost answer, and the second one meets the blob of the first.
+   * `undefined` when the blob is another writer's or cannot be read.
+   */
+  private async _ownWriteOf(
+    blob: BlockBlobClient,
+    token: string,
+    error: unknown,
+  ): Promise<string | undefined> {
+    const status = this.fieldOf(error, 'statusCode');
+    if (status !== 409 && status !== 412) {
+      return undefined;
+    }
+    const found = await blob.getProperties().catch(() => undefined);
+    return found?.metadata?.[WRITE_TOKEN] === token ? this.etagOf(found.etag) : undefined;
   }
 
   protected async readObject(
@@ -792,7 +825,9 @@ export class BucketAzure extends BucketBase<
         ? {}
         : { contentDisposition: answer.contentDisposition }),
       ...(answer.cacheControl === undefined ? {} : { cacheControl: answer.cacheControl }),
-      metadata: { ...answer.metadata },
+      metadata: Object.fromEntries(
+        Object.entries(answer.metadata ?? {}).filter(([k]) => k !== WRITE_TOKEN),
+      ),
     };
   }
 
