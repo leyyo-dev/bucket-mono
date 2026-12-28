@@ -1,6 +1,7 @@
 import { builtin, connections, registry } from '@leyyo/core';
 import type { BucketBase } from './base.ts';
 import { buckets, type BucketBaseClass } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectBucket` was given. */
 interface InjectBucketOptions {
@@ -8,9 +9,9 @@ interface InjectBucketOptions {
   readonly name?: string;
 }
 
-const injectBucketDef = builtin('leyyo.bucket.InjectBucket', () =>
+const injectBucketDef = builtin(FQN.of('InjectBucket'), () =>
   registry.define<InjectBucketOptions, 'accessor'>({
-    fqn: 'leyyo.bucket.InjectBucket',
+    fqn: FQN.of('InjectBucket'),
     targets: ['accessor'],
     category: 'di',
     tags: ['bucket'],

@@ -2,9 +2,10 @@ import { BucketCommonConfig } from '@leyyo/bucket';
 import type { BucketS3Options } from '@leyyo/bucket-s3';
 import { Alias, Config, Field, Sealed } from '@leyyo/core';
 import { awsCredentials, type AwsCredentialsOptions } from '@leyyo/cloud-aws';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketAwsConfig`, its token in `.configure(...)`. */
-export const BUCKET_AWS_CONFIG = 'leyyo.bucket.aws.BucketAwsConfig';
+export const BUCKET_AWS_CONFIG = FQN.of('BucketAwsConfig');
 
 /**
  * The options of an AWS S3 bucket: those of every S3 driver and the credentials of

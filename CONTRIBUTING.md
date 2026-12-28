@@ -86,7 +86,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `HookAddOptions` (`override`). A new driver forwards `hooks` the same way. The `LegacySftp` that
   bucket-sftp builds for itself gets none of the bucket's own hooks: its events go to the defaults
   (every data source, the legacy area).
-- Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
+- Every package registers itself with `packageGuard` in `src/leyyo/guard.ts`, the first import of its
   `index.ts`.
 - Error texts live in `workspaces/base/src/assets/i18n/en.json` (the leyyo `txt` rule); a test
   checks them.

@@ -37,6 +37,7 @@ import type { BucketFullError } from './bucket-full.error.ts';
 import type { BucketNotFoundError } from './bucket-not-found.error.ts';
 import type { BucketQuotaError } from './bucket-quota.error.ts';
 import type { BucketRangeError } from './bucket-range.error.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** One of the error classes of the package; a driver maps the errors of its library to them. */
 export type BucketErrorClass =
@@ -467,7 +468,7 @@ export interface BucketRoot {
   readonly $leyyo: { options(): object; readonly library: unknown };
 }
 
-const log = logger.named('leyyo.bucket.BucketBase');
+const log = logger.named(FQN.of('BucketBase'));
 
 /**
  * The values of options as plain data, to compare them: no class, no `undefined` field and no

@@ -2,9 +2,10 @@ import { forkConfig, type ConfigClass } from '@leyyo/core';
 import type { BucketFsOptions } from '@leyyo/bucket-fs';
 import type { LegacySftpOptions } from '@leyyo/legacy-sftp';
 import { BucketSftpFields } from './sftp-fields.dto.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketSftpConfig`, its token in `.configure(...)`. */
-export const BUCKET_SFTP_CONFIG = 'leyyo.bucket.sftp.BucketSftpConfig';
+export const BUCKET_SFTP_CONFIG = FQN.of('BucketSftpConfig');
 
 /**
  * The options of an SFTP bucket: those of the SFTP connection of `@leyyo/legacy-sftp` it runs on

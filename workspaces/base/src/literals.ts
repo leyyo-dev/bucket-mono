@@ -2,5 +2,6 @@
 // lists): their texts are under these FQNs, and they are `literal` stereotypes.
 import { defineLiteral } from '@leyyo/core';
 import { BucketConnectionScopeItems } from './bucket-connection-scope.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(BucketConnectionScopeItems, 'leyyo.bucket.BucketConnectionScope');
+defineLiteral(BucketConnectionScopeItems, FQN.of('BucketConnectionScope'));

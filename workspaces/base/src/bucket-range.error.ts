@@ -1,5 +1,5 @@
 import { ErrorDef, RangeNotSatisfiableError } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { BUCKET_INTERNAL_PARAMS } from './internal-params.ts';
 
 /** The range starts after the end of the object. */

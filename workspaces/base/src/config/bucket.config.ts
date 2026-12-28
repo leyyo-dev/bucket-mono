@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketConfig`. */
-export const BUCKET_CONFIG = 'leyyo.bucket.BucketConfig';
+export const BUCKET_CONFIG = FQN.of('BucketConfig');
 
 /**
  * The settings of every bucket connection of the process, `BUCKET_*`: operations force the open at

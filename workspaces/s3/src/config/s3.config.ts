@@ -1,8 +1,9 @@
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
 import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketS3Config`, its token in `.configure(...)`. */
-export const BUCKET_S3_CONFIG = 'leyyo.bucket.s3.BucketS3Config';
+export const BUCKET_S3_CONFIG = FQN.of('BucketS3Config');
 
 /**
  * The options of a bucket on an S3 API: the generic driver and every vendor driver built on it

@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { BucketGcs, BucketGcsSetup, type BucketGcsNative } from './gcs.ts';
 export { BUCKET_GCS_CONFIG, BucketGcsConfig, type BucketGcsOptions } from './config/gcs.config.ts';

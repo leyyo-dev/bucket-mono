@@ -1,8 +1,9 @@
 import { BucketS3CommonConfig, type BucketS3Options } from '@leyyo/bucket-s3';
 import { Config } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketGarageConfig`, its token in `.configure(...)`. */
-export const BUCKET_GARAGE_CONFIG = 'leyyo.bucket.garage.BucketGarageConfig';
+export const BUCKET_GARAGE_CONFIG = FQN.of('BucketGarageConfig');
 
 /**
  * The options of a Garage bucket: those of every S3 driver; `endpoint` is required, e.g.

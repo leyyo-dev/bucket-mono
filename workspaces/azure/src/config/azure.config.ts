@@ -3,9 +3,10 @@ import type { AnonymousCredential, StorageSharedKeyCredential } from '@azure/sto
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
 import { azureCredentials, type AzureCredentialsOptions } from '@leyyo/cloud-azure';
 import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketAzureConfig`, its token in `.configure(...)`. */
-export const BUCKET_AZURE_CONFIG = 'leyyo.bucket.azure.BucketAzureConfig';
+export const BUCKET_AZURE_CONFIG = FQN.of('BucketAzureConfig');
 
 /**
  * The options of an Azure Blob container, as its config carries them: a connection string, or the

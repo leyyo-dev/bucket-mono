@@ -12,7 +12,7 @@ import { BucketObjectTooLargeError } from './bucket-object-too-large.error.ts';
 import { BucketFullError } from './bucket-full.error.ts';
 import { BucketStorageError } from './bucket-storage.error.ts';
 import type { BucketErrorClass } from './base.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { BUCKET_INTERNAL_PARAMS } from './internal-params.ts';
 
 /** The classes a driver may report with `BucketReportedError`, by name. */

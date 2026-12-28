@@ -1,8 +1,9 @@
 import { BucketS3CommonConfig, type BucketS3Options } from '@leyyo/bucket-s3';
 import { Config } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketCephConfig`, its token in `.configure(...)`. */
-export const BUCKET_CEPH_CONFIG = 'leyyo.bucket.ceph.BucketCephConfig';
+export const BUCKET_CEPH_CONFIG = FQN.of('BucketCephConfig');
 
 /**
  * The options of a Ceph RGW bucket: those of every S3 driver; `endpoint` is required, e.g.

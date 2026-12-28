@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { BucketSeaweedfs, BucketSeaweedfsSetup } from './seaweedfs.ts';
 export {

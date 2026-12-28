@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { BucketMinio, BucketMinioSetup } from './minio.ts';
 export {

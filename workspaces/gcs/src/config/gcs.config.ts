@@ -1,9 +1,10 @@
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
 import { Alias, Config, Field, Sealed } from '@leyyo/core';
 import { gcpCredentials, type GcpCredentialsOptions } from '@leyyo/cloud-gcp';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketGcsConfig`, its token in `.configure(...)`. */
-export const BUCKET_GCS_CONFIG = 'leyyo.bucket.gcs.BucketGcsConfig';
+export const BUCKET_GCS_CONFIG = FQN.of('BucketGcsConfig');
 
 /**
  * The options of a Google Cloud Storage bucket: the project and the credentials of

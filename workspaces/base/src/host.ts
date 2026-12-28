@@ -15,9 +15,10 @@ import {
 import type { BucketBase } from './base.ts';
 import { BucketUnavailableError } from './bucket-unavailable.error.ts';
 import { buckets } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 // The pool with the methods the package uses itself.
-const log = logger.named('leyyo.bucket.BucketHost');
+const log = logger.named(FQN.of('BucketHost'));
 /** The watch of the pool (`@leyyo/core`): tells of a late attach and keeps the work it began. */
 const watch = buckets.$leyyo.watch;
 const DEFAULT_SHUTDOWN_MS = 10_000;

@@ -1,8 +1,9 @@
 import { BucketS3CommonConfig, type BucketS3Options } from '@leyyo/bucket-s3';
 import { Config } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketSpacesConfig`, its token in `.configure(...)`. */
-export const BUCKET_SPACES_CONFIG = 'leyyo.bucket.spaces.BucketSpacesConfig';
+export const BUCKET_SPACES_CONFIG = FQN.of('BucketSpacesConfig');
 
 /**
  * The options of a DigitalOcean Spaces bucket: those of every S3 driver; `endpoint` is required, e.g.

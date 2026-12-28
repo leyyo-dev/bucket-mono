@@ -2,9 +2,10 @@ import { forkConfig, type ConfigClass } from '@leyyo/core';
 import type { BucketOptions } from '@leyyo/bucket';
 import type { DocumentMongodbOptions } from '@leyyo/document-mongodb';
 import { BucketGridfsFields } from './gridfs-fields.dto.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketGridfsConfig`, its token in `.configure(...)`. */
-export const BUCKET_GRIDFS_CONFIG = 'leyyo.bucket.gridfs.BucketGridfsConfig';
+export const BUCKET_GRIDFS_CONFIG = FQN.of('BucketGridfsConfig');
 
 /**
  * The options of a GridFS bucket: those of the MongoDB store of `@leyyo/document-mongodb` it runs

@@ -1,8 +1,9 @@
 import { BucketS3CommonConfig, type BucketS3Options } from '@leyyo/bucket-s3';
 import { Config } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketWasabiConfig`, its token in `.configure(...)`. */
-export const BUCKET_WASABI_CONFIG = 'leyyo.bucket.wasabi.BucketWasabiConfig';
+export const BUCKET_WASABI_CONFIG = FQN.of('BucketWasabiConfig');
 
 /**
  * The options of a Wasabi bucket: those of every S3 driver; `endpoint` is required, e.g.

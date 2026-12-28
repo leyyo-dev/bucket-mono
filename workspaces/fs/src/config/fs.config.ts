@@ -1,8 +1,9 @@
 import { BucketCommonConfig, type BucketOptions } from '@leyyo/bucket';
 import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketFsConfig`, its token in `.configure(...)`. */
-export const BUCKET_FS_CONFIG = 'leyyo.bucket.fs.BucketFsConfig';
+export const BUCKET_FS_CONFIG = FQN.of('BucketFsConfig');
 
 /** Where the links of a file system bucket point and how they are signed. */
 export interface BucketFsLinkOptions {

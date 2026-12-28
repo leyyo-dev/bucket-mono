@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-aws",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "description": "The AWS S3 driver of the Leyyo bucket base, built on @leyyo/bucket-s3",
   "keywords": [
     "leyyo",
@@ -63,14 +63,14 @@
     "@leyyo/bucket": "^2.0.40",
     "@leyyo/bucket-s3": "^2.0.28",
     "@leyyo/cloud-aws": "^0.1.0",
-    "@leyyo/core": "^2.0.141"
+    "@leyyo/core": "^2.0.317"
   },
   "devDependencies": {
     "@leyyo/bucket": "*",
     "@leyyo/bucket-s3": "*",
     "@leyyo/bucket-testing": "*",
     "@leyyo/cloud-aws": "^0.1.0",
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/test": "^2.0.27"
   }
 }

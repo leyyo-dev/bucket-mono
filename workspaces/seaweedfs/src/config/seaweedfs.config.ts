@@ -1,8 +1,9 @@
 import { BucketS3CommonConfig, type BucketS3Options } from '@leyyo/bucket-s3';
 import { Config } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketSeaweedfsConfig`, its token in `.configure(...)`. */
-export const BUCKET_SEAWEEDFS_CONFIG = 'leyyo.bucket.seaweedfs.BucketSeaweedfsConfig';
+export const BUCKET_SEAWEEDFS_CONFIG = FQN.of('BucketSeaweedfsConfig');
 
 /**
  * The options of a SeaweedFS bucket: those of every S3 driver; `endpoint` is required, e.g.

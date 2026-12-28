@@ -1,8 +1,9 @@
 import { BucketS3CommonConfig, type BucketS3Options } from '@leyyo/bucket-s3';
 import { Config } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BucketR2Config`, its token in `.configure(...)`. */
-export const BUCKET_R2_CONFIG = 'leyyo.bucket.r2.BucketR2Config';
+export const BUCKET_R2_CONFIG = FQN.of('BucketR2Config');
 
 /**
  * The options of a Cloudflare R2 bucket: those of every S3 driver; `endpoint` is required, e.g.
