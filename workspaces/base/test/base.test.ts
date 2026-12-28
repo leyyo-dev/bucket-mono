@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DeveloperError, errorTexts, Injectable, logger } from '@leyyo/core';
+import { DeveloperError, errorI18n, Injectable, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BucketAuthenticationError,
@@ -344,7 +344,7 @@ describe('operations and errors', () => {
     const json = missing.toPublicJSON();
     assert.deepEqual(json.params, { op: 'stat', key: 'a.txt' });
     assert.equal(json.message, 'Bucket has no object of this key (stat)');
-    assert.equal(errorTexts.localize(missing), json.message);
+    assert.equal(errorI18n.localize(missing), json.message);
   });
 
   test('[bucket-t352] every error class of the package keeps the connection and the driver out of an answer', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-fs",
-  "version": "2.0.38",
+  "version": "2.0.39",
   "description": "The file system driver of the Leyyo bucket base: a mounted folder (disk, NFS, SMB, Kubernetes volume) as a bucket",
   "keywords": [
     "leyyo",
@@ -43,7 +43,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -60,13 +60,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/bucket": "^2.0.54"
   },
   "devDependencies": {
     "@leyyo/bucket": "*",
     "@leyyo/bucket-testing": "*",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/test": "^2.0.27"
   }
 }

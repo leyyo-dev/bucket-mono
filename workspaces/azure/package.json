@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-azure",
-  "version": "2.0.36",
+  "version": "2.0.37",
   "description": "The Azure Blob Storage driver of the Leyyo bucket base, on @azure/storage-blob",
   "keywords": [
     "leyyo",
@@ -48,7 +48,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -65,14 +65,14 @@
   },
   "peerDependencies": {
     "@leyyo/bucket": "^2.0.50",
-    "@leyyo/cloud-azure": "^0.1.0",
-    "@leyyo/core": "^2.0.317"
+    "@leyyo/cloud-azure": "^0.1.13",
+    "@leyyo/core": "^2.0.321"
   },
   "devDependencies": {
     "@leyyo/bucket": "*",
     "@leyyo/bucket-testing": "*",
-    "@leyyo/cloud-azure": "^0.1.0",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/cloud-azure": "^0.1.13",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/test": "^2.0.27"
   },
   "dependencies": {

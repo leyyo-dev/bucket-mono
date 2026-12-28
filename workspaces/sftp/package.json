@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/bucket-sftp",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "The SFTP driver of the Leyyo bucket base, built on @leyyo/bucket-fs and @leyyo/legacy-sftp: a folder of an SFTP server as a bucket",
   "keywords": [
     "leyyo",
@@ -45,7 +45,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -61,7 +61,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/bucket": "^2.0.40",
     "@leyyo/bucket-fs": "^2.0.0",
     "@leyyo/legacy": "^2.0.23",
@@ -72,7 +72,7 @@
     "@leyyo/bucket": "*",
     "@leyyo/bucket-fs": "*",
     "@leyyo/bucket-testing": "*",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/legacy": "^2.0.23",
     "@leyyo/legacy-sftp": "^2.0.15",
     "@leyyo/legacy-ssh": "^2.0.15",
