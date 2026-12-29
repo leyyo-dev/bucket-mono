@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.57 (2026-12-29)
+
+docs: multipart is an op of the metrics
+
 ## 2.0.56 (2026-12-28)
 
 leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)

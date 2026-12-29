@@ -410,8 +410,8 @@ through `healthChecks` of `@leyyo/core`, and `bucketMetrics` measures the operat
 | `bucket_operations_total`           | `connection`, `op`, `result` |
 | `bucket_operation_duration_seconds` | `connection`, `op`           |
 
-`op` is `connect`, `put`, `get`, `stat`, `list`, `copy`, `delete`, `sign` or `ping` (`read`
-counts as `get`, `exists` as `stat`); `result` is `ok`, `not-found`, `conflict` or `error`. They
+`op` is `connect`, `put`, `get`, `stat`, `list`, `copy`, `delete`, `sign`, `ping` or `multipart`
+(`read` counts as `get`, `exists` as `stat`, every call of a multipart upload as `multipart`); `result` is `ok`, `not-found`, `conflict` or `error`. They
 are measured in the base, so every driver has them. A `get` is measured, and reported to the
 health of the connection, when its body ends or fails (2026-11-15): a download that breaks halfway
 counts as an `error`, a body the caller stops reading early as `ok`. The labels never hold a key, a prefix or
