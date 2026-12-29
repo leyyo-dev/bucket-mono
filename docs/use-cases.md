@@ -11,10 +11,10 @@ today, what Leyyo offers, and what it brings. The design is in `design.md`.
 center, on Azure Blob Storage for another customer and on a plain NFS share for a small
 installation. Each SDK has its own calls, errors, metadata rules and signed URLs.
 
-**In NestJS.** There is no official storage module. Teams use the AWS SDK directly (which also
-reaches S3-compatible storages, with vendor quirks), `@google-cloud/storage` and
-`@azure/storage-blob` in custom providers, or a community abstraction such as Flydrive, which
-covers several disks.
+**In NestJS.** `@nestjs/storage` (1.0.0) gives named disks behind one API: `S3Disk` for S3 and the
+storages that speak its protocol (R2, MinIO, B2, GCS through its XML API), `LocalDisk` for
+development and tests, and `InMemoryDisk`. It has no disk for Azure, SFTP or GridFS; there teams use
+the SDK in a custom provider, or a community abstraction such as Flydrive.
 
 **What Leyyo offers.** `@leyyo/bucket` gives every connection the same calls (`put`, `get`, `read`,
 `stat`, `exists`, `list`, `copy`, `delete`, `deleteMany`, `signUrl`), and drivers for a folder,
@@ -55,9 +55,9 @@ class AvatarService {
 If the uploader can choose the media type, an HTML or SVG file with a script is served from the
 storage's domain and runs in the reader's browser.
 
-**In NestJS.** The SDK presigners (`@aws-sdk/s3-request-presigner`, GCS V4 signing, Azure SAS)
-sign whatever the code asks for; binding the content type and forcing a download are details each
-team has to know.
+**In NestJS.** `signedUpload()` of `@nestjs/storage` binds the content type and the exact size.
+`signedUrl()` makes a download link that forces a download only when a `filename` is given. With the
+SDK presigners (GCS V4 signing, Azure SAS) both are details each team has to know.
 
 **What Leyyo offers.** `signUrl(key, options)` makes a link that reads or writes one object for 1
 second to 7 days. A `put` link binds the media type (`application/octet-stream` when none is
@@ -88,7 +88,9 @@ const download = await bucket.signUrl('docs/report.pdf'); // a download, never r
 **Situation.** A small installation keeps files on a disk or an NFS share, but the front end is
 written for signed links.
 
-**In NestJS.** A download route with its own token scheme, written per project.
+**In NestJS.** `LocalDisk` of `@nestjs/storage` signs links with HMAC to routes of the application,
+which answer them with `serveSignedUrl()` and `receiveSignedUpload()`. It is made for development
+and tests, and warns in production.
 
 **What Leyyo offers.** The file system driver signs links with HMAC to a route of the application
 (`link.baseUrl`, `link.secret`); the route checks them with `checkLink` and answers with `get` or
@@ -114,8 +116,8 @@ if (link === undefined) {
 **Situation.** Two requests upload the same invoice number at once; the second must not overwrite
 the first.
 
-**In NestJS.** Check-then-write in service code, which races, or the storage's conditional headers
-set by hand per SDK.
+**In NestJS.** `@nestjs/storage` has no create-only option. Check-then-write in service code, which
+races, or the storage's conditional headers set by hand per SDK.
 
 **What Leyyo offers.** `canOverwrite: false` on `put` and `copy` fails with `BucketConflictError`
 (409) when the key exists. It is atomic where the storage keeps a condition (S3 `If-None-Match: *`
@@ -140,7 +142,8 @@ await bucket.put(`invoices/${number}.pdf`, pdf, { canOverwrite: false });
 traversal on a folder. Several services or tenants should share one bucket without seeing each
 other's objects.
 
-**In NestJS.** Each storage's own rules, learned when a migration fails.
+**In NestJS.** `@nestjs/storage` has one key rule for its disks (`StorageInvalidKeyError`, 400), and
+`S3Disk` takes a `prefix`. With the SDKs, each storage's own rules, learned when a migration fails.
 
 **What Leyyo offers.** One key rule on every storage (not empty, at most 1024 bytes, no leading or
 trailing `/`, no `.` or `..` segment, no `\`); metadata names and values limited to what every
@@ -158,8 +161,9 @@ storage keeps unchanged. `prefix` is a folder every key is written under and com
 **Situation.** On a disk or an NFS share, a process killed halfway leaves half-written files, a lost
 mount silently fills the node's disk, and a million keys in one folder slow every listing.
 
-**In NestJS.** `fs` calls in service code, or a storage library's local disk driver, which writes
-files at their key's path.
+**In NestJS.** `LocalDisk` of `@nestjs/storage` writes to a temporary file and renames it into
+place, so a reader never sees half a file. It makes its root folder at the start, so a lost mount is
+not noticed, and it warns in production. Otherwise, `fs` calls in service code.
 
 **What Leyyo offers.** The file system driver spreads objects over SHA-1 folders, keeps metadata by
 key, commits every write with an atomic rename, records intents and sweeps leftovers; it checks
@@ -180,7 +184,8 @@ same layout runs on SFTP (`@leyyo/bucket-sftp`).
 **Situation.** A small installation has MongoDB and nothing else; adding an object storage is one
 more server to run.
 
-**In NestJS.** `GridFSBucket` of the MongoDB driver used directly.
+**In NestJS.** `@nestjs/storage` has no GridFS disk; `GridFSBucket` of the MongoDB driver is used
+directly.
 
 **What Leyyo offers.** `@leyyo/bucket-gridfs` keeps objects in GridFS behind the same API, sharing
 the client of an attached `@leyyo/document-mongodb` store with the same parameters (naming the
@@ -200,7 +205,10 @@ links; downloads go through the service.
 **Situation.** S3's `SlowDown`, Azure's `ServerBusy` and GCS's `rateLimitExceeded` mean the same; a
 missing bucket is a setup mistake, not a 404 for the user.
 
-**In NestJS.** Each SDK's errors pass through and are mapped by hand.
+**In NestJS.** `@nestjs/storage` has one `StorageServiceError` with the code, the status and the
+operation of the storage, and classes of their own for a missing file (404), a wrong range (416), an
+invalid key (400) and a key conflict (409). Throttling, a timeout and a missing bucket are told
+apart by the fields. The errors of an SDK used directly are mapped by hand.
 
 **What Leyyo offers.** Every library error comes out as one class with `bucket`, `op` and `key` in
 its params: `BucketObjectNotFoundError` (404), `BucketConflictError` (409), `BucketQuotaError`
@@ -236,7 +244,8 @@ default) fails with `BucketTimeoutError` and gives back its connection, file or 
 **Situation.** Tests need a bucket with the same rules, fifteen drivers must not drift apart, and
 operations should be visible.
 
-**In NestJS.** Mocks of the SDK, or MinIO in a container for every test run.
+**In NestJS.** `InMemoryDisk` of `@nestjs/storage` for tests, with signed links and without uploads
+in parts. It has no suite for a disk of the team's own, no health check and no metrics.
 
 **What Leyyo offers.** `BucketMemory` of `@leyyo/bucket/testing` and `bucketSuite` of `@leyyo/bucket-testing` (the memory
 bucket passes the suite too); a health check `bucket-<name>` per connection and
@@ -255,9 +264,10 @@ several storages for several customers. Opening every connection at start loads 
 AWS SDK alone is large), reaches every storage and slows every pod's start and cold start, even
 when most buckets are never used.
 
-**In NestJS.** An S3, GCS or Azure client made in a provider's factory is loaded with its module;
-which clients are made late is decided per provider by hand, and a wrong key shows on the first
-call either way.
+**In NestJS.** `S3Disk` of `@nestjs/storage` signs its requests itself and loads no SDK, so there is
+little to open late, and it sends no request at start; a wrong key shows on the first call. An SDK
+client made in a provider's factory is loaded with its module, and which ones are made late is
+decided per provider by hand.
 
 **What Leyyo offers.** A bucket connection opens on its first call: its driver loads its SDK then
 (`await import(...)`), and concurrent first calls share one open. Its config and options are still
@@ -321,8 +331,8 @@ is planned for the end of the leyyo work (the user, 2026-11-13).
 
 - Reading and writing objects on one storage with its SDK: the same SDKs are underneath, and
   `native` gives their clients for anything the base does not cover.
-- Several disks behind one API: Flydrive offers that too, with fewer drivers and without the link
-  and error rules above.
+- Several disks behind one API: `@nestjs/storage` (S3 and its kin, a local folder, memory) and
+  Flydrive offer that too, with fewer drivers.
 
 **bucket-u20**
 
@@ -333,9 +343,10 @@ same objects to a fetch handler (`Response`) or reads them with `for await`. Upl
 a file (`createReadStream`), from a `fetch` body (a web stream) or from a generator that yields
 bytes as a socket delivers them.
 
-**In NestJS.** `StreamableFile` takes a Node.js `Readable` or a `Buffer`; each storage SDK gives its
-own body type (the AWS SDK a Node.js stream on Node.js and a web stream or `Blob` on its fetch
-handler, GCS and GridFS Node.js streams), and the service converts between them by hand.
+**In NestJS.** `StreamableFile` takes a Node.js `Readable` or a `Buffer`, and `@nestjs/storage`
+gives a Node.js `Readable` on every disk. The SDKs each give their own body type (the AWS SDK a
+Node.js stream on Node.js and a web stream or `Blob` on its fetch handler, GCS and GridFS Node.js
+streams), and the service converts to web streams by hand.
 
 **What Leyyo offers.** `BucketObject.body` is a web `ReadableStream<Uint8Array>` on every driver;
 `nodeStream()` gives the same content as one Node.js `Readable` for `pipe` and `pipeline`. `put`
@@ -371,11 +382,11 @@ on whichever pod the load balancer picks. The service wants to hand each chunk t
 arrives, instead of keeping every chunk until the last one and writing the file again, and the
 object must appear only when every part is there.
 
-**In NestJS.** The AWS SDK's `CreateMultipartUpload`, `UploadPart` and
-`CompleteMultipartUpload` are called by hand; `Upload` of `@aws-sdk/lib-storage` splits one stream
-in one process and cannot go on from another pod. Azure's blocks (`stageBlock`,
-`commitBlockList`) are another API, a folder has none, and the part limits and errors of each
-storage are learned when a call fails.
+**In NestJS.** `@nestjs/storage` has uploads in parts on `S3Disk` only, where the client sends each
+part to a link of `signedUploadPart()`; `LocalDisk` and `InMemoryDisk` have none. For the other
+storages the SDK is called by hand: Azure's blocks (`stageBlock`, `commitBlockList`) are another
+API, a folder has none, and the part limits and errors of each storage are learned when a call
+fails.
 
 **What Leyyo offers.** `startMultipart(key, options)` gives `{ key, uploadId }`, plain text a
 caller keeps in its store; `putPart(upload, partNumber, bytes)` gives `{ partNumber, etag,
